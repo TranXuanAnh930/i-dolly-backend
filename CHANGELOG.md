@@ -13,7 +13,53 @@ Sections up to 1.4.2 were reconstructed on 2026-11-14 from the release commits o
 `develop` commits that landed before each one, so they summarize rather than list every change.
 Dates are the release commit dates (JST). Bug numbers refer to `docs/bugs.md`.
 
-## Unreleased (on `develop`, reported as 1.4.2)
+## Unreleased
+
+Nothing yet.
+
+## 1.5.0 — 2026-12-07
+
+**Upgrading** (deploy the backend first, then the frontend 1.5.0):
+
+- **Migrations:** `alembic upgrade head` runs six: `a1c5e7f9b3d2`, `b3d7f1a5c9e4`, `c5e9a3b7d1f6`
+  (product soft delete, `RESTRICT` foreign keys), `e8b4d6f0a2c5` (resale-cap trigger),
+  `f2a6c8e0b4d1`, `a4c8e2f6b0d3` (hashed refresh tokens). No one is logged out. Downgrading past
+  `f2a6c8e0b4d1` deletes every refresh token, so everyone has to log in again.
+- **Settings (optional, with defaults):** `LOG_LEVEL` (`INFO`), `REDIS_SOCKET_TIMEOUT` (`1.0`).
+- **Frontend:** release 1.5.0 needs this backend: it sends `PUT /profile/change-password` with
+  credentials, calls `POST /payment/paypal/cancel/{pg_order_id}`, reads `product_name`, the real
+  page `count`, and the `pending` capture status. Run 1.5.0 of both together.
+- **Behaviour changes users may notice:** password-reset links emailed before this release no
+  longer work; changing the password signs out other devices; `PATCH /order/cancel/{order_id}`
+  is gone.
+
+### Security
+
+- **Security — changing the password ends other sessions (#18).** Every refresh token is revoked,
+  and `PUT /profile/change-password` now answers like `POST /account/refresh` (`access_token` in
+  the body, new refresh cookie) so the caller stays logged in. The frontend must send it with
+  credentials (`docs/frontend-tasks/password-session-and-reset-links.md`).
+- **Security — password-reset links work once (#19).** The link carries a fingerprint of the
+  password hash it was issued for and is refused once the password has changed. Links emailed
+  before this release are refused too.
+- **Security — refresh tokens are stored hashed (#20).** The table keeps only each token's SHA-256
+  (`refresh_tokens.token_hash`, now with a unique index), so a copy of it can't be used to log in.
+  Existing sessions were hashed in place and keep working. Migrations `f2a6c8e0b4d1`,
+  `a4c8e2f6b0d3`; downgrading past them logs everyone out.
+
+### Removed
+
+- **Removed — `PATCH /order/cancel/{order_id}` (#14).** It cancelled paid orders with no refund or
+  restock; the service function is kept, unregistered.
+
+### Added
+
+- **Added — logging.** The app logs through Python's `logging` instead of `print()`
+  (`app/config/log_config.py`), at the new `LOG_LEVEL` setting (default `INFO`), in the same
+  format under the API and, via Celery's handler, in the worker. A failed email is now logged with
+  its traceback; it is still not retried.
+
+### Fixed
 
 - **Fixed — products are soft-deleted (#2).** Deleting a product sets `is_active = false`
   instead of removing the row, so past orders keep their lines; new
@@ -22,21 +68,7 @@ Dates are the release commit dates (JST). Bug numbers refer to `docs/bugs.md`.
   Migrations `a1c5e7f9b3d2`, `b3d7f1a5c9e4`, `c5e9a3b7d1f6`.
 - **Fixed — unpaid orders can't be shipped (#26).** The ship route and the admin status override
   require a `confirmed` order (`order_not_paid`).
-- **Removed — `PATCH /order/cancel/{order_id}` (#14).** It cancelled paid orders with no refund or
-  restock; the service function is kept, unregistered.
 - **Fixed — user-keyed rate limits no longer depend on dependency order (#22).**
-- Removed the temporary proxy-hops log line used to measure `TRUSTED_PROXY_HOPS`.
-- **Added — logging.** The app logs through Python's `logging` instead of `print()`
-  (`app/config/log_config.py`), at the new `LOG_LEVEL` setting (default `INFO`), in the same
-  format under the API and, via Celery's handler, in the worker. A failed email is now logged with
-  its traceback; it is still not retried.
-- **Security — changing the password ends other sessions (#18).** Every refresh token is revoked,
-  and `PUT /profile/change-password` now answers like `POST /account/refresh` (`access_token` in
-  the body, new refresh cookie) so the caller stays logged in. The frontend must send it with
-  credentials (`docs/frontend-tasks/password-session-and-reset-links.md`).
-- **Security — password-reset links work once (#19).** The link carries a fingerprint of the
-  password hash it was issued for and is refused once the password has changed. Links emailed
-  before this release are refused too.
 - **Fixed — abandoned PayPal checkouts no longer lock fans out (#12, #27).** A fan's own pending
   PayPal checkout is cancelled when they check out again (same concert for tickets, any pending
   order for the marketplace), or through the new `POST /payment/paypal/cancel/{pg_order_id}` when
@@ -58,25 +90,26 @@ Dates are the release commit dates (JST). Bug numbers refer to `docs/bugs.md`.
   payment now fails, the ticket or order is released, nothing is captured, and the capture
   endpoint answers 200 with `status: "failed"` (before: a 404 that left it pending, or a capture
   of a product that was off sale).
-- **Fixed — page `count` is the real total (#23, in part).** The five paginated endpoints return
-  the number of matching rows across all pages instead of the page length.
+- **Fixed — page `count` is the real total, and the manager orders page works in SQL (#23).** The
+  five paginated endpoints return the number of matching rows across all pages instead of the page
+  length, and the manager orders page filters, counts and pages in the database instead of loading
+  every product and order id.
 - **Fixed — a down Celery broker no longer hangs email and lottery-draw requests.** They fail in
   about 6 s and are logged (email) or answered 503 (draw).
-- **Fixed — the manager orders page filters, counts and pages in SQL (#23).**
-- `redis` restarts with `unless-stopped` in `docker-compose.yaml`.
 - **Fixed — fan order items carry the product name (#34).** `product_name` on each order item,
   also for a deactivated product.
 - **Fixed — a PayPal failure at checkout answers 502 `payment_gateway_unavailable` (#36)** instead
   of an unhandled 500; nothing is created. Capture and the webhook are not covered yet.
 - **Fixed — the forgot-password per-email message is reachable (#35).** The route's per-IP limit is
   8/min instead of 3/min, so a user retrying gets `too_many_reset_requests`.
-- **Security — refresh tokens are stored hashed (#20).** The table keeps only each token's SHA-256
-  (`refresh_tokens.token_hash`, now with a unique index), so a copy of it can't be used to log in.
-  Existing sessions were hashed in place and keep working. Migrations `f2a6c8e0b4d1`,
-  `a4c8e2f6b0d3`; downgrading past them logs everyone out.
 - **Fixed — a PayPal payment is confirmed only when the capture itself completed (#32).** A
   `DECLINED` capture fails the payment; a `PENDING` one leaves it pending (the capture endpoint
   answers `status: "pending"`) instead of confirming it. Captures ask PayPal for the full response.
+
+### Operations
+
+- Removed the temporary proxy-hops log line used to measure `TRUSTED_PROXY_HOPS`.
+- `redis` restarts with `unless-stopped` in `docker-compose.yaml`.
 
 ## 1.4.2 — 2026-11-14
 
