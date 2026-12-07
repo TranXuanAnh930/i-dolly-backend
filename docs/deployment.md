@@ -95,10 +95,12 @@ ephemeral. Since durability was the chosen option here:
 
 The worker runs two task modules — the manager-triggered lottery draw
 (`app.tasks.lottery.draw_lottery`, `docs/project_status.md` §8) and every transactional email send
-(`app.tasks.email.send_email`) — so it's a required part of the deploy. No Celery Beat/scheduler is
-used: every notification producer (`docs/project_status.md` §2) fires inline, inside the
-request/task that causes it, not on a cron — so only the worker needs deploying, not a second
-scheduler process.
+(`app.tasks.email.send_email`) — so it's a required part of the deploy. It also runs the one
+periodic job, the expiry sweep for unpaid lottery wins (`app.tasks.maintenance`, every
+`LOTTERY_SWEEP_INTERVAL_SECONDS`, default 300), through Celery Beat **embedded in the worker**
+(`--beat` in `/start-worker.sh`), so there is still no second scheduler process to deploy. Keep
+this worker at one instance: each extra instance would run its own scheduler (the sweep is safe to
+run twice, but there's no reason to).
 
 1. **New → Background Worker** (not Web Service), same repo, same `Dockerfile`.
 2. **Start Command**: `/start-worker.sh` (overrides the image's default `CMD`, which is the web

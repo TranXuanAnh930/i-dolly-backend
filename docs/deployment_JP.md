@@ -88,9 +88,10 @@ Supabase、キャッシュ／レートリミッターは Render 自身の Redis 
 
 ワーカーは 2 つのタスクモジュールを実行する — マネージャーが実行する抽選（`app.tasks.lottery.draw_lottery`、
 `docs/project_status_JP.md` §8）と、すべてのトランザクションメールの送信（`app.tasks.email.send_email`）— なので、
-デプロイに必須の要素である。Celery Beat／スケジューラーは使っていない: すべての通知の発行元
-（`docs/project_status_JP.md` §2）は cron ではなく、それを引き起こしたリクエスト／タスクの中でインラインに発火する —
-そのため、デプロイが必要なのはワーカーだけで、2 つ目のスケジューラープロセスは不要。
+デプロイに必須の要素である。唯一の定期ジョブである未払いの抽選の当選の失効スイープ（`app.tasks.maintenance`、
+`LOTTERY_SWEEP_INTERVAL_SECONDS` ごと、デフォルト 300）も、**ワーカーに内蔵した** Celery Beat（`/start-worker.sh` の
+`--beat`）で実行するので、デプロイが必要な 2 つ目のスケジューラープロセスはない。このワーカーは 1 インスタンスのままに
+すること: インスタンスを増やすとそれぞれがスケジューラーを動かす（スイープは 2 回実行しても安全だが、その理由はない）。
 
 1. **New → Background Worker**（Web Service ではなく）、同じリポジトリ、同じ `Dockerfile`。
 2. **Start Command**: `/start-worker.sh`（イメージのデフォルトの `CMD`、つまり Web サービスの `/start.sh` を上書きする）。

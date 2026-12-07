@@ -1024,7 +1024,7 @@ sequenceDiagram
     Fan->>API: Pay for the won ticket (before payment_deadline_at) — the FIRST money that changes hands in this whole flow
     API->>DB: Create Payment row (existing Payment model/gateway logic, reused), tickets.status=paid, issued_code generated
 
-    Note over Job: Sweep job for expired unpaid tickets
+    Note over Job: Sweep job for expired unpaid tickets (app.tasks.maintenance, project_status.md §4 item 69)
     Job->>DB: tickets.status=expired, ticket_types.sold_quantity -= 1 (slot released — optionally re-drawn from the lost pool)
 ```
 

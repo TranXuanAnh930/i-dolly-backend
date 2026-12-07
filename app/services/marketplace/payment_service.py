@@ -17,6 +17,7 @@ from app.schema.events.ticket_type import SaleMethod
 from app.schema.marketplace import OrderStatus, PaymentCreate, PaymentGateway, PaymentStatus
 from app.schema.marketplace import ShippingStatus as SchemaShipStatus
 from app.schema.shared import NotificationType
+from app.services.events.lottery_expiry_service import LotteryExpiryService
 from app.services.shared.notification_service import NotificationService
 from app.utils.mock_id import generate_mock_id
 from app.utils.paypal_client import (
@@ -281,10 +282,11 @@ class PaymentService:
             if ticket_type.sale_method == SaleMethod.direct and ticket_type.total_quantity - ticket_type.sold_quantity <= 0:
                 return PaymentService._fail_uncapturable_payment(db, payment)
             elif ticket_type.sale_method == SaleMethod.lottery:
-                if ticket.payment_deadline_at and ticket.payment_deadline_at < datetime.now(timezone.utc):
-                    # Past the deadline: expire the ticket and release its seat.
-                    ticket.status = TicketStatus.expired
-                    ticket_type.sold_quantity -= 1
+                if LotteryExpiryService.is_past_deadline(ticket):
+                    # Past the deadline: expire the ticket and release its seat, and end this
+                    # payment too (nothing is captured, so no money moved).
+                    LotteryExpiryService.expire_win(ticket, ticket_type)
+                    payment.status = PaymentStatus.cancelled
                     commit_or_raise(db)
                     CacheInvalidation.delete_cached_concert_detail(ticket_type.concert_id)
                     return None

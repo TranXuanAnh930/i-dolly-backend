@@ -1506,6 +1506,35 @@ newly introduced.
       now drop them; upgrades are unchanged.
     - Verified: 702 unit and 468 integration tests pass, ruff clean.
 
+69. **Expired unpaid lottery wins give their seat back on a schedule** (`bugs.md` #37 too).
+    - A lottery winner who never paid kept the seat forever: it was only released when the fan
+      came back after `payment_deadline_at` (`checkout_won_ticket`) or a PayPal capture arrived
+      late (`finalize_paypal_payment`).
+    - `LotteryExpiryService` (`app/services/events/lottery_expiry_service.py`): `expire_win` is
+      the one place a win is expired (ticket `expired`, `sold_quantity - 1`), now used by both lazy
+      paths and by `sweep`. The sweep picks overdue `pending_payment` lottery tickets, then for
+      each one locks in the order every payment path uses (payment -> ticket -> ticket_type) with
+      `SKIP LOCKED`, re-checks the ticket under the lock, expires it, cancels its pending payments
+      and commits, one ticket per transaction. A ticket whose payment another transaction holds
+      (a capture in progress) is skipped and picked up on the next run. A second pass cancels
+      pending payments left on already-expired tickets (the mock-gateway late path doesn't end
+      them). Concert caches are cleared best-effort afterwards.
+    - `bugs.md` #37: a late PayPal capture now also ends its payment as `cancelled`.
+    - Scheduling: `app.tasks.maintenance.expire_unpaid_lottery_wins`, in `celery_app`'s
+      `beat_schedule` every `LOTTERY_SWEEP_INTERVAL_SECONDS` (default 300). The worker runs Beat
+      embedded (`celery worker --beat`, `Dockerfile`'s `/start-worker.sh`), so no new service is
+      needed. Run only one worker with `--beat`; a second scheduler would only run the sweep twice,
+      which is harmless.
+    - **Tests:** `tests/integration/events/test_lottery_expiry_sweep.py` (15): expiry and seat
+      release, running twice, wins not due / without a deadline / paid / direct-sale left alone,
+      the lazy check after the sweep, pending PayPal payments cancelled, leftovers from the late
+      mock path, a ticket whose payment is locked skipped then expired, the re-check under the
+      lock (expired or paid meanwhile), a race of sweeps and late payments, the task and the Beat
+      entry. Removing the #37 fix, `SKIP LOCKED` or the re-check each fails a test.
+    - Verified: 702 unit and 483 integration tests pass, ruff clean.
+    - **Not done:** re-drawing a released seat from the lost entries (`database-design.md` §5.2,
+      "optionally"); the abandoned direct-sale PayPal checkout sweep from the roadmap.
+
 ## 5. Deliberately deferred — next phase, not forgotten
 
 - ~~**Group/idol CRUD success-path integration coverage**~~ — **DONE**:
@@ -1541,7 +1570,7 @@ newly introduced.
   inserts its own tickets and doesn't go through it.
 - ~~**The draw job's actual runtime**~~ — **DONE**: manager-triggered, not a Celery Beat
   schedule. The trigger endpoint enqueues a Celery task that runs the draw (§8).
-- **No sweep job for expired unpaid lottery-won tickets** — designed in `database-design.md`
+- ~~**No sweep job for expired unpaid lottery-won tickets**~~ — **DONE** (§4 item 69). Designed in `database-design.md`
   §5.2's sequence diagram, not built; the one place this is even lazily discovered today
   (`PaymentService.finalize_paypal_payment`) only covers one narrow path to it. Full writeup,
   including why it's explicitly out of scope for the new checkout/lottery-draw concurrency tests:
@@ -1767,7 +1796,7 @@ has the full context — that same test-writing pass is what caught a real overs
 checkout). Still open: a full multi-fan draw (more than the 3 candidates per tier that race test
 seeds) hasn't been exercised against a live Postgres.
 
-**Known limitation — no sweep job for expired unpaid tickets** (`database-design.md` §5.2's
+**Known limitation — no sweep job for expired unpaid tickets** (resolved: §4 item 69) (`database-design.md` §5.2's
 sequence diagram, "Sweep job for expired unpaid tickets"): a fan who wins the lottery but never
 pays before `tickets.payment_deadline_at` should have that slot released
 (`tickets.status='expired'`, `ticket_types.sold_quantity -= 1`, optionally re-drawn from the lost
