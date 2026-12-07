@@ -127,16 +127,18 @@ Supabase、キャッシュ／レートリミッターは Render 自身の Redis 
 | `REFRESH_TOKEN_EXPIRE_DAYS` | `7` | |
 | `EMAIL_TOKEN_EXPIRE_MINUTES` | `60` | |
 | `REDIS_HOST` / `REDIS_PORT` / `REDIS_DB` | §4 から | 内部ホスト名、通常は `6379`、`0` |
+| `REDIS_SOCKET_TIMEOUT` | 省略（`1.0`） | キャッシュやレートリミッターの Redis の呼び出しを打ち切るまでの秒数 |
 | `CELERY_BROKER_DB` | `1`（デフォルト、省略可） | Celery ワーカー（§5）もデプロイする場合にのみ関係する |
 | `RESEND_API_KEY` / `FROM_EMAIL` | 本物のキー、またはプレースホルダー | お問い合わせの確認メールを含む、すべてのトランザクションメールを送信する |
 | `ANTHROPIC_API_KEY` | Claude API のキー、または **省略** | お問い合わせページの AI 回答（`POST /inquiries/instant-answer`）を有効にする。省略した場合、エンドポイントは常に「回答不可」を返し、フロントエンドはフォームだけを表示する。 |
-| `DEBUG` | **省略、または `false`** | 開発専用: プレースホルダーの `RESEND_API_KEY` では実際に配信できないとき、認証／リセットトークンをコンソールに出力する（`architecture_JP.md` の Resend に関する注記）。未設定の場合のデフォルトは `false` で、ここではそれが望ましい — これらのトークンの本文が Render の共有ログに出る理由はない。 |
+| `DEBUG` | **省略、または `false`** | 開発専用: プレースホルダーの `RESEND_API_KEY` では実際に配信できないとき、認証／リセットトークンをログに出力する（`architecture_JP.md` の Resend に関する注記）。未設定の場合のデフォルトは `false` で、ここではそれが望ましい — これらのトークンの本文が Render の共有ログに出る理由はない。 |
 | `BASE_URL` | `https://<your-render-service>.onrender.com` | メール認証のリンクを組み立てるのに使う |
 | `FRONTEND_BASE_URL` | フロントエンドの実際のオリジン | PayPal の `return_url`/`cancel_url` を組み立てる。デフォルトは `http://localhost:8080` |
 | `PAYPAL_CLIENT_ID` / `PAYPAL_CLIENT_SECRET` | PayPal Sandbox（または本番）アプリから | 省略するとモックゲートウェイだけで動作する |
 | `PAYPAL_MODE` | `sandbox`（または `live`） | |
 | `PAYPAL_WEBHOOK_ID` | PayPal のダッシュボードにある Webhook の ID | `POST /payment/paypal/webhook` の署名検証に使う |
 | `CORS_ORIGINS` | フロントエンドの実際のオリジン（カンマ区切り） | 例: `https://your-frontend.vercel.app` |
+| `LOG_LEVEL` | 省略（`INFO`） | アプリ自身のログレベル。`DEBUG`、`INFO`、`WARNING`、`ERROR` のいずれか。変える場合はワーカーにも設定する |
 | `TRUSTED_PROXY_HOPS` | 計測したプロキシのホップ数（下記を参照） | デフォルトの `0` は `X-Forwarded-For` を無視する。Render の背後では、すべての訪問者が 1 つのレート制限バケットに入る |
 | `STORAGE_BACKEND` | `s3` | §3 で選択したとおり |
 | `S3_BUCKET_NAME` / `S3_REGION` / `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | §3 から | |
@@ -206,8 +208,8 @@ Dockerfile が出力する `Running Alembic migrations...` の行について、
   到達できる必要がある。
 - IP ベースのレート制限の正しさは `TRUSTED_PROXY_HOPS`（§7）に依存する: 稼働中のデプロイで計測し、プロキシの構成が
   変わったら計測し直す必要がある。
-- Redis の障害により、キャッシュされた読み取りとコミット後のキャッシュ無効化が 500 になる（`docs/bugs_JP.md` #11、
-  修正計画は `docs/plans/redis-outage_JP.md`）。
+- Redis の障害中もサイトは Postgres で動き続けるが、その間に送られるトランザクションメールは失われ（ログには出るが、
+  リトライはされない）、抽選は開始できない（503）。
 - PayPal の Webhook の経路は実際の配信を一度も受け取ったことがなく、決済拒否の経路も実際に拒否された決済で試されて
   いない（`docs/project_status_JP.md` §7）。
 - Render の無料枠は非アクティブ後にコールドスタートする。デモでそれが問題になるなら、遅い初回読み込みがバグに

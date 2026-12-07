@@ -20,9 +20,14 @@ still hold. That pass corrected line references, added the **Review** notes belo
   No `UNIQUE(order_id)`; `Order.shippingstatus` is `uselist=False`, so which row loads is
   arbitrary — a declined order can read as `pending` and be shipped. `project_status.md` item 43's
   premise ("nothing inserted a shipping_status row") is wrong. Fix + add a unique constraint.
-- [ ] **2. Deleting a product deletes order history.** `order_items.product_id` is
+- [x] **2. Deleting a product deletes order history.** `order_items.product_id` is
   `ON DELETE CASCADE` (`models/marketplace/order.py:34`) and `delete_product` hard-deletes
   (`product_service.py:201`). Any manager can do this to ownerless merch. Same class as item 17.
+  **FIXED** (`project_status.md` §4 item 51): products are soft-deleted through a new
+  `products.is_active` flag, and `orders_items.product_id` is `ON DELETE RESTRICT`, so the
+  database refuses to drop a product that has been ordered. The same hole through categories is
+  closed too: `products.category_id` is `RESTRICT` and `delete_category` refuses a category that
+  still has products. Follow-up: #33.
 - [x] **3. Cart IDOR.** **FIXED**: the query now also filters by `Cart.user_id`. `CartService.remove_cart` (`cart_service.py:51`) filters only by
   `Cart.id`; `user_id` is accepted but unused — any user can delete anyone's cart row.
 - [x] **4. Lottery apply ignores entry window and campaign status.** `_stage_entry`
@@ -57,17 +62,24 @@ still hold. That pass corrected line references, added the **Review** notes belo
   **Fix planned:** `docs/plans/rate-limit-client-ip.md`.
   **Review:** closer to High than Critical — it defeats the login/register limits but exposes no
   data by itself.
-  **FIXED in code** (`project_status.md` §4 item 49): `ProxyHeadersMiddleware` is gone;
+  **FIXED** (`project_status.md` §4 item 49): `ProxyHeadersMiddleware` is gone;
   `rate_limit.client_ip()` reads the entry `TRUSTED_PROXY_HOPS` from the right of
-  `X-Forwarded-For`, and login and forgot-password also have a per-email limit. Still to do on
-  Render: measure the hop count and set `TRUSTED_PROXY_HOPS` (`deployment.md` §7) — until then the
-  default `0` puts every visitor in one bucket.
+  `X-Forwarded-For`, and login and forgot-password also have a per-email limit. On Render
+  `TRUSTED_PROXY_HOPS=3` (measured 2026-11-14: visitor, Cloudflare, Render's proxy), and 12
+  logins with a rotating fake header returned 429 from the 11th on.
 - [ ] **8. PayPal capture under row locks, no reconciliation.** `finalize_paypal_payment` calls
   `capture_order` (network, 10s timeout) while holding `FOR UPDATE` on payment/ticket_type/products
   (`payment_service.py:153`, `:182`). If PayPal captures but the response times out or our commit
   fails → charged, DB `pending`. The webhook re-calls `capture_order` → 422 already captured →
   500 → retried for 3 days, never resolves. Webhook should apply the event, not re-capture.
   Design it together with #30 and #32 (same function, same PayPal calls).
+  Also covers the rest of #36: `capture_order` and `verify_webhook_signature` let `httpx` errors
+  escape as a bare 500. Not a simple 502 like checkout: a capture that times out may have
+  charged the fan, and `ORDER_NOT_APPROVED` / `ORDER_ALREADY_CAPTURED` need their own handling,
+  so the answer depends on reconciling with PayPal.
+  Also settles captures left pending by #32: the payment stays `pending` with its capture id, and
+  a later capture call or webhook re-captures and gets `ORDER_ALREADY_CAPTURED` today. The webhook
+  should apply `PAYMENT.CAPTURE.COMPLETED` / `DENIED` instead.
 
 ## 🟠 High
 
@@ -81,14 +93,20 @@ still hold. That pass corrected line references, added the **Review** notes belo
 - [x] **10. `DEBUG` defaults to `True`** (`settings.py`), contradicting `deployment.md` and the
   `email_sender.py` comment. An env missing `DEBUG` prints reset tokens to logs and sends no email.
   **FIXED**: `DEBUG` now defaults to `False`, matching `deployment.md`.
-- [ ] **11. Redis outage → 500s.** `CacheService` has no `RedisError` handling. Invalidation runs
+- [x] **11. Redis outage → 500s.** `CacheService` has no `RedisError` handling. Invalidation runs
   after commit, so checkout/payment 500 on an order that actually succeeded.
   **Fix planned:** `docs/plans/redis-outage.md` (fail-open reads, best-effort invalidation and
   email dispatch, client timeouts).
-- [ ] **12. Abandoned direct-sale PayPal ticket locks the fan out.** `pending_payment` counts as
+  **FIXED** (`project_status.md` §4 item 56): cache reads fall back to Postgres, cache clears after
+  a commit are logged and skipped, transactional emails are best-effort, the lottery draw answers
+  503 when it can't be queued, and Redis calls time out after 1 s (one retry, about 2 s at worst).
+- [x] **12. Abandoned direct-sale PayPal ticket locks the fan out.** `pending_payment` counts as
   live (`ticket_service.py:54`) but direct tickets have no deadline/sweep.
-  **DEFERRED**: to be fixed later, with #26 and #27.
-- [ ] **13. Resale cap counts cancelled/declined orders** (`order_service.py`, no status
+  **FIXED without a sweep** (`project_status.md` §4 item 55): the fan's next `checkout_ticket` for
+  the same concert cancels their own pending direct-sale PayPal checkout, and the new
+  `POST /payment/paypal/cancel/{pg_order_id}` cancels it when they back out on PayPal. A pending
+  direct-sale ticket holds no seat, so nothing else needs one.
+- [x] **13. Resale cap counts cancelled/declined orders** (`order_service.py`, no status
   filter). ~~Computed before the lock (concurrent checkouts can both pass)~~ — **race FIXED**:
   `checkout` now runs the cap check after the `FOR UPDATE` on the cart's products, and
   `fn_enforce_resale_cap` takes a `pg_advisory_xact_lock` on (buyer, product) before its sum
@@ -105,11 +123,19 @@ still hold. That pass corrected line references, added the **Review** notes belo
   with no status filter either, so it needs its own migration. And once only `confirmed` orders
   count, a fan can open several `pending` PayPal orders that each pass the cap and capture them
   all — `finalize_paypal_payment` has to re-check the cap before capturing.
-- [ ] **14. `cancel_placed_order` doesn't restock, refund, or bust the product cache.**
+  **FIXED** (`project_status.md` §4 item 58): the cap counts every order except cancelled ones, in
+  `OrderService._units_already_ordered` and in `fn_enforce_resale_cap` (migration `e8b4d6f0a2c5`).
+  Pending orders still count, so a pending PayPal order reserves its units and no capture-time
+  re-check is needed; a fan's own stale pending PayPal orders are cancelled at their next
+  checkout, before the cap check.
+- [x] **14. `cancel_placed_order` doesn't restock, refund, or bust the product cache.**
   **OUT OF SCOPE**: the frontend doesn't use this endpoint; not in current scope.
   **Review:** the route is still live. `PATCH /order/cancel/{order_id}` (`router/marketplace/order.py:80`)
   has no rate limit and lets a fan cancel their own paid, unshipped order with no refund or
   restock. Remove or disable the route until the service is finished.
+  **MITIGATED** (`project_status.md` §4 item 50): the route is no longer registered, so nothing
+  can call the function. The function itself is unchanged; finish it (refund, restock, cache)
+  before registering a route for it again.
 - [x] **15. Cart price drift.** Re-adding an item updates `total_price` from the current price but
   leaves `Cart.price` stale (`cart_service.py` add_to_cart); checkout uses `total_price` for the
   order total and `price` for line items → they don't reconcile.
@@ -122,13 +148,16 @@ still hold. That pass corrected line references, added the **Review** notes belo
   **FIXED**: `paypal_client.order_id_from_webhook` reads the order id from `CHECKOUT.ORDER.*` (`resource.id`)
   or `PAYMENT.CAPTURE.*` (`supplementary_data`) events; anything else gets a 200 and is ignored.
   What happens after an order id is found is unchanged (#8).
-- [ ] **26. Unpaid PayPal orders can be shipped.** The PayPal path creates the order's
+- [x] **26. Unpaid PayPal orders can be shipped.** The PayPal path creates the order's
   `shipping_status` row as `pending` before payment (`payment_service.py:51`), and `ship_order`
   checks only the shipping status, not `order.status` (`order_service.py:202`). An abandoned or
   not-yet-captured order shows up on the manager orders page and can be marked shipped. Require
   `order.status == confirmed` in `ship_order`.
   **Review:** no longer deferred — the guard doesn't depend on #12 or #27 (one check plus a test).
   `update_shipping_status` (`order_service.py:164`) needs the same check.
+  **FIXED** (`project_status.md` §4 item 50): `ship_order` rejects any order that isn't
+  `confirmed` with `400 order_not_paid`, and so does the admin `update_shipping_status` for every
+  target status except `cancelled`.
 - [ ] **30. PayPal `create_order` runs under row locks.** Same class as #8, at checkout rather than
   capture. `OrderService.checkout` locks the cart's products `FOR UPDATE` (`order_service.py:69`)
   and `checkout_ticket` locks the user and the ticket type (`ticket_service.py:91`, `:99`); both
@@ -148,28 +177,43 @@ still hold. That pass corrected line references, added the **Review** notes belo
 
 ## 🟡 Medium
 
-- [ ] **18.** `change_password_process` doesn't revoke refresh tokens (reset does).
+- [x] **18.** `change_password_process` doesn't revoke refresh tokens (reset does).
   **Review:** low impact today — `create_tokens` already revokes every other token at login, so
   the only live token at that point is the one in use. It matters when that token is the stolen one.
-- [ ] **19.** Password-reset JWTs are reusable until expiry (no `jti` / password-hash binding).
-- [ ] **20.** Refresh tokens stored plaintext; every login revokes all other sessions
+  **FIXED** (`project_status.md` §4 item 54): the change revokes every refresh token, and
+  `PUT /profile/change-password` then issues the caller a fresh session (new refresh cookie and
+  access token in the response), so a stolen copy dies and the user stays logged in.
+- [x] **19.** Password-reset JWTs are reusable until expiry (no `jti` / password-hash binding).
+  **FIXED** (`project_status.md` §4 item 54): the reset token carries a fingerprint of the
+  password hash it was issued against, and `set-password` rejects it once the hash has changed.
+  A link works once, and dies early if the password changes another way. No migration.
+- [x] **20.** Refresh tokens stored plaintext; every login revokes all other sessions
   (`auth_service.py` `create_tokens`).
   **Review:** only the plaintext storage is a defect. One session per user is the documented
   design (see the comment in `create_tokens`).
+  **FIXED** (`project_status.md` §4 item 64): the table stores the token's SHA-256
+  (`refresh_tokens.token_hash`, unique index); existing rows were hashed in place, so nobody was
+  logged out. One session per user is unchanged.
 - [x] **21.** `get_current_user`: `uuid.UUID(payload.get("sub"))` 500s on missing `sub`; unknown
   user returns 404 instead of 401.
   **FIXED**: a missing or malformed `sub` and an unknown user all return 401 (`None` for
   `get_current_user_optional`).
-- [ ] **22.** Rate limiter `INCR` + `EXPIRE` aren't atomic (crash between → key never expires);
+- [x] **22.** Rate limiter `INCR` + `EXPIRE` aren't atomic (crash between → key never expires);
   `user_key` implicitly depends on `get_current_user` running first.
   **Half fixed**: the counter is created with its TTL and incremented in one `MULTI` transaction
   (`SET key 0 EX window NX` + `INCR`), so it can't exist without an expiry. The `user_key`
   ordering dependency is still open.
-- [ ] **23.** Paginated pages return `count=len(data)` (page size, not total)
-  (`order_service.py:267`, `ticket_service.py:281`, `product_service.py:477`); manager orders page
-  loads every product and order id into memory.
+  **FIXED** (`project_status.md` §4 item 52): `rate_limit()` makes a `user_key` limiter depend on
+  `get_current_user`, and a `user_or_ip_key` limiter on `get_current_user_optional`, so the order
+  of a route's dependencies no longer matters. Listed the wrong way round, `user_key` used to 500
+  and `user_or_ip_key` put signed-in users in the guests' IP bucket.
+- [x] **23.** Paginated pages return `count=len(data)` (page size, not total); the manager orders
+  page loaded every product and order id into memory. **FIXED** (`project_status.md` §4 items 60
+  and 62): all five endpoints return the total across pages, and the manager orders page filters,
+  counts and pages in SQL (one subquery for the company's products), loading only the page's orders
+  and their products.
 - [ ] **24.** Draw is O(entries × preferences) plus O(ranks × campaigns × entries).
-- [ ] **25.** If `notify_managers_of_draw_completion` fails after commit, the Celery task's
+- [x] **25.** If `notify_managers_of_draw_completion` fails after commit, the Celery task's
   `except` notifies managers the draw *failed*. Anything after `commit_or_raise` in `draw_lottery`
   triggers it: the completion notification's own commit, or `delete_cached_concert_detail` when
   Redis is down (#11). Managers see "failed" for a draw that committed, Celery records the task as
@@ -177,25 +221,64 @@ still hold. That pass corrected line references, added the **Review** notes belo
   treat post-commit steps as best-effort (log, don't re-raise) so only errors before the commit
   reach the task's failure path.
   **Fix planned:** `docs/plans/lottery-draw-post-commit.md` (move post-commit steps into the task).
-- [ ] **27. Abandoned PayPal marketplace orders stay `pending` forever.** If the fan never approves
+  **FIXED** (`project_status.md` §4 item 57): `draw_lottery` ends at its commit; `draw_lottery_task`
+  runs the cache clear and the completion notification afterwards, each in its own guard, outside
+  the `try` that leads to the failure notification. The failure notification is guarded too, so it
+  can't mask the original error.
+- [x] **27. Abandoned PayPal marketplace orders stay `pending` forever.** If the fan never approves
   on PayPal, `finalize_paypal_payment` never runs: the order, its payment and its shipping status
   stay `pending` with no deadline or sweep. No stock is held and the cart isn't cleared, so the fan
   can re-checkout, but the stale orders clutter order history and the manager orders page, feed the
   resale cap (#13), and look shippable (#26). Same root cause as #12 (no expiry for PayPal pending
   state); fix them together.
-  **DEFERRED**: to be fixed later, with #12 and #26.
-- [ ] **31. Stock gone between PayPal approval and capture leaves everything pending.** When the
+  **FIXED without a sweep** (`project_status.md` §4 item 55): the fan's next checkout cancels
+  their own pending PayPal orders, and the cancel endpoint cancels one when they back out on
+  PayPal. Orders left by a fan who never returns still stay `pending`; they block nothing. They
+  still count toward the resale cap (#13), until that fan's next checkout cancels them.
+- [x] **31. Stock gone between PayPal approval and capture leaves everything pending.** When the
   tier is sold out or a product is short at capture time, `finalize_paypal_payment` returns `None`
   without changing anything (`payment_service.py:142`, `:180`): the fan, who already approved on
   PayPal, gets a 404, and the ticket or order stays `pending`. Nothing was captured, so no money
   is lost, but it feeds #12 and #27. Mark the payment failed and cancel the ticket/order instead.
   Found in the 2026-11-13 review.
-- [ ] **32. Capture success is read from the order status only.** `finalize_paypal_payment` treats
+  **FIXED** (`project_status.md` §4 item 59): the payment fails, the ticket or order (and its
+  shipping status) is cancelled, nothing is captured, and the endpoint answers 200 with
+  `status: "failed"`, like a declined capture.
+- [x] **32. Capture success is read from the order status only.** `finalize_paypal_payment` treats
   the capture response's top-level `status == "COMPLETED"` as paid (`payment_service.py:154`,
   `:183`) and never reads the capture's own status
   (`purchase_units[].payments.captures[].status`), which can be `PENDING` or `DECLINED` on a
   completed order. Not reproduced against the sandbox. Check the capture status too.
   Found in the 2026-11-13 review.
+  **FIXED** (`project_status.md` §4 item 65): only a `COMPLETED` capture is paid; `DECLINED` (or
+  any other) fails the payment; `PENDING`, or a completed order that lists no capture, leaves the
+  payment and its ticket or order pending with the capture id kept. `capture_order` now asks for
+  the full response (`Prefer: return=representation`). Settling a pending capture later is part
+  of #8.
+- [x] **33. A pending PayPal order can still be captured after its product is deactivated.**
+  Applies once products are soft-deleted (#2). `finalize_paypal_payment` re-checks stock before
+  capturing but not whether the product is still on sale, so an order placed while the product was
+  active is captured and confirmed after a manager deactivates it. Left as is for now: the fan
+  ordered while it was on sale, and stock is still enforced. To fix later, with the other PayPal
+  pending-state items (#27, #31): treat an inactive product at capture like missing stock — fail
+  the payment and cancel the order instead of capturing. Noted 2026-11-14.
+  **FIXED** (`project_status.md` §4 item 59), together with #31 through the same code path.
+- [x] **34. Fan order items have no product name.** `OrderItem` (`schema/marketplace/order.py`)
+  carried ids, quantity and price only, so a deactivated product (gone from the store list, its
+  detail a 404) showed as "Unknown product" in a fan's past orders. Found by the frontend's live
+  e2e run, 2026-11-17. **FIXED** (`project_status.md` §4 item 61): `product_name` on every order
+  item, read from the product row whatever its `is_active`.
+- [x] **35. The forgot-password per-IP limit fires before the per-email one.**
+  `POST /profile/forgot-password` has `rate_limit(3, 60, ip_key)` as a dependency, so from one
+  network a 4th request within a minute gets the per-IP 429 (no `code`) and the per-email
+  `too_many_reset_requests` is nearly unreachable. Both refuse, so it is safe; only the message
+  differs. Options: raise the per-IP limit on this route (5–10/min), or check the email first.
+  Found 2026-11-17. **FIXED** (`project_status.md` §4 item 63): the per-IP limit on this route is
+  8/min, so one user's 4th request gets `too_many_reset_requests`.
+- [x] **36. A PayPal failure at checkout was an unhandled 500.** `create_order` let
+  `httpx.HTTPError` escape. **FIXED for order creation** (`project_status.md` §4 item 61): it is a
+  502 `payment_gateway_unavailable`, with nothing created. The capture and webhook half is folded
+  into #8, since what to answer there depends on reconciliation. Found 2026-11-17.
 - [x] **29. `manager-*-page` reads have no auth and no server-side company scoping.**
   `GET /concerts/manager-events-page`, `/groups/manager-groups-page`,
   `/idols/manager-idols-page`, `/idols/manager-idol-form-page`,
@@ -216,7 +299,9 @@ still hold. That pass corrected line references, added the **Review** notes belo
   empty page object (2026-09-29).
 - ~~`/account/verify` returns 401 for "already verified"~~ — fixed: `409` for already verified,
   `400` for a bad token or unknown user (`ConflictError` added to `app/exception/common.py`).
-- No `logging` anywhere in `app/` — `print()` only; email failures swallowed, never retried.
+- ~~No `logging` anywhere in `app/` — `print()` only; email failures swallowed~~ — fixed
+  (`project_status.md` §4 item 53): every module logs through `logging`, and a failed email is
+  logged with its traceback. Still not retried.
 - ~~`verify_token_and_get_user_id` / `verify_rtoken_and_get_user_id` near-duplicates~~ — fixed:
   merged into `jwt_manager.decode_email_token(token, expected_type)`.
 - ~~`CacheService` ↔ services import each other~~ — fixed: invalidation split into
@@ -231,25 +316,26 @@ still hold. That pass corrected line references, added the **Review** notes belo
   `"JPY"`; leftover tutorial comment in `main.py`~~ — fixed: renamed to `max_rank`, default is
   `"JPY"`, and the comment is gone.
 
-## Suggested order (updated 2026-11-13)
+## Suggested order (updated 2026-11-18)
 
-Fixed so far: #1, #3, #4, #5, #6 (mitigated), #7, #9, #10, #15, #16, #17, #21, half of #22,
-#28, #29, and eight code smells.
+Fixed so far: #1, #2, #3, #4, #5, #6 (mitigated), #7, #9, #10, #11, #12, #13, #14 (mitigated), #15,
+#16, #17, #18, #19, #20, #21, #22, #23, #25, #26, #27, #28, #29, #31, #32, #33, #34, #35, #36
+(checkout; the capture half is in #8), and nine code smells.
 
 1. ~~Quick wins: #10, #15, #16, #17~~ (done).
-2. **New quick wins:** #26 require `confirmed` before shipping; #14 remove or disable the cancel
-   route.
+2. ~~New quick wins: #26 require `confirmed` before shipping; #14 remove or disable the cancel
+   route~~ (done).
 3. **Security:** ~~#28 broken/unguarded address lookup~~ (done); ~~#7 spoofable IP rate limits~~
-   (done in code; set `TRUSTED_PROXY_HOPS` on Render); ~~#29 unauthenticated manager pages~~ (done).
-4. **Data integrity and money:** #2 product delete wipes order history (migration to `RESTRICT` +
-   soft delete or block).
-5. **Planned:** #11 Redis outage handling (plan in `docs/plans/redis-outage.md`) together with
-   #25 (plan in `docs/plans/lottery-draw-post-commit.md`) — the Redis fix removes one trigger of
-   #25.
-6. **Auth:** #18, #19, then the plaintext-storage half of #20.
-7. **PayPal pending state:** #12 (abandoned ticket locks the fan out) and #27 (abandoned orders
-   never expire) with a scheduled sweep, plus #31 and #13 (the cap can only count `confirmed`
-   orders once pending ones expire or are re-checked at capture).
-8. **Needs design first:** #8 PayPal capture under locks / webhook reconciliation, with #30 and
-   #32.
-9. **Whenever convenient:** #22, #23, #24.
+   (done); ~~#29 unauthenticated manager pages~~ (done).
+4. ~~Data integrity and money: #2 product delete wipes order history (migration to `RESTRICT` +
+   soft delete or block)~~ (done).
+5. ~~**Planned:** #11 Redis outage handling and #25 committed draw reported as failed~~ (both
+   done).
+6. ~~**Auth:** #18, #19, then the plaintext-storage half of #20~~ (done).
+7. **PayPal pending state:** ~~#12, #27~~ (done without a sweep: released on the fan's next
+   checkout or on PayPal cancel), ~~#13~~ (the cap ignores cancelled orders), ~~#31, #33~~ (a
+   capture whose goods are gone fails the payment). A scheduled sweep is still needed for unpaid
+   lottery wins, which do hold seats (`project_status.md` §8).
+8. **Needs design first:** #8 PayPal capture under locks / webhook reconciliation, with #30,
+   the capture half of #36, and settling the captures #32 leaves pending (~~#32~~ itself is done).
+9. **Whenever convenient:** ~~#22, #23~~ (done), #24.

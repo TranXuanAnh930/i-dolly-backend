@@ -14,6 +14,10 @@ class Settings(BaseSettings):
     REDIS_PORT : int
     REDIS_DB : int
 
+    # Seconds before a cache/rate-limiter Redis call gives up (connect and each read/write). Not used
+    # by Celery's broker connection.
+    REDIS_SOCKET_TIMEOUT: float = 1.0
+
     # Celery uses the same Redis instance on a separate DB index from the cache/rate limiter.
     CELERY_BROKER_DB: int = 1
     DATABASE_NAME : str
@@ -25,6 +29,9 @@ class Settings(BaseSettings):
     # When true, send_email() prints emails (including tokens) to the console instead of sending.
     # Dev only; never enable in production. Defaults to off so a missing env var fails safe.
     DEBUG: bool = False
+
+    # Level for the app's own loggers (app/config/log_config.py): DEBUG, INFO, WARNING or ERROR.
+    LOG_LEVEL: str = "INFO"
 
     # Public URL of this API, used in links sent by email.
     BASE_URL: str = "http://localhost:8000"

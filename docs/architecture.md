@@ -19,12 +19,16 @@ How the codebase is organized and the conventions new code should follow. For th
   (`app/tasks/lottery.py`, `app/tasks/email.py`) today; new tasks go in `app/tasks/` and must be
   added to `celery_app.py`'s `include=[...]` list — a task not listed there is never discovered by
   a worker, even if it's `@celery_app.task`-decorated.
-- **JWT** (python-jose, HS256): short-lived access tokens + opaque UUID refresh tokens in a
-  `refresh_tokens` table, rotated on every login/refresh, delivered as an
+- **JWT** (python-jose, HS256): short-lived access tokens + opaque UUID refresh tokens, stored in
+  the `refresh_tokens` table only as their SHA-256 (`token_hash`; `app/utils/hashing.py`), rotated
+  on every login/refresh, delivered as an
   `httponly/secure/samesite=none` cookie. `samesite=none` because the frontend and API are on
   different origins — a `Lax` cookie wouldn't survive the cross-site refresh call. A separate
   secret (`JWT_EMAIL_SECRET_KEY`) signs email-verification/password-reset tokens, discriminated by
-  a `type` claim so one can't be replayed as the other.
+  a `type` claim so one can't be replayed as the other. A reset token also carries `pwd`, a
+  truncated SHA-256 of the password hash it was issued against; `set-password` rejects it once
+  the hash differs, so a reset link works once. Changing the password (either way) revokes every
+  refresh token; `change-password` then issues the caller a fresh pair.
 - **bcrypt** via passlib for password hashing.
 - A `mock` payment gateway (`PaymentGateway.mock`, driven by `simulate_succ`) plus PayPal;
   `PaymentGateway` stays an enum so a future gateway has somewhere to slot in.
@@ -32,13 +36,13 @@ How the codebase is organized and the conventions new code should follow. For th
   not `BackgroundTasks`, so a non-request-scoped caller (`lottery_draw_service.draw_lottery`, also
   a Celery task) can send mail too. Subject/body text for each email lives in
   `app/utils/email_templates.py`'s `EmailTemplate` enum, not inlined at the call site. With
-  `settings.DEBUG=true`, email bodies (including verification/reset tokens) print to the console
-  instead of sending, since `.env.example`'s `RESEND_API_KEY` is a placeholder — must stay
+  `settings.DEBUG=true`, email bodies (including verification/reset tokens) are logged at INFO
+  instead of sent, since `.env.example`'s `RESEND_API_KEY` is a placeholder — must stay
   `false` in production.
 - **anthropic** SDK for FAQ instant answers on the contact page
   (`app/services/shared/faq_answer_service.py`, model `claude-haiku-4-5`, structured output via
   `messages.parse`). Answers only from `app/content/faq.md` / `faq.ja.md`; off when
-  `ANTHROPIC_API_KEY` is unset, and with `DEBUG=true` it prints instead of calling the API.
+  `ANTHROPIC_API_KEY` is unset, and with `DEBUG=true` it logs the question instead of calling the API.
 - **boto3** (only imported when `STORAGE_BACKEND=s3`) for S3-compatible image storage — see §3.
 - Docker Compose (`app` + `postgres:16` + `redis`) for local dev; the Dockerfile runs
   `alembic upgrade head` before `uvicorn`. `PYTHONDONTWRITEBYTECODE=1` avoids a stale-bytecode
@@ -89,6 +93,19 @@ on `payment_service` crosses that boundary on purpose.
      also call its inherited `delete_cached_*` right after a mutating service call.
 
    A service must never import `cache_service`, since that would recreate the cycle.
+
+   **A Redis outage is not a site outage.** Every read goes through `app/cache/guards.py`:
+   `cache_get` treats a Redis error as a miss (the page is built from Postgres) and `cache_set`
+   skips the write. Every `delete_cached_*` carries `@best_effort`: a Redis error is logged and
+   skipped, because it runs after a commit that can't be undone, and the response must report the
+   committed write. The cost is a page up to 5 minutes stale (`TTL_SECONDS`) after Redis
+   recovers; none at all when Redis restarts empty, as Render Key Value does. Transactional emails
+   go through `app/utils/email_dispatch.py::dispatch_email`, which logs and drops an email the
+   broker can't take. The lottery draw is the exception: queueing it is the whole operation, so
+   `PUT /concerts/lottery-draw/{id}` answers 503. The Redis client (`app/cache/redis_client.py`)
+   times out after `REDIS_SOCKET_TIMEOUT` (1 s) with one immediate retry, so a dead Redis costs
+   about 2 s per call rather than a hung request. Only Redis errors are caught; any other
+   exception still surfaces.
 
 Cross-service calls go through the class too (`PaymentService.create_ticket_payment(...)`, never a
 bare function). Two same-named functions in different service files (e.g. both
@@ -189,6 +206,14 @@ The `FOR UPDATE` locking in checkout and the lottery draw is what keeps that saf
 
 ## 3. Cross-cutting pieces
 
+- **Logging** (`app/config/log_config.py`): every module logs through
+  `logging.getLogger(__name__)`, so the app's loggers all sit under `app`. `configure_logging()`
+  sets that branch to `LOG_LEVEL` (default `INFO`) and, when the root logger has no handler yet,
+  adds one writing `time level logger: message` to stdout. It runs in `main.py` and in
+  `app/celery_app.py`. Under uvicorn that stdout handler prints the records; in the Celery worker,
+  Celery replaces the root handlers at startup and the records come out in Celery's format at its
+  `--loglevel`. Library loggers (SQLAlchemy, httpx, ...) stay at the root's default `WARNING`. No
+  `print()` in `app/`. Failed emails are logged with their traceback and not retried.
 - **`app/deps/auth.py::get_current_user`** — decodes the bearer JWT, loads the `Users` row, sets
   `request.state.user` (read by the rate limiter's `user_key`). `require_admin`/
   `require_manager_or_admin` check `current_user.role`, not the deprecated `is_admin` bool.
@@ -207,11 +232,17 @@ The `FOR UPDATE` locking in checkout and the lottery draw is what keeps that saf
   and no way for a crash to leave a counter without an expiry (which would rate-limit that client
   forever). A transaction is enough because neither command depends on the other's result; logic
   that has to branch on a value read mid-way would need a Lua script instead. Past the limit it
-  reads the `TTL` (a separate call, only for the 429 message). On a Redis error it prints a
-  warning and lets the request through (fail-open). A third key function, `user_or_ip_key`, is
+  reads the `TTL` (a separate call, only for the 429 message). On a Redis error it logs a
+  one-line warning (no traceback, so an outage doesn't flood the logs) and lets the request
+  through (fail-open). A third key function, `user_or_ip_key`, is
   for auth-optional routes (`get_current_user_optional`): it keys on the user when a token was
   sent and falls back to the `ip_key` bucket for guests. `user_key`/`user_or_ip_key` read
-  `request.state.user`, so the auth dependency must come before `rate_limit` in the signature. `ip_key` takes the visitor's address from `client_ip()`, the one function that decides it.
+  `request.state.user`, which the auth dependencies set, so `rate_limit()` makes its limiter
+  depend on `get_current_user` (for `user_key`) or `get_current_user_optional` (for
+  `user_or_ip_key`) itself. FastAPI resolves a dependency once per request, so a route that also
+  declares it doesn't authenticate twice, and the order of the dependencies in a route's
+  signature doesn't matter. A `user_key` limiter on a route with no auth dependency makes the
+  route require login (401). `ip_key` takes the visitor's address from `client_ip()`, the one function that decides it.
   Each trusted proxy appends the address it received the request from to `X-Forwarded-For`, so
   with `TRUSTED_PROXY_HOPS` proxies in front the visitor is that many entries from the right;
   everything further left was written by the client and is ignored. With the setting at `0`
@@ -223,7 +254,7 @@ The `FOR UPDATE` locking in checkout and the lottery draw is what keeps that saf
   **Per-account limits.** IP limits can't stop an attacker with many real IPs, so two routes also
   count per email: `POST /account/login` allows 5 failed attempts per 15 minutes (checked before
   the password; a success clears the count) and `POST /profile/forgot-password` allows 3 requests
-  per hour. Both count registered and unregistered addresses the same way, so the 429 doesn't
+  per hour (its per-IP limit, 8/min, is set above that so a single user sees the per-email 429). Both count registered and unregistered addresses the same way, so the 429 doesn't
   reveal whether an account exists, and key on a SHA-256 of the lower-cased email. The trade-off:
   anyone who knows an address can lock its login for up to 15 minutes.
 
@@ -267,6 +298,9 @@ to Render on `main`.
 
 ## 5. Conventions for new code
 
+- Log with `logger = logging.getLogger(__name__)`, never `print()`. Use `logger.exception(...)`
+  inside an `except` block when the traceback matters, and a one-line `logger.warning` for an
+  expected, repeated failure (for example, Redis down on every request).
 - Route prefixes are lowercase, matching every existing router (`/cart`, `/categories`,
   `/order`, `/payment`, ...).
 - Every mutating/user-scoped query filters by `user_id` or `company_id` at the query level, not

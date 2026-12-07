@@ -1,12 +1,15 @@
+import logging
 import uuid
 from datetime import datetime, timezone
 
+import httpx
 from sqlalchemy.orm import Session
 
 from app.cache.invalidation import CacheInvalidation
 from app.db.models.events import Ticket, TicketType
 from app.db.models.marketplace import Cart, Order, OrderItem, Payment, Product
 from app.db.models.marketplace import ShippingStatus as ModelShipStatus
+from app.exception.checkout import PaymentGatewayError
 from app.exception.db_triggers import commit_or_raise
 from app.schema.events import TicketCheckoutCreate, WonTicketCheckoutCreate
 from app.schema.events.ticket import TicketStatus
@@ -16,10 +19,27 @@ from app.schema.marketplace import ShippingStatus as SchemaShipStatus
 from app.schema.shared import NotificationType
 from app.services.shared.notification_service import NotificationService
 from app.utils.mock_id import generate_mock_id
-from app.utils.paypal_client import capture_id_from_response, capture_order, create_order, extract_approval_url
+from app.utils.paypal_client import (
+    capture_id_from_response,
+    capture_order,
+    capture_status_from_response,
+    create_order,
+    extract_approval_url,
+)
+
+logger = logging.getLogger(__name__)
 
 
 class PaymentService:
+
+    @staticmethod
+    def _create_paypal_order(amount: float) -> dict:
+        """create_order, with PayPal's HTTP and network failures turned into PaymentGatewayError."""
+        try:
+            return create_order(str(amount), "JPY")
+        except httpx.HTTPError as e:
+            logger.warning("PayPal create_order failed: %s", e)
+            raise PaymentGatewayError("PayPal create_order failed") from e
 
     @staticmethod
     def create_payment(db:Session, user_id:uuid.UUID, order:Order, data:PaymentCreate) -> Payment:
@@ -43,7 +63,7 @@ class PaymentService:
                 shipstatus = ModelShipStatus(order_id=order.id, status=SchemaShipStatus.pending)
         elif gateway == PaymentGateway.paypal:
             payment_status = PaymentStatus.pending
-            order_response = create_order(str(data.amount), "JPY")
+            order_response = PaymentService._create_paypal_order(data.amount)
             pg_order_id = order_response["id"]
             pg_approval_url = extract_approval_url(order_response)
             pg_payment_id = pg_signature = None
@@ -91,7 +111,7 @@ class PaymentService:
                 pg_signature = ids["signature_id"]
                 ticket.status = TicketStatus.paid
         elif gateway == PaymentGateway.paypal:
-            order_response = create_order(str(data.amount), "JPY")
+            order_response = PaymentService._create_paypal_order(data.amount)
             pg_order_id = order_response["id"]
             pg_approval_url = extract_approval_url(order_response)
             pg_payment_id = pg_signature = None
@@ -127,6 +147,125 @@ class PaymentService:
     def fetch_all_payments(db:Session, user_id:uuid.UUID) -> list[Payment]:
         return db.query(Payment).filter(Payment.user_id==user_id).all()
 
+    # --- Abandoned PayPal checkouts: a fan who closes PayPal's page leaves a pending payment that
+    # nothing would ever finish. It's cancelled when the fan clicks "Cancel" on PayPal
+    # (cancel_paypal_payment) or when they check out again (TicketService/OrderService release
+    # helpers). A pending checkout holds no stock or seat, so cancelling only changes statuses.
+
+    @staticmethod
+    def cancel_pending_paypal_payment(
+        db: Session, payment: Payment, final_status: PaymentStatus = PaymentStatus.cancelled
+    ) -> None:
+        """End a PayPal payment that is still pending, together with what it was paying for: a
+        direct-sale ticket, or an order and its shipping status. The payment ends as `cancelled`
+        (the fan backed out) or, with `final_status=failed`, as failed (it can no longer be
+        captured). The caller has already locked `payment` and checked that it's a pending PayPal
+        payment. Doesn't commit.
+
+        Nothing else needs undoing: stock and sold_quantity only change when a payment is captured,
+        and a cancelled payment can't be captured later, because finalize_paypal_payment only
+        captures a pending one.
+        """
+        if payment.status != PaymentStatus.pending or payment.payment_gateway != PaymentGateway.paypal:
+            return None
+
+        if payment.ticket_id:
+            ticket = (
+                db.query(Ticket)
+                .join(TicketType, Ticket.ticket_type_id == TicketType.id)
+                .filter(
+                    Ticket.id == payment.ticket_id,
+                    Ticket.status == TicketStatus.pending_payment,
+                    TicketType.sale_method == SaleMethod.direct,
+                )
+                .with_for_update(of=Ticket)
+                .first()
+            )
+            # A lottery win isn't matched: it keeps its seat until its own payment deadline, and the
+            # fan can start a new payment for it.
+            if ticket:
+                ticket.status = TicketStatus.cancelled
+        elif payment.order_id:
+            order = db.query(Order).filter(Order.id == payment.order_id).with_for_update().first()
+            if order and order.status == OrderStatus.pending:
+                order.status = OrderStatus.cancelled
+                shipstatus = (
+                    db.query(ModelShipStatus)
+                    .filter(ModelShipStatus.order_id == order.id)
+                    .with_for_update()
+                    .first()
+                )
+                if shipstatus:
+                    shipstatus.status = SchemaShipStatus.cancelled
+                    shipstatus.updated_at = datetime.now(timezone.utc)
+        payment.status = final_status
+        db.flush()  # caller commits
+        return None
+
+    @staticmethod
+    def _fail_uncapturable_payment(db: Session, payment: Payment) -> Payment:
+        """The fan approved on PayPal, but what they were paying for can't be had any more (sold
+        out, or the product was taken off sale). Nothing was captured, so no money moved: fail the
+        payment, release the ticket or order, and commit. The payment comes back with status
+        `failed`, so the capture endpoint answers like it does for a declined capture, instead of
+        a 404 that leaves the ticket or order pending.
+        """
+        PaymentService.cancel_pending_paypal_payment(db, payment, PaymentStatus.failed)
+        commit_or_raise(db)
+        return payment
+
+    @staticmethod
+    def cancel_paypal_payment(db: Session, pg_order_id: str, user_id: uuid.UUID) -> Payment | None:
+        """The fan backed out on PayPal's approval page: cancel their pending payment for
+        `pg_order_id` and what it was paying for, then commit. None when there's no such payment,
+        it isn't theirs, or it's no longer pending (already captured or cancelled); the router
+        answers 404 for all three, like capture does.
+        """
+        payment = (
+            db.query(Payment)
+            .filter(
+                Payment.pg_order_id == pg_order_id,
+                Payment.user_id == user_id,
+                Payment.status == PaymentStatus.pending,
+                Payment.payment_gateway == PaymentGateway.paypal,
+            )
+            .with_for_update()
+            .first()
+        )
+        if not payment:
+            return None
+        PaymentService.cancel_pending_paypal_payment(db, payment)
+        commit_or_raise(db)
+        return payment
+
+    @staticmethod
+    def _capture_outcome(capture_response: dict) -> str:
+        """'completed', 'pending' or 'failed', from the capture's own status.
+
+        The order's top-level COMPLETED only says the capture call went through; the money moved
+        only if the capture itself is COMPLETED. A PENDING capture (held for review) may still
+        complete or be denied later, so it is neither paid nor failed. A COMPLETED order whose
+        response lists no capture can't be confirmed either, so it is treated as pending too.
+        """
+        capture_status = capture_status_from_response(capture_response)
+        if capture_status == "COMPLETED":
+            return "completed"
+        if capture_status == "PENDING":
+            return "pending"
+        if capture_status is None and capture_response.get("status") == "COMPLETED":
+            return "pending"
+        return "failed"
+
+    @staticmethod
+    def _hold_pending_capture(db: Session, payment: Payment, capture_response: dict) -> Payment:
+        """Leave the payment, and its ticket or order, pending: PayPal has not settled the
+        capture. The capture id is kept so the payment can be reconciled later (bugs.md #8)."""
+        payment.pg_payment_id = capture_id_from_response(capture_response)
+        logger.warning("PayPal order %s: capture not completed yet (%s); payment %s stays pending",
+                       payment.pg_order_id, capture_status_from_response(capture_response), payment.id)
+        commit_or_raise(db)
+        return payment
+
     @staticmethod
     def finalize_paypal_payment(db:Session, pg_order_id:str, user_id: uuid.UUID | None = None) -> Payment | None:
         payment = db.query(Payment).filter(Payment.pg_order_id==pg_order_id).with_for_update().first()
@@ -140,7 +279,7 @@ class PaymentService:
             if not ticket_type:
                 return None
             if ticket_type.sale_method == SaleMethod.direct and ticket_type.total_quantity - ticket_type.sold_quantity <= 0:
-                return None
+                return PaymentService._fail_uncapturable_payment(db, payment)
             elif ticket_type.sale_method == SaleMethod.lottery:
                 if ticket.payment_deadline_at and ticket.payment_deadline_at < datetime.now(timezone.utc):
                     # Past the deadline: expire the ticket and release its seat.
@@ -151,7 +290,10 @@ class PaymentService:
                     return None
 
             paypal_payment = capture_order(pg_order_id)
-            if paypal_payment["status"] == "COMPLETED":
+            outcome = PaymentService._capture_outcome(paypal_payment)
+            if outcome == "pending":
+                return PaymentService._hold_pending_capture(db, payment, paypal_payment)
+            if outcome == "completed":
                 payment.status = PaymentStatus.success
                 payment.is_paid = True
                 payment.pg_payment_id = capture_id_from_response(paypal_payment)
@@ -175,12 +317,19 @@ class PaymentService:
             products = db.query(Product).filter(Product.id.in_(product_ids)).with_for_update().all()
             if len(order_items) == 0 or len(products) == 0:
                 return None
+            # A product taken off sale after the fan ordered it, or short on stock by now, can't be
+            # captured: fail the payment and release the order instead of leaving it pending.
+            if any(not product.is_active for product in products):
+                return PaymentService._fail_uncapturable_payment(db, payment)
             for product in products:
                 item = next((order_item for order_item in order_items if order_item.product_id == product.id), None)
                 if product.quantity < item.quantity:
-                    return None
+                    return PaymentService._fail_uncapturable_payment(db, payment)
             paypal_payment = capture_order(pg_order_id)
-            if paypal_payment["status"] == "COMPLETED":
+            outcome = PaymentService._capture_outcome(paypal_payment)
+            if outcome == "pending":
+                return PaymentService._hold_pending_capture(db, payment, paypal_payment)
+            if outcome == "completed":
                 payment.status = PaymentStatus.success
                 payment.is_paid = True
                 payment.pg_payment_id = capture_id_from_response(paypal_payment)

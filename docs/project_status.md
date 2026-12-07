@@ -10,8 +10,11 @@ a known issue gets fixed, don't let it drift into aspirational state.
 
 ## 1. Current migration state
 
-**Chain head: `b8e2d4f6a1c3`** (`create_inquiries_table`) — 64 migrations,
-one linear chain, no branches. CI runs `alembic upgrade head` from empty against Postgres 16 on
+**Chain head: `c5e9a3b7d1f6`** (`restrict_products_category_fk`) — 68 migrations,
+one linear chain, no branches. The last three (`a1c5e7f9b3d2`, `b3d7f1a5c9e4`, `c5e9a3b7d1f6`,
+item 51 in §4) were applied to a local Postgres by the integration suite's `alembic upgrade head`
+from empty, and round-tripped once by hand (downgrade to `d4a7c9e2f1b5`, upgrade to head); not yet
+applied to Supabase. CI runs `alembic upgrade head` from empty against Postgres 16 on
 every push/PR, then the full test suite; the chain through `b8e2d4f6a1c3` passed there on
 `develop` (2026-09-29, CI run 131). Not yet re-applied to Supabase. Up through `a3f7c9e2b6d4` (`add_password_reset_to_notification_type`),
 applied and confirmed against a real Postgres instance: `alembic upgrade head` ran clean from
@@ -84,9 +87,9 @@ the original migration) since `ALTER TABLE ... RENAME TO` doesn't touch constrai
   `ticket_service.checkout_ticket()`/`checkout_won_ticket()`, `user_service.verify_rtoken()`,
   `lottery_draw_service.draw_lottery()` (`lottery_result` for every winner and loser, plus a
   payment reminder for winners, fired at draw time rather than on a schedule closer to the
-  deadline; also calls `concert_service.notify_managers_of_draw_completion()` for
-  `lottery_draw_completed` right after its own commit lands — every manager at the concert's
-  company, not just whoever triggered it),
+  deadline; `draw_lottery_task` then calls `concert_service.notify_managers_of_draw_completion()`
+  for `lottery_draw_completed` after the draw's commit, best-effort — every manager at the
+  concert's company, not just whoever triggered it),
   `lottery_entry_service._stage_entry()` (`lottery_registered`, fired the moment a fan's entry is
   staged — shared by the single and batch apply endpoints, same commit as the entry itself),
   `concert_service.notify_managers_of_draw_trigger()` (`lottery_draw_triggered`, fired from the
@@ -125,7 +128,7 @@ the original migration) since `ALTER TABLE ... RENAME TO` doesn't touch constrai
 - **FAQ instant answers on the contact page — implemented, not yet run against the real API**. Model: `claude-haiku-4-5`, the cheapest option, with no `effort`
   setting (Haiku 4.5 rejects it) and no prompt caching (Haiku 4.5 only caches prompts of 4,096+
   tokens, and on a low-traffic site cache writes would cost more than they save). With
-  `DEBUG=true` the service prints the question and never calls Claude, matching `send_email()`.
+  `DEBUG=true` the service logs the question and never calls Claude, matching `send_email()`.
   A cut-off (`max_tokens`) or refused answer returns "not answerable". Unit tests set `DEBUG`
   themselves and fake `_client` wherever the call path runs, so none can make a real request
   whatever `.env` says. Tone decided by the developer: cheerful and cute, with facts stated
@@ -1094,7 +1097,7 @@ newly introduced.
     `test_product_management.py` and `test_ticket_and_concert_endpoints.py`.
 
 49. ~~**IP rate limits could be bypassed with a forged `X-Forwarded-For`**~~ (`bugs.md` #7) —
-    **FIXED in code, one deployment step left.** `ProxyHeadersMiddleware(trusted_hosts="*")` set
+    **FIXED.** `ProxyHeadersMiddleware(trusted_hosts="*")` set
     `request.client.host` from the leftmost header entry, which the client writes, so rotating it
     gave every request a fresh bucket. Now:
     - `main.py` no longer installs the middleware. `rate_limit.client_ip()` is the only place
@@ -1110,13 +1113,380 @@ newly introduced.
       The `client_ip` and spoofing tests fail if the code reads the leftmost entry.
     - Verified with the unit suite only (594 passing) and ruff; the integration suite wasn't run
       locally for this change (no Postgres available) and is left to CI.
-    - **Still to do:** measure the hop count on Render and set `TRUSTED_PROXY_HOPS`
-      (`deployment.md` §7). Until it's set, the default `0` ignores the header and every visitor
-      shares the proxy's bucket — safe against spoofing, but one busy client can rate-limit
-      everyone.
+    - **Deployed and checked (2026-11-14):** the hop count measured on Render is 3 (visitor,
+      Cloudflare, Render's proxy; the same through the custom domain and the `onrender.com` address),
+      so `TRUSTED_PROXY_HOPS=3` there. Against production, 12 wrong-password logins with a
+      different fake `X-Forwarded-For` and email each returned ten 401s, then 429. Re-measure if
+      the proxy setup changes (`deployment.md` §7).
     - **Known limitations:** anyone who knows an email can lock its login for up to 15 minutes;
       an IPv6 client can still rotate addresses inside its own prefix; with the middleware gone
       `request.url.scheme` is `http` behind Render (nothing reads it today).
+
+50. ~~**Unpaid orders could be marked shipped**~~ (`bugs.md` #26) — **FIXED**; and the fan
+    cancel route (`bugs.md` #14) — **unregistered**.
+    - A PayPal checkout creates the order's `shipping_status` row as `pending` before the payment
+      is captured, and `ship_order` checked only that row. An abandoned or not-yet-captured order
+      could be shipped, and the buyer notified, without paying. `OrderService._require_paid` now
+      rejects any order whose status isn't `confirmed` with `400 order_not_paid`. It runs in
+      `ship_order` (after the company-scope check) and in the admin `update_shipping_status` for
+      every target status except `cancelled`, so an admin can still close out an unpaid order.
+    - `PATCH /order/cancel/{order_id}` is removed from the router. It let a fan cancel their own
+      paid order with no refund or restock, had no rate limit, and the frontend never called it.
+      `OrderService.cancel_placed_order` is kept, unchanged and unreachable, for when cancellation
+      is built properly.
+    - Tests: new `tests/unit/marketplace/test_order_service.py` (both shipping paths for
+      pending/cancelled/confirmed orders, and that no cancel route is registered; the guard tests
+      fail if the check is removed). In `tests/integration/marketplace/test_order_fulfillment.py`
+      the seeded order is now `confirmed` by default, with new cases for unpaid orders on both
+      routes; the cancel-route tests are replaced by one asserting the route is gone.
+    - Verified with the unit suite (604 passing) and ruff. The integration suite wasn't run
+      locally for this change (no Postgres available) and is left to CI.
+    - **Frontend follow-up:** the manager orders page still shows "Ship" for any order with a
+      `pending`/`processing` shipping status; it should also require `status == "confirmed"`.
+      Until then the button returns the `order_not_paid` error on an unpaid order. Handover, also
+      covering the two per-email 429 codes from item 49:
+      `docs/frontend-tasks/auth-limits-and-unpaid-orders.md`.
+
+51. ~~**Deleting a product deleted its lines from past orders**~~ (`bugs.md` #2) — **FIXED**
+    with a soft delete, the same pattern as groups and idols (item 17).
+    - **Schema**, one migration per concern: `a1c5e7f9b3d2` adds `products.is_active` (not null,
+      default true); `b3d7f1a5c9e4` changes `orders_items.product_id` from `ON DELETE CASCADE` to
+      `RESTRICT`; `c5e9a3b7d1f6` does the same for `products.category_id`. The two `RESTRICT`s are
+      the backstop: the database now refuses to delete a product that has been ordered, or a
+      category that has products, whatever the code does.
+    - **Delete** (`DELETE /products/delete/{id}`) sets `is_active = false` and removes the product
+      from every cart. **Reactivate** is a new `PATCH /products/activate/{id}`, same company
+      scoping.
+    - **Reads:** fan-facing reads filter to active products — `/products/all`, `store-page`,
+      `search`, `filter`, `pagination`, a product's own detail page (404 once deactivated), the
+      recommendations on other detail pages, and the product list on a group detail page. The two
+      manager pages still list deactivated products, with a new `is_active` field on each row, so
+      they can be reactivated. Edit, image upload and the sales page work on a deactivated product.
+    - **Buying:** `add_to_cart` answers 404 for a deactivated product; checkout raises
+      `ProductUnavailableError` (`400 product_unavailable`) if the cart still holds one, which
+      can only happen in the window between reading the cart and locking the products.
+    - **Categories:** `delete_category` refuses with `400 category_in_use` while the category has
+      any product, active or not. Before, the cascade deleted the products and their order lines.
+    - **Tests:** unit tests for delete/reactivate, the cart guard and the category guard.
+      Integration tests in `test_product_management.py`: order lines and sales survive a delete;
+      the product disappears from every fan-facing read and stays on the manager pages; carts are
+      emptied; checkout rejects a deactivated product; reactivation and its scoping; a raw SQL
+      `DELETE` of an ordered product, and of a category with products, raises a foreign-key error.
+      `test_orders_concurrency.py`'s cleanup deleted a category and relied on the cascade; it now
+      deletes the category's products first.
+    - **Verified:** 611 unit and 402 integration tests pass against local Postgres and Redis, ruff
+      clean.
+    - **Known limitations:** a PayPal order still pending when its product is deactivated can be
+      captured (`bugs.md` #33). There is no way to hard-delete a product, even one that was never
+      ordered. Group detail pages are cached for up to five minutes and only invalidated on
+      product delete/reactivate, as before for other product edits.
+    - **Frontend follow-up:** `docs/frontend-tasks/product-soft-delete.md`.
+
+52. ~~**A user-keyed rate limit depended on the order of a route's dependencies**~~ (`bugs.md`
+    #22) — **FIXED**.
+    - `user_key` and `user_or_ip_key` read `request.state.user`, which only `get_current_user` /
+      `get_current_user_optional` set. A route that listed `rate_limit(..., user_key)` before its
+      auth dependency failed with a 500 on every call (the cause of #28), and one that listed a
+      `user_or_ip_key` limiter first counted signed-in users in the guests' IP bucket.
+    - `rate_limit()` now returns a limiter that depends on the right auth dependency itself.
+      FastAPI resolves a dependency once per request, so routes that also declare it don't
+      authenticate twice. A `user_key` limiter on a route with no auth dependency makes the route
+      answer 401 without a token, instead of a 500. No route changed: all 54 routes using these
+      key functions already listed auth first.
+    - Tests: `tests/unit/test_rate_limit_auth_order.py` builds routes with the limiter listed
+      first (and one with no auth dependency at all) against the real auth dependencies; all six
+      tests fail against the old `rate_limit()`.
+    - Verified: 617 unit and 402 integration tests pass against local Postgres and Redis, ruff
+      clean.
+
+53. ~~**No logging: `print()` only, and failed emails left no trace**~~ (`bugs.md` code smell) —
+    **FIXED**.
+    - New `app/config/log_config.py::configure_logging()`, called from `main.py` and
+      `app/celery_app.py`: sets the `app` logger branch to the new `LOG_LEVEL` setting (default
+      `INFO`) and adds a stdout handler (`time level logger: message`) when the root logger has
+      none. In the Celery worker, Celery's own root handler takes over, so records appear once, in
+      Celery's format. Library loggers stay at `WARNING`.
+    - All 10 `print()` calls in `app/` are gone: the dev-mode email and FAQ question are logged at
+      INFO; a failed email is logged with `logger.exception` (traceback included); a failed or
+      cut-off FAQ answer is a warning; a Redis error in the rate limiter is a one-line warning
+      without a traceback.
+    - Tests: `tests/unit/test_log_config.py` (level from settings, one stdout handler, an existing
+      root handler is kept, libraries stay at WARNING); the email-sender, FAQ and rate-limiter
+      tests now assert on log records instead of printed output.
+    - Verified: 623 unit and 402 integration tests pass against local Postgres and Redis, ruff
+      clean. In the containers, an app record printed in the new format under the API, debug and
+      library INFO records stayed hidden, and with Celery's logging set up a record came out once
+      in Celery's format; the worker restarted cleanly. A real email task wasn't run, to avoid a
+      Resend send.
+    - **Still open:** failed emails are logged but not retried. Retrying would need
+      `send_email` to raise and the Celery task to retry, which risks duplicate emails if a send
+      half-succeeds. Item 56 made queueing an email best-effort too; neither step retries.
+
+54. ~~**Changing the password kept old sessions; reset links were reusable until expiry**~~
+    (`bugs.md` #18, #19) — **FIXED**, no migration.
+    - **#18:** `change_password_process` revokes every refresh token in the same commit as the new
+      password, and `PUT /profile/change-password` then calls `AuthService.create_tokens` and
+      answers like `POST /account/refresh` (`access_token` in the body, new `refresh_token`
+      cookie). A stolen refresh token dies; the caller stays logged in, provided the frontend
+      sends the request with credentials and uses the new access token (frontend task in
+      `docs/frontend-tasks/password-session-and-reset-links.md`). Until then the old behaviour
+      degrades safely: the user is logged out when their access token expires.
+    - **#19:** a reset token carries `pwd`, a truncated SHA-256 of the password hash it was issued
+      against (`jwt_manager.create_password_reset_token(user_id, hashed_password)`). `verify_rtoken`
+      compares it with the current hash (`hmac.compare_digest`) and rejects a mismatch as
+      `401 invalid_token`. Setting a password through the link changes the hash, so the link is
+      single-use; a change through `change-password` kills outstanding links too. The bcrypt hash
+      itself never appears in the token. Links emailed before this deploy have no `pwd` and are
+      rejected; they'd have expired within `EMAIL_TOKEN_EXPIRE_MINUTES` anyway.
+    - Tests: new `tests/unit/identity/test_jwt_manager.py` (round trip, hash not in the token, old
+      tokens without `pwd` rejected, token types not interchangeable, expiry); updated
+      `test_user_service.py` (revocation on change, mismatched fingerprint rejected). Integration
+      in `test_profile.py`: the old refresh token is refused after a change and the new one works;
+      a wrong old password leaves the session alone; a reset link works once; a link dies when the
+      password changes another way. The three behaviour tests fail against the old code.
+    - Verified: 629 unit and 406 integration tests pass against local Postgres and Redis, ruff
+      clean.
+55. ~~**Abandoned PayPal checkouts locked fans out of a concert and piled up as pending orders**~~
+    (`bugs.md` #12, #27) — **FIXED without a scheduled job**.
+    - A pending PayPal checkout holds no seat and no stock (both change only at capture), so a
+      stale one only hurts the fan who left it, and only when they come back. It's cleaned up at
+      those two moments:
+      - **Next checkout:** `checkout_ticket` cancels the fan's own pending direct-sale PayPal
+        checkout for the same concert (`TicketService._release_stale_paypal_ticket`), and
+        `OrderService.checkout` cancels their own pending PayPal orders
+        (`_release_stale_paypal_orders`), both inside the checkout's single transaction.
+      - **PayPal "Cancel":** new `POST /payment/paypal/cancel/{pg_order_id}`
+        (`PaymentService.cancel_paypal_payment`), owner-only, 404 like capture otherwise.
+      - Both go through `PaymentService.cancel_pending_paypal_payment`: payment `cancelled`, plus a
+        direct-sale ticket `cancelled`, or an order and its shipping status `cancelled`.
+    - **Locking:** payments are locked first (`with_for_update(of=Payment)`), then the ticket or
+      order, the same order `finalize_paypal_payment` uses, so a cancel and a capture of the same
+      payment serialize instead of deadlocking. The pending status is part of the locking query,
+      so a payment captured while the cancel waited drops out and is never overwritten. The ticket
+      release runs before `checkout_ticket` locks the ticket type for the same reason. A cancelled
+      payment can't be captured afterwards: capture only accepts a pending one.
+    - **Lottery wins** are never released by a direct-sale checkout. Cancelling one at PayPal
+      cancels the payment but keeps the ticket `pending_payment`, so the win keeps its seat until
+      its deadline.
+    - Tests: `tests/integration/marketplace/test_abandoned_paypal.py`, 17 tests over real HTTP and
+      Postgres with PayPal mocked — release on the next checkout for tickets and orders, a released
+      payment refusing capture, the cancel endpoint for tickets, orders and lottery wins, and guards
+      for what must not change (paid tickets, other fans, lottery wins, confirmed orders, captured
+      payments).
+    - Verified: 626 unit and 419 integration tests pass against local Postgres and Redis, ruff
+      clean.
+    - **Still open:** rows left by a fan who never returns stay `pending` (they block nothing);
+      pending orders still count toward the resale cap (#13); unpaid lottery wins still need a
+      scheduled sweep, since they do hold seats (§8). Frontend task:
+      `docs/frontend-tasks/paypal-cancel-page.md`.
+
+56. ~~**A Redis outage turned cached pages and committed writes into 500s**~~ (`bugs.md` #11) —
+    **FIXED**.
+    - **Timeouts** (`app/cache/redis_client.py`): connect and socket timeouts of
+      `REDIS_SOCKET_TIMEOUT` (1 s), and one immediate retry instead of redis-py 7's default of
+      three with exponential backoff. Measured in the container against an unreachable host:
+      about 11 s per call before, about 2 s now; a healthy call stays around 1 ms. Celery's broker
+      connection keeps its own settings: the worker blocks on Redis by design.
+    - **Reads** (`app/cache/guards.py`): all 18 `get_cached_*` methods read and write through
+      `cache_get` / `cache_set`. A Redis error is a miss, answered from Postgres, and a failed write
+      is skipped; each logs one warning with the key.
+    - **Cache clears:** all 16 `delete_cached_*` methods carry `@best_effort` (`functools.wraps`,
+      so name and signature survive): a Redis error is logged with the method's name and the call
+      returns `None`. Any other exception still raises. They run after a commit, so the response
+      reports the committed write; a skipped clear can leave a page stale for up to `TTL_SECONDS`
+      (5 minutes), or not at all if Redis restarted empty.
+    - **Emails:** the 6 transactional emails go through `app/utils/email_dispatch.py::dispatch_email`,
+      which logs (recipient and subject) and drops an email the broker can't take.
+    - **Lottery draw:** `PUT /concerts/lottery-draw/{id}` answers 503 when the task can't be queued,
+      and only notifies the company's managers that a draw started after it was queued.
+    - Tests: `tests/unit/test_redis_client.py` (timeouts, one retry); `tests/unit/test_redis_outage.py`
+      (the three guards, every cache clear with Redis down, two cached reads falling back,
+      `dispatch_email`); `tests/integration/test_redis_outage.py` over real HTTP with Redis and the
+      broker down (store page, concert detail, order and ticket checkouts, a manager edit, the
+      lottery draw), each with a healthy-path guard. 11 existing unit tests that mocked
+      `celery_app.send_task` per module now mock `dispatch_email`.
+    - Verified: 663 unit and 431 integration tests pass against local Postgres and Redis, ruff
+      clean.
+    - **Known limitations:** emails sent during an outage are lost (an outbox would fix that);
+      Celery's publish retry policy is left at its default, so a broker outage can add a short
+      delay before `dispatch_email` gives up; the rate limiter fails open, so limits don't apply
+      while Redis is down.
+
+57. ~~**A lottery draw that had committed was reported to managers as failed**~~ (`bugs.md` #25) —
+    **FIXED**, written by hand from `docs/plans/lottery-draw-post-commit.md`.
+    - The commit is the boundary. `LotteryDrawService.draw_lottery` now ends at `commit_or_raise` and
+      returns the `LotteryResult`; it no longer clears the cache or notifies managers of
+      completion. Before, anything after the commit (the cache clear when Redis was down, or the
+      completion notification's own commit) raised into the task's single `except`, which rolled
+      back, told managers the draw *failed*, and made Celery record a failure, even though winners
+      already had their tickets. A retry then answered "no open lottery campaigns".
+    - `draw_lottery_task` (`app/tasks/lottery.py`) has two levels. The inner `try` covers only the
+      draw: on an error it rolls back, then, in its own guard, notifies managers of the failure
+      (skipped if the concert no longer exists) and re-raises the original error, so a failing
+      notification (a dropped connection, say) is logged and can't replace it. After the draw
+      succeeds, `_after_draw` runs outside that `try`, with the cache clear and the completion
+      notification each in their own catch-all: a failure is logged with its traceback and nothing
+      reaches the failure path. The concert id is parsed before a session is opened, so a
+      malformed id can't leak one.
+    - **Tests:** `tests/unit/test_tasks.py` (a failing completion notification or cache clear
+      doesn't fail the draw, and a failing cache clear still sends the notification; the steps run
+      after the draw, for that concert, and not at all when the draw fails; a failing failure
+      notification or concert lookup doesn't mask the draw error; a malformed id opens no
+      session). `tests/unit/events/test_lottery_draw_service.py` now asserts the service commits and
+      leaves both steps to the task. Mutation-checked: with the steps moved back into the
+      failure path, three of the task tests fail.
+    - Verified: 670 unit and 431 integration tests pass against local Postgres and Redis, ruff
+      clean.
+    - **Known limitation:** the completion notification isn't retried. If it fails, managers get no
+      completion notice; the outcome is still on the results page
+      (`GET /lottery_entries/concert/{concert_id}/results`).
+
+58. ~~**The resale cap counted cancelled orders**~~ (`bugs.md` #13) — **FIXED**, written by hand.
+    - The 3-unit-per-product cap (resale-capped categories) summed a fan's past order lines with
+      no filter on order status, so a cancelled order kept using it up: a declined mock payment, or
+      a PayPal checkout the next checkout cancelled (item 55). A fan who wanted 2 units, abandoned
+      a PayPal checkout and retried got "would exceed the cap" while owning none.
+    - **Rule:** count the orders that still stand — confirmed and pending — and not cancelled.
+      Pending orders keep counting on purpose: a pending PayPal order reserves its units, so
+      several of them can't each pass the cap and then all be captured (capture doesn't re-check
+      it). A fan's own stale pending PayPal orders are cancelled at their next checkout, before
+      the cap check, so an abandoned one never blocks the retry.
+    - **Two places, kept in step:** `OrderService._units_already_ordered` (the query that used to
+      sit inline in `checkout`) and the trigger function `fn_enforce_resale_cap`, replaced in
+      migration `e8b4d6f0a2c5` with `AND o.status != 'cancelled'` added to its sum. The advisory
+      lock from `d4a7c9e2f1b5` is kept, and `downgrade()` restores that version exactly. If only
+      the service changed, the trigger would still reject the insert.
+    - **Tests:** `tests/integration/marketplace/test_resale_cap_status.py`, 14 tests: the helper in
+      isolation, the trigger by inserting lines directly, and end to end through
+      `POST /order/checkout` (a declined payment, an abandoned PayPal checkout and its retry), with
+      guards for what must not change (confirmed and pending orders count, the 4th unit is
+      refused, other fans and uncapped products are unaffected). The existing concurrency tests
+      (`test_resale_cap_concurrency.py`) stay green. The migration round trip was checked on the
+      test database: after `downgrade` the trigger has the lock and no status filter, after
+      `upgrade` both.
+    - Verified: 670 unit and 445 integration tests pass against local Postgres and Redis, ruff
+      clean.
+    - **Known limitations:** a pending order left by a fan who never returns keeps counting toward
+      their own cap until their next checkout. The comparison uses `!=`, so an order with a `NULL`
+      status (impossible through the ORM) would not count.
+
+59. ~~**A PayPal capture whose goods were gone left the ticket or order pending**~~ (`bugs.md` #31,
+    #33) — **FIXED**.
+    - `finalize_paypal_payment` re-checks availability before capturing, but when the direct-sale
+      tier had sold out or a product was short it returned `None`: the fan, who had already
+      approved on PayPal, got a 404 and the ticket or order stayed `pending`. A product taken off
+      sale (item 51) wasn't checked at all, so the order was captured and confirmed.
+    - Now all three cases go through `PaymentService._fail_uncapturable_payment`: it ends the payment
+      as `failed` and releases the ticket or order and its shipping status (the same helper as the
+      PayPal cancel, item 55, which gained a `final_status` argument), commits, and returns the
+      payment. Nothing is captured, so no money moves, and the endpoint answers 200 with
+      `status: "failed"` like a declined capture. A lottery win is untouched: its seat was counted
+      at the draw, so a full tier is normal there. A later capture or webhook finds the payment no
+      longer pending and does nothing.
+    - **Tests:** `tests/integration/marketplace/test_paypal_capture_unavailable.py` (sold-out
+      tier, short stock, deactivated product, each with PayPal never called and the stock
+      unchanged; guards for a normal ticket and order capture, a fully allocated lottery tier and a
+      declined capture), and three unit tests in `test_payment_service.py`. The three feature
+      tests fail against the old code.
+    - Verified: 672 unit and 452 integration tests pass against local Postgres and Redis, ruff
+      clean.
+    - **Known limitation:** the response has no reason field, so the frontend can't tell "sold out"
+      from a declined capture. Frontend task: `docs/frontend-tasks/paypal-capture-failed.md`.
+
+60. **Quick wins: real page totals, no hang when the broker is down, Redis restarts** (`bugs.md` #23
+    in part, #11 follow-up).
+    - `count` on the five paginated endpoints (`/products/pagination`, `/products/filter`,
+      `/order/manager-orders-page`, `/products/{id}/sales`, `/tickets/concert/{id}/sales`) is now the
+      total across pages, not the page length. `ProductService.pagination_process` and
+      `filter_products` return `(rows, total)`. The manager orders page's memory use is item 62.
+    - `dispatch_email` and the lottery-draw trigger call `send_task` with `ignore_result=True,
+      retry=False`. Without them each call subscribed to the result backend and retried the
+      publish, so a down broker hung the request for minutes; now it fails in about 6 s (the
+      4 s broker connection timeout) and the existing handlers log it (email) or answer 503 (draw).
+    - `redis` has `restart: unless-stopped` in `docker-compose.yaml`, like `app` and `worker`; a
+      stopped Redis container had hung the integration suite.
+    - **Tests:** total-count assertions in the unit and integration suites for the product and
+      order pages; the two `send_task` assertions check the new options.
+    - Verified: 672 unit and 452 integration tests pass, ruff clean.
+
+61. **Order item names and PayPal gateway errors** (`bugs.md` #34, #36; #35 is item 63).
+    - `OrderItem` in the order responses has `product_name`, from a property on the model that
+      reads the product row, so a deactivated product keeps its name in the fan's past orders. The
+      two fan order queries load the product with the items.
+    - `PaymentService._create_paypal_order` turns `httpx.HTTPError` into `PaymentGatewayError`
+      (`app/exception/checkout.py`, 502, `payment_gateway_unavailable`), answered by an app-level
+      handler. It covers the order, ticket and lottery checkouts, which share it. The request
+      aborts before anything is committed; the cart and stock are untouched. `capture_order` and the
+      webhook still raise bare `httpx` errors; that half is folded into `bugs.md` #8.
+    - **Tests:** `tests/integration/marketplace/test_order_item_name_and_gateway.py` (name on the
+      three order endpoints, name after deactivation, a connection error and a 401 each give 502
+      with no order, payment or cart change).
+    - Verified: 673 unit and 456 integration tests pass, ruff clean.
+    - Frontend: `docs/frontend-tasks/order-item-name-and-gateway-error.md`.
+
+62. **The manager orders page works in SQL** (`bugs.md` #23, the rest of it).
+    - `get_manager_orders_page` loaded every product, resolved each one's company in Python, and
+      pulled every matching order id into memory just to count and page them. Now
+      `OrderService._company_products_query` selects the company's products (own and ownerless; the
+      owner is the detail row's idol, else its group) as one SQL query, the page is filtered,
+      counted and sliced in the database, and only the page's orders and their products are loaded.
+      Same results and scoping as before.
+    - **Tests:** the existing manager orders tests (company scoping, pagination, admin view) pass
+      unchanged. Verified: 675 unit and 456 integration tests, ruff clean.
+
+63. **Forgot-password per-IP limit raised to 8/min** (`bugs.md` #35).
+    - `POST /profile/forgot-password` had `rate_limit(3, 60, ip_key)`, so one user's 4th request
+      within a minute hit the per-IP 429 (no `code`) before the per-email limit (3/hour) could
+      answer `too_many_reset_requests`. At 8/min the per-email limit answers first for a single
+      user; the per-IP limit still stops one IP from trying many addresses.
+    - **Tests:** two in `tests/unit/identity/test_auth_rate_limits.py` (one IP and one email reach
+      `too_many_reset_requests`; one IP and nine emails hit the per-IP limit at the 9th). Both fail
+      at 3/min.
+    - Verified: 675 unit and 456 integration tests pass, ruff clean.
+
+64. **Refresh tokens are hashed at rest** (`bugs.md` #20).
+    - `refresh_tokens.token` held the raw token, so anyone who could read the table (a backup, a
+      leaked dump, a read-only DB user) could use every live session. The column is now
+      `token_hash`: `create_tokens` stores `hash_refresh_token(token)` (SHA-256 hex,
+      `app/utils/hashing.py`) and returns the raw value for the cookie; `verify_refresh_token` and
+      `revoke_token` look up by hash. SHA-256 rather than bcrypt because the token is a random
+      UUID4, not a guessable secret, and a deterministic hash keeps the lookup an indexed equality.
+    - Migration `f2a6c8e0b4d1` hashes existing rows in SQL with the same digest
+      (`encode(sha256(convert_to(token, 'UTF8')), 'hex')`) and renames the column, so nobody is
+      logged out. Its downgrade can't recover raw tokens, so it deletes every row (everyone logs in
+      again). Migration `a4c8e2f6b0d3` adds the unique index the model always declared but no
+      migration had created, so each refresh was a table scan and uniqueness wasn't enforced.
+    - One session per user is unchanged (a login still revokes the others).
+    - **Tests:** `tests/integration/identity/test_refresh_token_storage.py` (the row holds the
+      hash, the hash can't be used as a cookie, refresh and logout still work) and a unit test in
+      `test_auth_service.py`. The three storage tests fail when the hash is replaced by the raw
+      token. The migration was checked by hand on a scratch database: a token inserted before the
+      upgrade still logs in after it, the index exists, and downgrade then upgrade work.
+    - Verified: 676 unit and 459 integration tests pass, ruff clean.
+
+65. **A PayPal capture is judged by the capture's own status** (`bugs.md` #32).
+    - `finalize_paypal_payment` took the capture response's top-level `status == "COMPLETED"` as
+      paid. That is the order's status: a completed order can carry a `PENDING` capture (held for
+      review, money not moved yet) or a `DECLINED` one, and both were confirmed as paid.
+    - `PaymentService._capture_outcome` now reads `purchase_units[].payments.captures[].status`
+      (`paypal_client.capture_status_from_response`): `COMPLETED` is paid; `PENDING`, or a
+      completed order that lists no capture, is held by `_hold_pending_capture` (payment, ticket or
+      order stay pending, stock and seats untouched, the capture id kept in `pg_payment_id`, a
+      warning logged); anything else fails the payment as a declined capture did.
+    - `capture_order` sends `Prefer: return=representation`. Without it PayPal may answer with the
+      minimal form (`id`, `status`, `links`), which has no captures: no status to check and no
+      capture id for refunds.
+    - **Known limitation:** nothing settles a held capture yet. A later capture call or webhook
+      re-captures and gets `ORDER_ALREADY_CAPTURED`; applying `PAYMENT.CAPTURE.COMPLETED` /
+      `DENIED` from the webhook is part of `bugs.md` #8. The capture endpoint now answers
+      `status: "pending"` in this case; the frontend shows that as failed until
+      `docs/frontend-tasks/paypal-capture-pending.md` is done.
+    - **Tests:** five in `test_paypal_capture_unavailable.py` (pending order, pending ticket,
+      declined capture on a completed order, a completed order with no capture, and a guard for a
+      completed capture) and three in `tests/unit/test_paypal_client.py`. The four feature tests
+      fail against the old order-status check. Eight existing tests mocked a success as a bare
+      `{"status": "COMPLETED"}`; they now mock the full response with a completed capture.
+    - Verified: 682 unit and 464 integration tests pass with #20 merged, ruff clean.
 
 ## 5. Deliberately deferred — next phase, not forgotten
 
@@ -1341,9 +1711,9 @@ looks the concert back up (the local `Concert` object from inside `draw_lottery`
 raised), and calls `ConcertService.notify_managers_of_draw_failure` for a `lottery_draw_failed`
 notification to the same audience, before re-raising the original exception unchanged — so the
 failure notification and Celery's own `FAILURE` task state both still happen, neither replaces the
-other. On the happy path, `draw_lottery` now also calls
-`ConcertService.notify_managers_of_draw_completion` (`lottery_draw_completed`) right after its own
-commit — so a manager who wasn't watching the concert's edit page when the draw finished has a
+other. On the happy path, `draw_lottery_task` also calls
+`ConcertService.notify_managers_of_draw_completion` (`lottery_draw_completed`) after the draw's
+commit, as a best-effort step (item 57) — so a manager who wasn't watching the concert's edit page when the draw finished has a
 persistent record it actually completed, not just that it started or failed. All three manager
 notifications (`lottery_draw_triggered`/`lottery_draw_failed`/`lottery_draw_completed`) carry
 `concert_id` only — no per-winner detail — the actual outcome is

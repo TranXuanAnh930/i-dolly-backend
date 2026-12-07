@@ -2,10 +2,12 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
+from app import __version__
+from app.config.log_config import configure_logging
 from app.config.settings import settings
 from app.db.session import session as SessionLocal
 from app.exception.handlers import UnhandledErrorMiddleware, register_exception_handlers
@@ -37,6 +39,8 @@ from app.router.talent.management_company import router as management_company_ro
 from app.router.talent.position import router as position_router
 from app.services.identity.auth_service import AuthService
 
+configure_logging()
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
@@ -48,7 +52,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         db.close()
     yield
 
-app = FastAPI(title="i-dolly-backend", lifespan=lifespan)
+app = FastAPI(title="i-dolly-backend", version=__version__, lifespan=lifespan)
 register_exception_handlers(app)
 
 origins = [origin.strip() for origin in settings.CORS_ORIGINS.split(",") if origin.strip()]
@@ -70,11 +74,10 @@ if settings.STORAGE_BACKEND == "local":
 
 
 @app.get("/")
-def root(request: Request) -> dict[str, str]:
-    # TEMPORARY: measures TRUSTED_PROXY_HOPS on Render (docs/deployment.md §7). Remove once it's set.
-    print(f"proxy-hops-check x-forwarded-for={request.headers.getlist('x-forwarded-for')} peer={request.client.host}", flush=True)
+def root() -> dict[str, str]:
     return {
         "message" : "i-dolly-backend is live",
+        "version" : __version__,
         "docs" : "/docs"
     }
 

@@ -50,7 +50,7 @@
 | `too_many_login_attempts` | 429 | `POST /account/login`: このメールアドレスで 15 分以内に 5 回失敗した |
 | `too_many_reset_requests` | 429 | `POST /profile/forgot-password`: このメールアドレスで 1 時間に 3 回を超えて依頼した |
 | `invalid_refresh_token` | 401 | `POST /account/refresh`: Cookie がない、期限切れ、または失効済み |
-| `invalid_token` | 400 / 401 | メール認証のリンク（400）またはパスワードリセットのトークン（401）が不正または期限切れ |
+| `invalid_token` | 400 / 401 | メール認証のリンク（400）またはパスワードリセットのトークン（401）が不正、期限切れ、または使用済み |
 | `incorrect_password` | 400 | `PUT /profile/change-password`: 現在のパスワードが違う |
 | `email_taken` | 400 | 既存のメールアドレスでの登録／マネージャーの作成 |
 | `already_verified` | 409 | 認証済みのアカウントでの `GET /account/verify` |
@@ -63,6 +63,9 @@
 | `internal_error` | 500 | 予期しないサーバーエラー（サーバー側でログに出力）。読み取りは再試行しても安全 |
 | `invalid_image` | 400 | 画像のアップロードが拒否された: 未対応の形式、5 MB 超過、またはストレージの設定ミス |
 | `insufficient_stock` | 400 | カートへの追加または注文の購入手続き: 在庫が足りない |
+| `product_unavailable` | 400 | 注文の購入手続き: カートに入れた後で無効化された商品がある |
+| `category_in_use` | 400 | 商品が残っているカテゴリの削除（管理者） |
+| `payment_gateway_unavailable` | 502 | `paypal` の購入手続き（注文／チケット）: PayPal に接続できない、または拒否された。何も作られない |
 | `cart_empty` | 404 | 空のカートでの `POST /order/checkout` |
 | `address_not_found` | 404 | 存在しない配送先住所での購入手続き |
 | `amount_mismatch` | 400 | 購入手続きの `amount` が現在の合計と一致しない（価格が変わった — 再取得すること） |
@@ -89,7 +92,8 @@
 | `lottery_preference_required` | 400 | ファンが順位を付けていないティアに応募した |
 | `lottery_entry_cap_exceeded` | 400 | このキャンペーンにはすでに応募済み |
 | `no_open_campaigns` / `entries_not_ended` | 400 | 抽選の実行が早すぎる、または抽選するものがない（マネージャー） |
-| `order_already_shipped` / `order_cancelled` / `invalid_shipping_transition` | 400 | 現在のステータスからは注文のキャンセル／発送ステータスの変更が許されない（マネージャー／管理者） |
+| `order_cancelled` / `invalid_shipping_transition` | 400 | 現在のステータスからは発送ステータスの変更が許されない（マネージャー／管理者） |
+| `order_not_paid` | 400 | `confirmed` でない注文の発送 — 例: まだキャプチャされていない PayPal の注文（マネージャー／管理者） |
 | `bad_request` / `conflict` / `rule_violation` | 400 / 409 / 400 | 汎用的なフォールバック。主にマネージャー／管理者のフォームのチェック — `detail` を表示する |
 | その他のトリガーのコード | 400 | `ticket_type_concert_mismatch`、`product_detail_kind_conflict`、`concert_capacity_exceeded`、`duplicate_ticket_type`（マネージャー／管理者のフォーム） |
 
@@ -107,9 +111,8 @@ PayPal の購入手続きは `status: "pending"` とともに **200** を返す�
 
 **ページネーション。** いくつかのエンドポイントは `page`/`limit` のクエリパラメータを取り、
 `{"page", "limit", "count", "data"}` を返す: `GET /products/pagination`、`GET /products/filter`、そしてマネージャー側の
-`GET /order/manager-orders-page`、`GET /products/{id}/sales`、`GET /tickets/concert/{id}/sales`。`count` は合計ではなく
-返されたページのサイズ（`docs/bugs_JP.md` #23）なので、まだ「最後のページ」を示す信頼できる合図はない — ページが
-短く返ってきたら止めること。それ以外のすべてのリストのエンドポイントは、ページネーションなしでコレクション全体を
+`GET /order/manager-orders-page`、`GET /products/{id}/sales`、`GET /tickets/concert/{id}/sales`。`count` は、すべてのページをまたぐ該当行の合計で、
+どのページでも同じ値なので、最後のページは `ceil(count / limit)`。それ以外のすべてのリストのエンドポイントは、ページネーションなしでコレクション全体を
 返す。
 
 **ページのエンドポイント。** 多くの画面には、そのページに必要なものをすべて 1 回のレスポンスで返す `*-page` または
@@ -151,7 +154,7 @@ Redis でキャッシュされている（TTL 5 分、書き込み時に無効�
 - マイプロフィール — §2 `Profile`
 - カート — §6 `Cart`
 - 購入手続き — §6 `Order`（`/checkout`）、`Shipping Addresses`、`Payment`
-- 注文履歴（一覧 + 詳細 + キャンセル + 発送ステータス）— §6 `Order`
+- 注文履歴（一覧 + 詳細 + 発送ステータス）— §6 `Order`
 - 支払い状況 — §6 `Payment`
 - マイチケット — §4 `Tickets`（`/mine`）
 - 抽選: キャンペーンへの応募、券種の希望の順位付け、自分の応募の確認、当選チケットの支払い — §4
@@ -229,20 +232,27 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 
 ### `PUT /profile/change-password` 🔒 fan
 - リクエスト（`ChangePasswordRequest`）: `old_password`（str）、`new_password`（str、6〜128 文字）
-- レスポンス: `{"msg": "Password changed succesfully"}`
+- レスポンス: `{"msg": "Password changed successfully", "access_token": "..."}` と新しい `refresh_token` の Cookie —
+  `POST /account/refresh` と同じ。変更前に発行されたリフレッシュトークンはすべて失効するので、呼び出し元はこの
+  リクエストを credentials 付きで送り（Cookie を受け取るため）、返されたアクセストークンに切り替える必要がある。
+  そうしないと、現在のアクセストークンの期限が切れた時点でログアウトされる。未使用のパスワードリセットのリンクも
+  無効になる
+- エラー: `400` `incorrect_password`（何も変わらず、セッションは有効なまま）
 - UI: アカウント設定
 
 ### `POST /profile/forgot-password` 🔓
 - リクエスト（`ForgotPasswordRequest`）: `email`
 - レスポンス: `{"msg": "reset link sent successfully"}`
 - UI:「パスワードをお忘れですか？」のフロー、ステップ 1。メールアドレスごとに 1 時間あたり 3 回までで、それを
-  超えると 429 `too_many_reset_requests`。
+  超えると 429 `too_many_reset_requests`。さらに IP ごとに毎分 8 回まで（429 `rate_limited`）。
 
 ### `POST /profile/set-password` 🔓
 メールで送られたリンクのトークンを使ってパスワードリセットを完了する。
 - リクエスト（`SetPasswordRequest`）: `token`（str）、`new_password`（str、6〜128 文字）
-- レスポンス: `{"msg": "password changed successfully"}`
-- UI:「パスワードをお忘れですか？」のフロー、ステップ 2（リンクの遷移先）
+- レスポンス: `{"msg": "password changed successfully"}`。すべてのリフレッシュトークンが失効する
+- エラー: トークンが不正、期限切れ、**または使用済み**のときは `401` `invalid_token`: リンクは、パスワードが発行時の
+  ままの間だけ使える。この変更より前にメールで送られたリンクも拒否される。アカウントがもう存在しなければ `404`
+- UI:「パスワードをお忘れですか？」のフロー、ステップ 2（リンクの遷移先）。`401` のときは新しいリンクの送信を促す
 
 ### `POST /profile/make-admin` 🔒 admin
 - リクエスト（`MakeAdminRequest`）: `user_id`（uuid）
@@ -782,10 +792,11 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 
 ### `DELETE /categories/delete/{id}` 🔒 admin
 - レスポンス: `{"msg": "Category deleted successfully"}`
+- エラー: 無効化されたものを含め、カテゴリに商品がある間は `400` `category_in_use`
 
 ### `GET /products/all` 🔓
 - レスポンス: `List[ProductRead]`（`id`、`name`、`price`、`description`、`quantity`、`image_url`、`category` — ID では
-  なく、カテゴリの *名前* の文字列）
+  なく、カテゴリの *名前* の文字列。`is_active` はここでは常に `true`）。無効化された商品は含まれない
 - UI: グッズのカタログのグリッド
 
 ### `GET /products/store-page` 🔓
@@ -793,25 +804,26 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
   `ProductCard` は `id`、`name`、`price`、`description`、`quantity`、`image_url`、`category`（名前）、`album`（アルバムの
   詳細または `null`）、`genres`、`artist`（クレジットされているアイドル／グループまたは `null`）、`resale_cap_quantity`
   （ファンごとの生涯の上限。カテゴリに上限がなければ `null`）
+- 無効化された商品は含まれない
 - エラー: 商品がなければ `404`
 - UI: ストアページ
 
 ### `GET /products/{id}/detail` 🔓
 - レスポンス（`ProductDetailRead`）: `product`（`ProductCard`）、`recommendations`（`List[ProductCard]`）
-- エラー: 商品が存在しなければ `404`
+- エラー: 商品が存在しない、または無効化されていれば `404`。無効化された商品は `recommendations` にも含まれない
 - UI: 商品の詳細ページ
 
 ### `GET /products/manager-products-page` 🔒 manager+ (company-scoped)
 - リクエスト: クエリパラメータ `company_id`（uuid、任意、**管理者のみ** — マネージャーは常に自分の事務所のものを
   受け取り、パラメータは無視される。管理者が省略するとすべての商品を受け取る）
 - レスポンス（`ManagerProductsPageRead`）: `products`（`List[ProductRead]`）— その事務所の商品と、所有者のない商品
-  （アルバム／グッズの詳細なし）
+  （アルバム／グッズの詳細なし）。無効化された商品も含まれ、各行に `is_active`（bool）がある
 - エラー: トークンなしなら `401`、ファンなら `403`
 - UI: マネージャー — 商品のテーブル
 
 ### `GET /products/manager-product-form-page` 🔒 manager+ (company-scoped)
 - リクエスト: クエリパラメータ `company_id`（uuid、任意、**管理者のみ** — 上と同じ）
-- レスポンス（`ManagerProductFormPageRead`）: `products`（上と同じスコープ）、`categories`、`idols`、`groups`、`colors` —
+- レスポンス（`ManagerProductFormPageRead`）: `products`（上と同じスコープ、`is_active` を含む）、`categories`、`idols`、`groups`、`colors` —
   作成／編集フォームの選択肢に必要なものすべて。マネージャーの場合、`idols` と `groups` は自分の事務所のもの。
   管理者はすべての事務所のものを受け取る。`categories`/`colors` は共有
 - エラー: トークンなしなら `401`、ファンなら `403`
@@ -878,8 +890,17 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 
 ### `DELETE /products/delete/{id}` 🔒 manager+ (same company-scoping as update)
 （更新と同じ事務所スコープ）
-- レスポンス: `{"detail": "Product Deleted successfully"}` — この一覧の他のすべての削除のエンドポイントと違い、キーが
-  `msg` ではなく `detail` であることに注意
+論理削除 — `is_active = false` を設定する。行と、それを参照するすべての注文の明細は残る。商品はストアとすべての
+カートから消え、購入できなくなる。
+- レスポンス: `{"msg": "Product Deleted successfully"}`
+- UI: マネージャー — 商品のテーブルの「削除」（表示は「無効化」のほうが正確）
+
+### `PATCH /products/activate/{id}` 🔒 manager+ (same company-scoping as update)
+（更新と同じ事務所スコープ）
+上の削除を取り消す — `is_active = true` を設定する。削除で空になったカートは元に戻らない。
+- レスポンス: `{"msg": "Product activated successfully"}`
+- エラー: `404`（その商品がない）、`403`（他の事務所の商品）
+- UI: マネージャー — 商品のテーブルで、無効化された商品の「再有効化」
 
 ### `POST /products/bulk_products` 🔒 manager+
 - リクエスト: `List[ProductCreate]`（JSON の配列。各項目に `category_id` が必要 — 一括では画像をサポートしない）
@@ -977,6 +998,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - リクエスト（`CartItem`）: `product_id`（uuid）、`quantity`（int、≥1）
 - レスポンス: スキーマで強制されていない。生の `Cart` の行（`id`、`product_id`、`quantity`、`user_id`、`price`、
   `total_price`）— すでにカートにある商品を追加すると、重複した行を作るのではなく数量が増える
+- エラー: 商品が存在しない、または無効化されていれば `404`。`400` `insufficient_stock`
 - UI: 商品が表示されるあらゆる場所の「カートに追加」ボタン
 
 ### `GET /cart/see_cart` 🔒 fan
@@ -1025,7 +1047,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
   `"pending"` で返ってくる）、`created_at`、`items`、`shippingstatus`（常に存在する — すべての注文は、後から遅延して
   作成されるのではなく、同じ購入手続きのトランザクションで `"pending"` の `shipping_status` 行を得る）、
   `shippingaddress`
-- エラー: `404`（`cart_empty` / `address_not_found`）、`400`（`insufficient_stock`、`amount_mismatch`、
+- エラー: `404`（`cart_empty` / `address_not_found`）、`400`（`insufficient_stock`、`product_unavailable`、`amount_mismatch`、
   `unsupported_gateway`、`resale_cap_exceeded`）、`403`（`fan_only_purchase`）、`409`（`duplicate_idempotency_key`）。
   拒否されたモック決済はエラーでは **ない**: `status: "cancelled"` とともに `200` — 汎用的な「購入に失敗しました」を
   1 つ表示するのではなく、UI でこれらを区別すること
@@ -1033,16 +1055,12 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 
 ### `GET /order/fetch_placed_order` 🔒 fan
 - レスポンス: `List[Order]` — 各 `Order` は `status`（`"pending"|"confirmed"|"cancelled"`）、ネストした `items`
-  （`OrderItem[]`）、`shippingstatus`、`shippingaddress` を含む
+  （`OrderItem[]`: `product_id`、`product_name`（無効化された商品も保たれる）、`quantity`、`price`）、`shippingstatus`、`shippingaddress` を含む
 - UI:「注文履歴」の一覧
 
 ### `GET /order/single_placed_order/{order_id}` 🔒 fan
 - レスポンス: `Order`
 - UI: 注文の詳細ページ
-
-### `PATCH /order/cancel/{order_id}` 🔒 fan
-- レスポンス: `Order`（更新後）— 注文がすでに発送されていれば `400`
-- UI: 注文の詳細ページ —「注文をキャンセル」ボタン
 
 ### `GET /order/shipping_status/{order_id}` 🔒 fan
 - レスポンス: スキーマで強制されていない（生の `shipping_status` の行）。`ShippingStatusResponse` の形 — `status`、
@@ -1055,18 +1073,21 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - リクエスト（`ShippingStatus` enum）: `"pending" | "processing" | "shipped" | "delivered" | "cancelled"`
 - レスポンス: スキーマで強制されていない（型ヒントには `Order` とあるが、上の `GET` と同じ形の生の `shipping_status`
   の行 — サービスは注文ではなく `shipping_status` の行を返す）
-- 注文がすでに `cancelled` なら `400`
+- 注文がすでに `cancelled` なら `400`。注文が `confirmed` でなく、新しいステータスが `"cancelled"` 以外の場合も
+  `400`（`order_not_paid`）
 - UI: 管理者 — 発送処理／配送のダッシュボード、手動の上書き
 
 ### `PATCH /order/{order_id}/ship` 🔒 manager+ (company-scoped)
 日常の「発送済みにする」操作 — ボタン 1 つで、ステータスの選択肢はない。`pending`/`processing` → `shipped` にだけ
-進める。マネージャーは、自分の事務所の商品を少なくとも 1 つ含む注文しか発送できない（管理者はスコープされない）。
+進め、対象は支払い済み（`confirmed`）の注文だけ。マネージャーは、自分の事務所の商品を少なくとも 1 つ含む注文しか発送できない（管理者はスコープされない）。
 ステータスの切り替えと同じコミットで、購入者に `order_shipped` のアプリ内通知を書き込む。
 - レスポンス（`Order`）: 更新された注文全体で、`POST /order/checkout` のレスポンスと同じ形 —
   `shippingstatus.status` は `"shipped"` になり、`updated_at` も新しくなる
 - エラー: `404`（注文が存在しない）、`403`（マネージャーの事務所の商品がこの注文にない）、`400`（注文が
-  `pending`/`processing` でない — すでに発送済み／配達済み、またはキャンセル済み）
-- UI: マネージャーの注文ページ — 注文の行ごと、または注文の詳細ページの「発送」ボタン
+  `pending`/`processing` でない — すでに発送済み／配達済み、またはキャンセル済み）、`400` `order_not_paid`（注文の
+  ステータスが `confirmed` でない: 未払いまたは放置された PayPal の注文、あるいはキャンセル済みの注文）
+- UI: マネージャーの注文ページ — 注文の行ごと、または注文の詳細ページの「発送」ボタン。注文の `status` が
+  `"confirmed"` のときだけ表示する
 
 ### `GET /order/manager-orders-page` 🔒 manager+ (company-scoped)
 - リクエスト: クエリパラメータ `page`（デフォルト 1）、`limit`（デフォルト 10、最大 50）、`company_id`（uuid、
@@ -1110,13 +1131,32 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
    パラメータとして `token`（PayPal の注文 ID — `pg_order_id` と同じ値）と `PayerID` を付ける。
 5. **キャプチャ** — ステップ 4 のフロントエンドのルートが `POST /payment/paypal/capture/{pg_order_id}` を呼ぶ（`token`
    クエリパラメータを `pg_order_id` として使う）🔒 fan。レスポンスは更新された `PaymentResponse` — `status` は
-   `"success"` または `"failed"` になる。
+   `"success"`、`"failed"`、まれに `"pending"` のままになる。`"pending"` は、PayPal がキャプチャを受け付けたがまだ決着して
+   いないこと（キャプチャ自体が `PENDING`、例: 審査のための保留）を表す: お金はまだ動くかもしれず、チケットや注文は pending の
+   ままなので、フロントエンドは失敗ではなく「処理中」と伝えるべき。`"failed"` は、拒否されたキャプチャに加えて、支払い対象がなくなったために
+     キャプチャできない決済も表す: 券種が売り切れた、商品の在庫が足りなくなった、ファンが注文した後で商品が販売停止に
+     なった。これらの場合、何もキャプチャされず、お金は動かず、チケットや注文はすでに `"cancelled"` になっているので、
+     フロントエンドは手元のコピーを更新すべき。レスポンスに理由のフィールドはない。
    - ここでの `404` の意味: 見つからない、すでに決着済み（例: 下の Webhook がこの呼び出しより先に処理した — これは
      表に出すべきエラーではなく、普通の競合として扱う）、または決済が呼び出し元のものではない。
 6. **キャンセル**: ファンが PayPal 側で取りやめた場合、PayPal は `token` とともに
-   `{FRONTEND_BASE_URL}/payment/paypal/cancel` にリダイレクトする — キャプチャの呼び出しは不要で、注文／チケットは
-   単に `"pending"` のまま残る（自動ではキャンセルされない。放置された PayPal の購入手続きを掃除する処理は現在ない。
-   `project_status_JP.md` を参照）。
+   `{FRONTEND_BASE_URL}/payment/paypal/cancel` にリダイレクトする。フロントエンドはその `token` で
+   `POST /payment/paypal/cancel/{pg_order_id}`（下記）を呼ぶ。
+7. **放置された購入手続き** — ファンが PayPal のタブを閉じただけの場合、どちらのエンドポイントも呼ばれない。その
+   購入手続きは、そのファンが次に購入手続きをしたときにキャンセルされる: `POST /tickets/checkout` は、同じ公演の
+   一般販売のチケットについての、本人の pending の PayPal の購入手続きをキャンセルし、`POST /order/checkout` は本人の
+   pending の PayPal の注文をキャンセルする。二度と戻らないファンの場合は `"pending"` の行が残るが、在庫も席も確保
+   しない。抽選の当選はこの方法ではキャンセルされない: 自身の支払い期限まで席を保つ。
+
+### `POST /payment/paypal/cancel/{pg_order_id}` 🔒 fan
+呼び出し元の pending の PayPal の決済と、それが支払おうとしていたものをキャンセルする。
+- リクエスト: パスの `pg_order_id` — PayPal がキャンセル URL に付ける `token` クエリパラメータ
+- レスポンス: `status: "cancelled"` の `PaymentResponse`。一般販売のチケットは `"cancelled"` になる（ファンは再び
+  購入できる）。注文は `"cancelled"` になり、発送ステータスも `"cancelled"` になる。抽選の当選のチケットは期限まで
+  `"pending_payment"` のままなので、ファンは新しい支払いを始められる
+- エラー: 決済が存在しない、呼び出し元のものでない、PayPal のものでない、またはもう pending でない（キャプチャ済み
+  またはキャンセル済み）ときは `404`（キャプチャと同じ）。1 分に 5 回を超えると `429`
+- UI: `/payment/paypal/cancel` ページの読み込み時
 
 ### `POST /payment/paypal/webhook` 🔓 (PayPal signature-verified)
 （PayPal の署名で検証）

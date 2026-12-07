@@ -1,11 +1,21 @@
-from app.exception.common import CodedError
+from app.exception.common import CodedError, ServiceError
 
+
+class PaymentGatewayError(ServiceError):
+    """The payment gateway (PayPal) couldn't be reached or refused the request (502). Raised before
+    anything is committed, so nothing was created or charged."""
+    status_code = 502
+    code = "payment_gateway_unavailable"
 
 class CartItemError(CodedError):
     code = "checkout_error"
 
 class InsufficientStockError(CartItemError):
     code = "insufficient_stock"
+
+class ProductUnavailableError(CartItemError):
+    """A product in the cart has been deactivated (soft-deleted) since it was added."""
+    code = "product_unavailable"
 
 class PaymentAmountMismatch(CartItemError):
     code = "amount_mismatch"

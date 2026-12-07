@@ -53,7 +53,7 @@ additionally 403 when a manager acts outside their own company's resources (note
 | `too_many_login_attempts` | 429 | `POST /account/login`: 5 failed attempts for this email in 15 minutes |
 | `too_many_reset_requests` | 429 | `POST /profile/forgot-password`: more than 3 requests for this email in an hour |
 | `invalid_refresh_token` | 401 | `POST /account/refresh`: cookie missing, expired or revoked |
-| `invalid_token` | 400 / 401 | Email-verification link (400) or password-reset token (401) invalid or expired |
+| `invalid_token` | 400 / 401 | Email-verification link (400) or password-reset token (401) invalid, expired, or already used |
 | `incorrect_password` | 400 | `PUT /profile/change-password`: old password wrong |
 | `email_taken` | 400 | Register / create manager with an existing email |
 | `already_verified` | 409 | `GET /account/verify` on a verified account |
@@ -66,6 +66,9 @@ additionally 403 when a manager acts outside their own company's resources (note
 | `internal_error` | 500 | Unexpected server error (logged server-side); safe to retry reads |
 | `invalid_image` | 400 | Image upload rejected: unsupported type, over 5 MB, or storage misconfigured |
 | `insufficient_stock` | 400 | Cart add or order checkout: not enough stock |
+| `product_unavailable` | 400 | Order checkout: a product in the cart was deactivated after it was added |
+| `category_in_use` | 400 | Deleting a category that still has products (admin) |
+| `payment_gateway_unavailable` | 502 | A `paypal` checkout (order or ticket): PayPal unreachable or refused; nothing was created |
 | `cart_empty` | 404 | `POST /order/checkout` with an empty cart |
 | `address_not_found` | 404 | Checkout with an unknown shipping address |
 | `amount_mismatch` | 400 | Checkout `amount` doesn't match the current total (prices changed — refetch) |
@@ -92,7 +95,8 @@ additionally 403 when a manager acts outside their own company's resources (note
 | `lottery_preference_required` | 400 | Applying to a tier the fan hasn't ranked |
 | `lottery_entry_cap_exceeded` | 400 | Already applied to this campaign |
 | `no_open_campaigns` / `entries_not_ended` | 400 | Lottery draw triggered too early, or with nothing to draw (manager) |
-| `order_already_shipped` / `order_cancelled` / `invalid_shipping_transition` | 400 | Order cancel / shipping-status changes not allowed from the current status (manager/admin) |
+| `order_cancelled` / `invalid_shipping_transition` | 400 | Shipping-status change not allowed from the current status (manager/admin) |
+| `order_not_paid` | 400 | Shipping an order that isn't `confirmed` — e.g. a PayPal order not captured yet (manager/admin) |
 | `bad_request` / `conflict` / `rule_violation` | 400 / 409 / 400 | Generic fallbacks, mostly manager/admin form checks — show `detail` |
 | other trigger codes | 400 | `ticket_type_concert_mismatch`, `product_detail_kind_conflict`, `concert_capacity_exceeded`, `duplicate_ticket_type` (manager/admin forms) |
 
@@ -111,9 +115,8 @@ whether the frontend can optimistically update from the response or must refetch
 **Pagination.** A few endpoints take `page`/`limit` query params and return
 `{"page", "limit", "count", "data"}`: `GET /products/pagination`, `GET /products/filter`, and the
 manager-side `GET /order/manager-orders-page`, `GET /products/{id}/sales`,
-`GET /tickets/concert/{id}/sales`. `count` is the size of the returned page, not the total
-(`docs/bugs.md` #23), so there's no reliable "last page" signal yet — stop when a page comes back
-short. Every other list endpoint returns the full collection unpaginated.
+`GET /tickets/concert/{id}/sales`. `count` is the total number of matching rows across all pages, the
+same on every page, so the last page is `ceil(count / limit)`. Every other list endpoint returns the full collection unpaginated.
 
 **Page endpoints.** Many screens have one `*-page` or `/{id}/detail` endpoint that returns
 everything the page needs in one response (e.g. `GET /products/store-page`,
@@ -155,7 +158,7 @@ so a UI can be scaffolded before every endpoint is wired in.
 - My profile — §2 `Profile`
 - Cart — §6 `Cart`
 - Checkout — §6 `Order` (`/checkout`), `Shipping Addresses`, `Payment`
-- My orders (list + detail + cancel + shipping status) — §6 `Order`
+- My orders (list + detail + shipping status) — §6 `Order`
 - My payment status — §6 `Payment`
 - My tickets — §4 `Tickets` (`/mine`)
 - Lottery: apply to a campaign, rank ticket-type preferences, see my entries, pay for a won
@@ -234,20 +237,28 @@ Confirm an email via the token from the verification link.
 
 ### `PUT /profile/change-password` 🔒 fan
 - Request (`ChangePasswordRequest`): `old_password` (str), `new_password` (str, 6–128 chars)
-- Response: `{"msg": "Password changed succesfully"}`
+- Response: `{"msg": "Password changed successfully", "access_token": "..."}`, plus a new
+  `refresh_token` cookie — same as `POST /account/refresh`. Every refresh token issued before the
+  change is revoked, so the caller must send this request with credentials (to receive the
+  cookie) and switch to the returned access token, or they'll be logged out when the current
+  access token expires. Outstanding password-reset links stop working too
+- Errors: `400` `incorrect_password` (nothing changes, the session stays valid)
 - UI: account settings
 
 ### `POST /profile/forgot-password` 🔓
 - Request (`ForgotPasswordRequest`): `email`
 - Response: `{"msg": "reset link sent successfully"}`
 - UI: "Forgot password?" flow, step 1. Limited to 3 requests per email per hour, then 429
-  `too_many_reset_requests`.
+  `too_many_reset_requests`; also 8 requests per minute per IP (429 `rate_limited`).
 
 ### `POST /profile/set-password` 🔓
 Complete a password reset using the token from the emailed link.
 - Request (`SetPasswordRequest`): `token` (str), `new_password` (str, 6–128 chars)
-- Response: `{"msg": "password changed successfully"}`
-- UI: "Forgot password?" flow, step 2 (the link target)
+- Response: `{"msg": "password changed successfully"}`. Every refresh token is revoked
+- Errors: `401` `invalid_token` when the token is invalid or expired, **or already used**: a link
+  only works while the password is still the one it was issued for. Links emailed before this
+  change are also rejected. `404` if the account no longer exists
+- UI: "Forgot password?" flow, step 2 (the link target). On `401`, offer to send a new link
 
 ### `POST /profile/make-admin` 🔒 admin
 - Request (`MakeAdminRequest`): `user_id` (uuid)
@@ -806,10 +817,12 @@ Note: `id` is a query param here, not a path segment.
 
 ### `DELETE /categories/delete/{id}` 🔒 admin
 - Response: `{"msg": "Category deleted successfully"}`
+- Errors: `400` `category_in_use` while the category has any product, including deactivated ones
 
 ### `GET /products/all` 🔓
 - Response: `List[ProductRead]` (`id`, `name`, `price`, `description`, `quantity`, `image_url`,
-  `category` — the category *name* as a string, not the id)
+  `category` — the category *name* as a string, not the id; `is_active`, always `true` here).
+  Deactivated products are left out
 - UI: merch catalog grid
 
 ### `GET /products/store-page` 🔓
@@ -818,26 +831,29 @@ Note: `id` is a query param here, not a path segment.
   `image_url`, `category` (name), `album` (album details or `null`), `genres`, `artist` (the
   credited idol/group or `null`), `resale_cap_quantity` (per-fan lifetime cap, or `null` if the
   category isn't capped)
+- Deactivated products are left out
 - Errors: `404` if there are no products
 - UI: store page
 
 ### `GET /products/{id}/detail` 🔓
 - Response (`ProductDetailRead`): `product` (`ProductCard`), `recommendations`
   (`List[ProductCard]`)
-- Errors: `404` if the product doesn't exist
+- Errors: `404` if the product doesn't exist or has been deactivated. Deactivated products are
+  left out of `recommendations` too
 - UI: product detail page
 
 ### `GET /products/manager-products-page` 🔒 manager+ (company-scoped)
 - Request: query param `company_id` (uuid, optional, **admins only** — a manager always gets their
   own company and the param is ignored; an admin omitting it gets every product)
 - Response (`ManagerProductsPageRead`): `products` (`List[ProductRead]`) — the company's products
-  plus ownerless ones (no album/merch detail)
+  plus ownerless ones (no album/merch detail). Deactivated products are included; each row has
+  `is_active` (bool)
 - Errors: `401` without a token, `403` for a fan
 - UI: manager — products table
 
 ### `GET /products/manager-product-form-page` 🔒 manager+ (company-scoped)
 - Request: query param `company_id` (uuid, optional, **admins only** — as above)
-- Response (`ManagerProductFormPageRead`): `products` (scoped as above), `categories`, `idols`,
+- Response (`ManagerProductFormPageRead`): `products` (scoped as above, `is_active` included), `categories`, `idols`,
   `groups`, `colors` — everything the create/edit form's pickers need. For a manager, `idols` and
   `groups` are their own company's; an admin gets every company's. `categories`/`colors` are shared
 - Errors: `401` without a token, `403` for a fan
@@ -902,8 +918,16 @@ Replace a product's image only.
 - UI: manager — edit product, "change photo"
 
 ### `DELETE /products/delete/{id}` 🔒 manager+ (same company-scoping as update)
-- Response: `{"detail": "Product Deleted successfully"}` — note the key is `detail`, not `msg`,
-  unlike every other delete endpoint on this list
+Soft delete — sets `is_active = false`; the row and every order line that references it stay. The
+product disappears from the store and from every cart, and can no longer be bought.
+- Response: `{"msg": "Product Deleted successfully"}`
+- UI: manager — products table, "delete" (shown as "deactivate" is more accurate)
+
+### `PATCH /products/activate/{id}` 🔒 manager+ (same company-scoping as update)
+Reverses the delete above — sets `is_active = true`. Carts emptied by the delete are not refilled.
+- Response: `{"msg": "Product activated successfully"}`
+- Errors: `404` (no such product), `403` (another company's product)
+- UI: manager — products table, "reactivate" on a deactivated product
 
 ### `POST /products/bulk_products` 🔒 manager+
 - Request: `List[ProductCreate]` (JSON array; each item needs `category_id` — no image support
@@ -1006,6 +1030,7 @@ rename.)
 - Response: not schema-enforced; the raw `Cart` row (`id`, `product_id`, `quantity`, `user_id`,
   `price`, `total_price`) — adding an item already in the cart increments its quantity rather
   than creating a duplicate row
+- Errors: `404` if the product doesn't exist or has been deactivated, `400` `insufficient_stock`
 - UI: "Add to cart" button anywhere a product is shown
 
 ### `GET /cart/see_cart` 🔒 fan
@@ -1055,23 +1080,20 @@ follow up with `GET /payment/status/order/{order_id}` (below) to fetch the payme
   (always present — every order gets a `shipping_status` row at `"pending"` in the same checkout
   transaction, not created lazily later), `shippingaddress`
 - Errors: `404` (`cart_empty` / `address_not_found`), `400` (`insufficient_stock`,
-  `amount_mismatch`, `unsupported_gateway`, `resale_cap_exceeded`), `403` (`fan_only_purchase`),
+  `product_unavailable`, `amount_mismatch`, `unsupported_gateway`, `resale_cap_exceeded`), `403` (`fan_only_purchase`),
   `409` (`duplicate_idempotency_key`). A declined mock payment is **not** an error: `200` with
   `status: "cancelled"` — distinguish these in the UI rather than showing one generic "checkout failed"
 - UI: checkout page's final "place order" action
 
 ### `GET /order/fetch_placed_order` 🔒 fan
 - Response: `List[Order]` — each `Order` includes `status` (`"pending"|"confirmed"|"cancelled"`),
-  nested `items` (`OrderItem[]`), `shippingstatus`, `shippingaddress`
+  nested `items` (`OrderItem[]`: `product_id`, `product_name` — kept for a deactivated product — `quantity`, `price`),
+  `shippingstatus`, `shippingaddress`
 - UI: "My orders" list
 
 ### `GET /order/single_placed_order/{order_id}` 🔒 fan
 - Response: `Order`
 - UI: order detail page
-
-### `PATCH /order/cancel/{order_id}` 🔒 fan
-- Response: `Order` (updated) — `400` if the order has already shipped
-- UI: order detail page — "cancel order" button
 
 ### `GET /order/shipping_status/{order_id}` 🔒 fan
 - Response: not schema-enforced (raw `shipping_status` row); `ShippingStatusResponse`-shaped —
@@ -1085,19 +1107,23 @@ everyday fulfillment path; see `PATCH /order/{order_id}/ship` below for that.
   "cancelled"`
 - Response: not schema-enforced (raw `shipping_status` row, same shape as the `GET` above, despite
   the type hint saying `Order` — the service returns the `shipping_status` row, not the order)
-- `400` if the order is already `cancelled`
+- `400` if the order is already `cancelled`, or (`order_not_paid`) if the order isn't `confirmed`
+  and the new status is anything other than `"cancelled"`
 - UI: admin — fulfillment/shipping dashboard, manual override
 
 ### `PATCH /order/{order_id}/ship` 🔒 manager+ (company-scoped)
 The everyday "mark shipped" action — one button, no status picker. Only moves `pending`/`processing`
-→ `shipped`; a manager may only ship an order containing at least one of their own company's
+→ `shipped`, and only for a paid (`confirmed`) order; a manager may only ship an order containing at least one of their own company's
 products (an admin isn't scoped). Writes an `order_shipped` in-app notification to the buyer in the
 same commit as the status flip.
 - Response (`Order`): the full updated order, same shape as `POST /order/checkout`'s response —
   `shippingstatus.status` is now `"shipped"` with a fresh `updated_at`
 - Errors: `404` (order doesn't exist), `403` (manager's company has no product in this order), `400`
-  (order isn't in `pending`/`processing` — already shipped/delivered, or cancelled)
-- UI: manager orders page — a "Ship" button per order row, or on the order detail page
+  (order isn't in `pending`/`processing` — already shipped/delivered, or cancelled), `400`
+  `order_not_paid` (order status isn't `confirmed`: an unpaid or abandoned PayPal order, or a
+  cancelled one)
+- UI: manager orders page — a "Ship" button per order row, or on the order detail page. Show it
+  only when the order's `status` is `"confirmed"`
 
 ### `GET /order/manager-orders-page` 🔒 manager+ (company-scoped)
 - Request: query params `page` (default 1), `limit` (default 10, max 50), `company_id` (uuid,
@@ -1143,14 +1169,38 @@ Everything below only applies when `gateway="paypal"` was passed to `POST /order
    same value as `pg_order_id`) and `PayerID` as query params.
 5. **Capture** — the frontend route from step 4 calls `POST /payment/paypal/capture/{pg_order_id}`
    (using the `token` query param as `pg_order_id`) 🔒 fan. Response is the updated
-   `PaymentResponse` — `status` is now `"success"` or `"failed"`.
+   `PaymentResponse` — `status` is now `"success"`, `"failed"` or, rarely, still `"pending"`.
+   `"pending"` means PayPal accepted the capture but hasn't settled it (the capture itself is
+   `PENDING`, e.g. held for review): the money may still move, the ticket or order stays pending,
+   and the frontend should say the payment is being processed rather than that it failed.
+   `"failed"` covers a declined
+     capture, and also a payment that can't be captured because what it paid for is gone: the ticket
+     tier sold out, the product ran short, or the product was taken off sale since the fan ordered.
+     In those cases nothing was captured, no money moved, and the ticket or order is already
+     `"cancelled"`, so the frontend should refresh its copy of it. The response has no reason field.
    - `404` here means: not found, already resolved (e.g. the webhook below beat this call to it —
      treat that as a normal race, not an error to surface), or the payment doesn't belong to the
      caller.
 6. **Cancellation**: if the fan backs out on PayPal's side instead, PayPal redirects to
-   `{FRONTEND_BASE_URL}/payment/paypal/cancel` with `token` — no capture call needed, the order/ticket simply stays `"pending"` (it isn't
-   auto-cancelled; nothing currently sweeps up abandoned PayPal checkouts, see
-   `project_status.md`).
+   `{FRONTEND_BASE_URL}/payment/paypal/cancel` with `token`. The frontend calls
+   `POST /payment/paypal/cancel/{pg_order_id}` (below) with that `token`.
+7. **Abandoned checkouts** — if the fan just closes the PayPal tab, nothing calls either endpoint.
+   The checkout is cancelled the next time that fan checks out: `POST /tickets/checkout` cancels
+   their own pending PayPal checkout for a direct-sale ticket to the same concert, and
+   `POST /order/checkout` cancels their own pending PayPal orders. A fan who never comes back
+   leaves a `"pending"` row behind; it holds no stock or seat. A lottery win is never cancelled
+   this way: it keeps its seat until its own payment deadline.
+
+### `POST /payment/paypal/cancel/{pg_order_id}` 🔒 fan
+Cancel the caller's pending PayPal payment and what it was paying for.
+- Request: `pg_order_id` in the path — the `token` query param PayPal adds to the cancel URL
+- Response: `PaymentResponse` with `status: "cancelled"`. A direct-sale ticket becomes
+  `"cancelled"` (the fan can buy again); an order becomes `"cancelled"` with shipping status
+  `"cancelled"`. A lottery win's ticket stays `"pending_payment"` until its deadline, so the fan
+  can start a new payment for it
+- Errors: `404` when the payment doesn't exist, isn't the caller's, isn't PayPal, or is no longer
+  pending (already captured or cancelled), same as capture. `429` past 5 calls per minute
+- UI: the `/payment/paypal/cancel` page, on load
 
 ### `POST /payment/paypal/webhook` 🔓 (PayPal signature-verified)
 **The frontend never calls this directly** — the endpoint exists purely for

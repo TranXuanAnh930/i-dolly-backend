@@ -1,17 +1,29 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy import case, func, or_, select, union_all
+from sqlalchemy.orm import Query, Session, selectinload
 
 from app.cache.invalidation import CacheInvalidation
 from app.db.models.identity import Users
-from app.db.models.marketplace import Cart, Order, OrderItem, Payment, Product, ShippingAddress, ShippingStatus
+from app.db.models.marketplace import (
+    AlbumDetail,
+    Cart,
+    MerchDetail,
+    Order,
+    OrderItem,
+    Payment,
+    Product,
+    ShippingAddress,
+    ShippingStatus,
+)
+from app.db.models.talent import Group, Idol
 from app.exception.checkout import (
     AddressIdError,
     CartItemError,
     InsufficientStockError,
     PaymentAmountMismatch,
+    ProductUnavailableError,
     UnsupportedGatewayError,
 )
 from app.exception.common import BadRequestError, ForbiddenError, NotFoundError
@@ -29,6 +41,7 @@ from app.schema.marketplace import (
     ManagerOrdersPageRead,
     OrderStatus,
     PaymentCreate,
+    PaymentGateway,
     PaymentStatus,
 )
 from app.schema.marketplace import ShippingStatus as SchemaShippingStatus
@@ -55,6 +68,9 @@ class OrderService:
         if db.query(Payment).filter(Payment.idempotency_key == payment_data.idempotency_key).first():
             raise DuplicateIdempotencyKeyError()  
 
+        # Before locking any product: finalize_paypal_payment locks payment -> order -> products.
+        OrderService._release_stale_paypal_orders(db, user_id)
+
         cart_items = db.query(Cart).filter(Cart.user_id==user_id).all()
         if not cart_items:
             raise CartItemError("No item in cart", code="cart_empty")
@@ -68,16 +84,16 @@ class OrderService:
         # populate_existing() makes the checks read the locked rows, not a stale identity-map copy.
         products = db.query(Product).filter(Product.id.in_(product_ids)).order_by(Product.id).with_for_update().populate_existing().all()
 
+        # Deactivating a product empties it from carts, so this only catches one deactivated
+        # between the cart read above and the lock.
+        if any(not product.is_active for product in products):
+            raise ProductUnavailableError("A product in your cart is no longer available")
+
         capped_product_ids = set(
             db.scalars(select(Product.id).filter(Product.id.in_(product_ids), Product.category.has(is_resale_capped=True)))
         )
         if capped_product_ids:
-        # One grouped query for every resale-capped item in the cart.
-            past_qty = dict(
-                db.query(OrderItem.product_id, func.sum(OrderItem.quantity))
-                .join(Order).filter(Order.user_id == user_id, OrderItem.product_id.in_(capped_product_ids))
-                .group_by(OrderItem.product_id).all()
-            )
+            past_qty = OrderService._units_already_ordered(db, user_id, capped_product_ids)
             for item in cart_items:
                 if item.product_id in capped_product_ids and past_qty.get(item.product_id, 0) + item.quantity > RESALE_CAP_QUANTITY:
                     raise ResaleCapExceededError(f"product_id={item.product_id} would exceed the {RESALE_CAP_QUANTITY}-unit resale cap")
@@ -123,11 +139,54 @@ class OrderService:
         return order
 
     @staticmethod
+    def _release_stale_paypal_orders(db: Session, user_id: uuid.UUID) -> None:
+        """Cancel this fan's own unfinished PayPal orders when they check out again,
+        so abandoned attempts stop piling up in their order history and on the manager orders page.
+        Doesn't commit: checkout commits once at the end.
+        """
+        payments = (
+            db.query(Payment)
+            .filter(
+                Payment.user_id == user_id,
+                Payment.payment_gateway == PaymentGateway.paypal,
+                Payment.status == PaymentStatus.pending,
+            )
+            .join(Order, Payment.order_id == Order.id)
+            .filter(Order.status == OrderStatus.pending)
+            .with_for_update(of=Payment)
+            .all()
+        )
+        for payment in payments:
+            PaymentService.cancel_pending_paypal_payment(db, payment)
+        return None
+
+    @staticmethod
+    def _units_already_ordered(db: Session, user_id: uuid.UUID, product_ids: set[uuid.UUID]) -> dict[uuid.UUID, int]:
+        """Units of each product in `product_ids` that this fan already has on order, for the resale
+        cap. Counts every order that still stands: confirmed, and pending (a pending PayPal order
+        reserves its units, so several of them can't all be captured past the cap). Doesn't count a
+        cancelled order: a declined payment, or a PayPal checkout the fan backed out of. A product
+        the fan never ordered is absent from the result.
+        """
+        # Mirrors fn_enforce_resale_cap, the DB backstop: the two must count the same orders.
+        return dict(
+            db.query(OrderItem.product_id, func.sum(OrderItem.quantity))
+            .join(Order)
+            .filter(
+                Order.user_id == user_id,
+                OrderItem.product_id.in_(product_ids),
+                Order.status != OrderStatus.cancelled,
+            )
+            .group_by(OrderItem.product_id)
+            .all()
+        )
+
+    @staticmethod
     def fetch_placed_order(db:Session, user_id:uuid.UUID) -> list[Order]:
         order = (
             db.query(Order)
             .filter(Order.user_id==user_id)
-            .options(selectinload(Order.items), selectinload(Order.items).selectinload(OrderItem.order_product))
+            .options(selectinload(Order.items).selectinload(OrderItem.order_product))
             .all()
         )
         return order
@@ -137,11 +196,12 @@ class OrderService:
         return (
             db.query(Order)
             .filter(Order.id==order_id, Order.user_id==user_id)
-            .options(selectinload(Order.items))
+            .options(selectinload(Order.items).selectinload(OrderItem.order_product))
             .first()
         )
 
-    # Out of scope: not used by the frontend. Doesn't restock, refund, or bust the product cache.
+    # Not reachable: no route calls it. It doesn't restock, refund, or bust the product cache, so
+    # it stays unregistered until it does.
     @staticmethod
     def cancel_placed_order(db:Session, user_id:uuid.UUID, order_id:uuid.UUID) -> Order:
         order = OrderService.fetch_single_placed_order(db, user_id, order_id)
@@ -161,12 +221,22 @@ class OrderService:
         return order.shippingstatus if order else None
 
     @staticmethod
+    def _require_paid(order: Order) -> None:
+        # A PayPal order has a pending shipping status from checkout on, before it is captured;
+        # only a confirmed order has been paid for.
+        if order.status != OrderStatus.confirmed:
+            raise BadRequestError("Order has not been paid and cannot be shipped", code="order_not_paid")
+
+    @staticmethod
     def update_shipping_status(db:Session, new_status:SchemaShippingStatus, order_id:uuid.UUID) -> ShippingStatus:
         order_shippingstatus = db.query(ShippingStatus).filter(ShippingStatus.order_id==order_id).first()
         if not order_shippingstatus:
             raise NotFoundError("Order not found")
         if order_shippingstatus.status == SchemaShippingStatus.cancelled:
             raise BadRequestError("Order is cancelled and its shipping status can no longer be updated", code="order_cancelled")
+        # Cancelling is allowed for an unpaid order; every other status moves it toward delivery.
+        if new_status != SchemaShippingStatus.cancelled:
+            OrderService._require_paid(order_shippingstatus.orderid)
         order_shippingstatus.status = new_status
         # Set explicitly; server_onupdate isn't backed by a DB trigger.
         order_shippingstatus.updated_at = datetime.now(timezone.utc)
@@ -199,6 +269,7 @@ class OrderService:
             raise NotFoundError("Order not found")
         if OrderService._manager_order_scope_violation(db, order, current_user):
             raise ForbiddenError("Managers can only ship orders containing their own company's products")
+        OrderService._require_paid(order)
         if not order.shippingstatus or order.shippingstatus.status not in (SchemaShippingStatus.pending, SchemaShippingStatus.processing):
             current = order.shippingstatus.status.value if order.shippingstatus else "unknown"
             raise BadRequestError(f"Order cannot be marked shipped from its current status ({current})", code="invalid_shipping_transition")
@@ -214,25 +285,39 @@ class OrderService:
     # every company).
 
     @staticmethod
-    def get_manager_orders_page(db: Session, company_id: uuid.UUID | None, page: int = 1, limit: int = 10) -> ManagerOrdersPageRead:
-        products = db.query(Product).all()
+    def _company_products_query(db: Session, company_id: uuid.UUID | None) -> Query:
+        """(id, name) of the products a company's orders may show: its own and ownerless ones (all
+        of them when company_id is None). The owner is the detail row's idol, else its group."""
+        query = db.query(Product.id, Product.name)
         if company_id is None:
-            relevant_ids = {p.id for p in products}
-        else:
-            company_by_product = ProductService.resolve_product_company_ids(db, products)
-            relevant_ids = {pid for pid, cid in company_by_product.items() if cid in (None, company_id)}
+            return query
+        details = union_all(
+            select(AlbumDetail.product_id, AlbumDetail.idol_id, AlbumDetail.group_id),
+            select(MerchDetail.product_id, MerchDetail.idol_id, MerchDetail.group_id),
+        ).subquery()
+        owner = case(
+            (details.c.idol_id.isnot(None), Idol.company_id),
+            (details.c.group_id.isnot(None), Group.company_id),
+            else_=None,
+        )
+        return (
+            query.outerjoin(details, details.c.product_id == Product.id)
+            .outerjoin(Idol, Idol.id == details.c.idol_id)
+            .outerjoin(Group, Group.id == details.c.group_id)
+            .filter(or_(owner.is_(None), owner == company_id))
+        )
 
-        if not relevant_ids:
-            return ManagerOrdersPageRead(page=page, limit=limit, count=0, data=[])
-
-        order_ids = [
-            row[0] for row in
-            db.query(OrderItem.order_id).filter(OrderItem.product_id.in_(relevant_ids)).distinct().all()
-        ]
+    @staticmethod
+    def get_manager_orders_page(db: Session, company_id: uuid.UUID | None, page: int = 1, limit: int = 10) -> ManagerOrdersPageRead:
+        relevant = OrderService._company_products_query(db, company_id)
+        visible = db.query(Order.id).filter(
+            Order.id.in_(db.query(OrderItem.order_id).filter(OrderItem.product_id.in_(relevant.with_entities(Product.id).scalar_subquery())))
+        )
+        total = visible.count()
         offset = (page - 1) * limit
         orders = (
             db.query(Order)
-            .filter(Order.id.in_(order_ids))
+            .filter(Order.id.in_(visible.scalar_subquery()))
             .options(selectinload(Order.items), selectinload(Order.user_item), selectinload(Order.shippingstatus))
             .order_by(Order.created_at.desc())
             .offset(offset)
@@ -240,7 +325,10 @@ class OrderService:
             .all()
         )
 
-        products_by_id = {p.id: p for p in products}
+        # Only the products on this page's lines are loaded.
+        page_product_ids = {item.product_id for order in orders for item in order.items}
+        names = dict(relevant.filter(Product.id.in_(page_product_ids)).all()) if page_product_ids else {}
+        relevant_ids = set(names)
         data = []
         for order in orders:
             # Only this company's line items are shown.
@@ -254,7 +342,7 @@ class OrderService:
                 items=[
                     ManagerOrderItemRead(
                         product_id=item.product_id,
-                        product_name=products_by_id[item.product_id].name if item.product_id in products_by_id else "",
+                        product_name=names[item.product_id],
                         quantity=item.quantity,
                         price=item.price,
                     )
@@ -264,4 +352,4 @@ class OrderService:
                 shippingstatus=order.shippingstatus,
             ))
 
-        return ManagerOrdersPageRead(page=page, limit=limit, count=len(data), data=data)
+        return ManagerOrdersPageRead(page=page, limit=limit, count=total, data=data)

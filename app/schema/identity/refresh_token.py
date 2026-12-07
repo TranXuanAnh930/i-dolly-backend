@@ -8,7 +8,7 @@ class RefreshTokenCreate(BaseModel):
 
     id : uuid.UUID
     user_id : uuid.UUID
-    token : str
+    token_hash : str
     expires_at : datetime
     created_at : datetime
 

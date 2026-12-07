@@ -17,11 +17,14 @@
   している。現在は抽選ジョブとすべてのトランザクションメール送信（`app/tasks/lottery.py`、`app/tasks/email.py`）を
   実行する。新しいタスクは `app/tasks/` に置き、`celery_app.py` の `include=[...]` リストに追加しなければならない —
   ここに載っていないタスクは、`@celery_app.task` でデコレートされていてもワーカーに発見されない。
-- **JWT**（python-jose、HS256）: 短命なアクセストークン + `refresh_tokens` テーブルに保存する不透明な UUID の
-  リフレッシュトークン。ログイン／リフレッシュのたびにローテーションし、`httponly/secure/samesite=none` の Cookie で
+- **JWT**（python-jose、HS256）: 短命なアクセストークン + 不透明な UUID のリフレッシュトークン。リフレッシュトークンは
+  `refresh_tokens` テーブルに SHA-256 だけを保存する（`token_hash`。`app/utils/hashing.py`）。ログイン／リフレッシュのたびにローテーションし、`httponly/secure/samesite=none` の Cookie で
   渡す。`samesite=none` なのはフロントエンドと API が別オリジンにあるため — `Lax` の Cookie ではクロスサイトの
   リフレッシュ呼び出しで送られない。別のシークレット（`JWT_EMAIL_SECRET_KEY`）でメール認証／パスワードリセットの
-  トークンを署名し、`type` クレームで区別することで、一方をもう一方として再利用できないようにしている。
+  トークンを署名し、`type` クレームで区別することで、一方をもう一方として再利用できないようにしている。リセット
+  トークンには `pwd` も入っている。これは発行時のパスワードハッシュの SHA-256 を切り詰めたもので、ハッシュが変わると
+  `set-password` がトークンを拒否するので、リセットのリンクは 1 回だけ使える。パスワードの変更（どちらの方法でも）は
+  すべてのリフレッシュトークンを失効させ、`change-password` はその後、呼び出し元に新しいペアを発行する。
 - パスワードのハッシュ化に passlib 経由の **bcrypt**。
 - `mock` 決済ゲートウェイ（`PaymentGateway.mock`、`simulate_succ` で制御）に加えて PayPal。将来のゲートウェイを
   追加できるよう、`PaymentGateway` は enum のままにしている。
@@ -29,10 +32,10 @@
   ないので、リクエストスコープ外の呼び出し元（同じく Celery タスクである `lottery_draw_service.draw_lottery`）からも
   メールを送れる。各メールの件名／本文は呼び出し箇所に直接書かず、`app/utils/email_templates.py` の `EmailTemplate`
   enum に置く。`settings.DEBUG=true` の場合、`.env.example` の `RESEND_API_KEY` がプレースホルダーであるため、メール本文
-  （認証／リセットトークンを含む）は送信されずコンソールに出力される — 本番では必ず `false` にすること。
+  （認証／リセットトークンを含む）は送信されず INFO レベルでログに出力される — 本番では必ず `false` にすること。
 - お問い合わせページの FAQ 即時回答に **anthropic** SDK（`app/services/shared/faq_answer_service.py`、モデルは
   `claude-haiku-4-5`、`messages.parse` による構造化出力）。`app/content/faq.md` / `faq.ja.md` の内容だけから回答する。
-  `ANTHROPIC_API_KEY` が未設定なら無効で、`DEBUG=true` の場合は API を呼ばずに出力する。
+  `ANTHROPIC_API_KEY` が未設定なら無効で、`DEBUG=true` の場合は API を呼ばずに質問をログに出力する。
 - S3 互換の画像ストレージに **boto3**（`STORAGE_BACKEND=s3` のときだけインポートされる）— §3 を参照。
 - ローカル開発に Docker Compose（`app` + `postgres:16` + `redis`）。Dockerfile は `uvicorn` の前に
   `alembic upgrade head` を実行する。`PYTHONDONTWRITEBYTECODE=1` は、Docker Desktop for Windows のバインドマウントで
@@ -78,6 +81,18 @@
      呼び出しの直後に、継承した `delete_cached_*` も呼ぶ。
 
    サービスは決して `cache_service` をインポートしてはならない。循環が再発してしまうため。
+
+   **Redis の障害はサイトの障害にならない。** すべての読み取りは `app/cache/guards.py` を通る: `cache_get` は Redis の
+   エラーをキャッシュミスとして扱い（ページは Postgres から作る）、`cache_set` は書き込みをスキップする。すべての
+   `delete_cached_*` には `@best_effort` が付いている: Redis のエラーはログに出してスキップする。取り消せないコミットの
+   後に実行されるもので、レスポンスはコミットされた書き込みを報告しなければならないため。代償は、Redis の復旧後に
+   最大 5 分（`TTL_SECONDS`）古いページが出ること。Render Key Value のように Redis が空の状態で再起動した場合は、
+   まったく古くならない。トランザクションメールは `app/utils/email_dispatch.py::dispatch_email` を通り、ブローカーが
+   受け取れないメールはログに出して捨てる。抽選は例外: キューに入れることがその操作のすべてなので、
+   `PUT /concerts/lottery-draw/{id}` は 503 を返す。Redis のクライアント（`app/cache/redis_client.py`）は
+   `REDIS_SOCKET_TIMEOUT`（1 秒）でタイムアウトし、即時の再試行を 1 回だけ行うので、Redis が落ちていても 1 回の呼び出し
+   あたり約 2 秒で済み、リクエストが止まることはない。捕捉するのは Redis のエラーだけで、それ以外の例外はそのまま表に
+   出る。
 
 サービス間の呼び出しもクラスを経由する（`PaymentService.create_ticket_payment(...)`、素の関数としては呼ばない）。
 別々のサービスファイルにある同名の関数（例: `direct_sale_campaign_service.add_campaign` と
@@ -172,6 +187,13 @@ FastAPI は `async def` のハンドラーをイベントループ上で直接�
 
 ## 3. 横断的な要素
 
+- **ロギング**（`app/config/log_config.py`）: すべてのモジュールは `logging.getLogger(__name__)` でログを出すので、
+  アプリのロガーはすべて `app` の下にある。`configure_logging()` はこの枝を `LOG_LEVEL`（デフォルト `INFO`）に設定し、
+  ルートロガーにまだハンドラーがなければ、`時刻 レベル ロガー名: メッセージ` を標準出力に書くハンドラーを 1 つ追加する。
+  `main.py` と `app/celery_app.py` で実行される。uvicorn の下ではこの標準出力のハンドラーがレコードを出力する。Celery の
+  ワーカーでは、Celery が起動時にルートのハンドラーを置き換えるので、レコードは Celery の形式で、その `--loglevel` で
+  出力される。ライブラリのロガー（SQLAlchemy、httpx など）はルートのデフォルトの `WARNING` のまま。`app/` に
+  `print()` はない。送信に失敗したメールはトレースバック付きでログに出し、リトライはしない。
 - **`app/deps/auth.py::get_current_user`** — Bearer JWT をデコードし、`Users` 行を読み込み、`request.state.user` を
   設定する（レートリミッターの `user_key` が読む）。`require_admin`/`require_manager_or_admin` は、非推奨の
   `is_admin` bool ではなく `current_user.role` をチェックする。
@@ -189,10 +211,15 @@ FastAPI は `async def` のハンドラーをイベントループ上で直接�
   クラッシュによって有効期限のないカウンターが残る（そのクライアントが永久にレート制限される）こともない。
   どちらのコマンドも他方の結果に依存しないのでトランザクションで十分であり、途中で読んだ値によって分岐する必要が
   あるロジックなら代わりに Lua スクリプトが必要になる。上限を超えた場合は `TTL` を読む（別の呼び出しで、429 の
-  メッセージのためだけ）。Redis のエラー時には警告を出力してリクエストを通す（フェイルオープン）。3 つ目のキー関数
+  メッセージのためだけ）。Redis のエラー時には 1 行の警告をログに出し（障害時にログがあふれないよう、トレースバックは付けない）、リクエストを
+  通す（フェイルオープン）。3 つ目のキー関数
   `user_or_ip_key` は、認証が任意のルート（`get_current_user_optional`）向け: トークンが送られていればユーザーを
   キーにし、ゲストの場合は `ip_key` のバケットにフォールバックする。`user_key`/`user_or_ip_key` は
-  `request.state.user` を読むので、シグネチャ内で認証の依存性を `rate_limit` より前に置かなければならない。
+  認証の依存性が設定する `request.state.user` を読むので、`rate_limit()` は、リミッター自体を `get_current_user`
+  （`user_key` の場合）または `get_current_user_optional`（`user_or_ip_key` の場合）に依存させる。FastAPI は
+  依存性をリクエストごとに 1 回だけ解決するので、同じ依存性を宣言しているルートで認証が 2 回走ることはなく、
+  ルートのシグネチャ内の依存性の順序は問題にならない。認証の依存性を持たないルートに `user_key` のリミッターを
+  付けると、そのルートはログインが必要になる（401）。
   `ip_key` は訪問者のアドレスを `client_ip()` から取る。これを決める関数はこの 1 つだけ。信頼できる各プロキシは、
   リクエストを受け取った相手のアドレスを `X-Forwarded-For` に追記するので、前段に `TRUSTED_PROXY_HOPS` 個の
   プロキシがあれば、訪問者は右からその個数目のエントリになる。それより左はクライアントが書いたものなので無視する。
@@ -202,7 +229,7 @@ FastAPI は `async def` のハンドラーをイベントループ上で直接�
 
   **アカウントごとの制限。** IP の制限では、多数の本物の IP を持つ攻撃者を止められないので、2 つのルートは
   メールアドレスごとにも数える: `POST /account/login` は 15 分あたり 5 回の失敗まで（パスワードの確認より前に
-  チェックし、成功するとカウントを消す）、`POST /profile/forgot-password` は 1 時間あたり 3 回まで。どちらも登録済みの
+  チェックし、成功するとカウントを消す）、`POST /profile/forgot-password` は 1 時間あたり 3 回まで（IP 単位の上限は毎分 8 回で、1 人のユーザーにはメール単位の 429 が返るようにそれより上にしてある）。どちらも登録済みの
   アドレスと未登録のアドレスを同じように数えるので、429 からアカウントの有無は分からない。キーには小文字にした
   メールアドレスの SHA-256 を使う。トレードオフ: アドレスを知っている人は誰でも、そのログインを最大 15 分間
   ロックできる。
@@ -246,6 +273,9 @@ Postgres の enum にキャストできない（キャスト関数が `IMMUTABLE
 
 ## 5. 新しいコードの規約
 
+- ログは `print()` ではなく `logger = logging.getLogger(__name__)` で出す。トレースバックが重要なときは `except` ブロック
+  内で `logger.exception(...)` を使い、予想される繰り返しの失敗（例: リクエストごとに Redis が落ちている）には 1 行の
+  `logger.warning` を使う。
 - ルートのプレフィックスは、既存のすべてのルーターに合わせて小文字にする（`/cart`、`/categories`、`/order`、
   `/payment`、...）。
 - 更新系／ユーザースコープのクエリはすべて、`get_current_user` だけでなくクエリのレベルで `user_id` または

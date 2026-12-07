@@ -26,6 +26,7 @@ The `docs/` folder is the source of truth for anything not obvious from the code
 | [`docs/api-spec.md`](docs/api-spec.md) | Every route the backend exposes, grouped by frontend use case |
 | [`docs/deployment.md`](docs/deployment.md) | How to deploy: Render (API + worker), Supabase (Postgres), S3-compatible storage, Render Key Value (Redis) |
 | [`docs/bugs.md`](docs/bugs.md) | Audit backlog of known bugs and code smells; fix plans in `docs/plans/` |
+| [`CHANGELOG.md`](CHANGELOG.md) | What each release contained, and what's on `develop` but not released yet. Current version: `__version__` in `app/__init__.py`, also returned by `GET /` |
 
 ---
 
@@ -103,9 +104,8 @@ staff-facing view of inquiries, and a verified PayPal decline/webhook path:
   tier a route belongs to, and its exact limit/window) is a portfolio-scoped judgment call, not a
   formally load-tested one.
 
-- Known open bugs (spoofable IP rate limits behind the proxy, no Redis-outage handling, PayPal
-  pending-state cleanup, and more) are tracked in `docs/bugs.md`, with fix plans in
-  `docs/plans/`.
+- Known open bugs (PayPal capture reconciliation, the resale cap counting cancelled orders, and
+  more) are tracked in `docs/bugs.md`, with fix plans in `docs/plans/`.
 
 Full list, ordered by how much each matters — including what's already been fixed (the checkout
 race, the rate-limiter key collision, webhook idempotency, and more): `docs/project_status.md` §4

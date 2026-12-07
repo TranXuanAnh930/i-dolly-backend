@@ -25,6 +25,7 @@
 | [`docs/api-spec_JP.md`](docs/api-spec_JP.md) | バックエンドが公開するすべてのルート（フロントエンドのユースケース別） |
 | [`docs/deployment_JP.md`](docs/deployment_JP.md) | デプロイ方法: Render（API + ワーカー）、Supabase（Postgres）、S3 互換ストレージ、Render Key Value（Redis） |
 | [`docs/bugs_JP.md`](docs/bugs_JP.md) | 既知のバグとコードスメルの監査バックログ。修正計画は `docs/plans/` |
+| [`CHANGELOG_JP.md`](CHANGELOG_JP.md) | 各リリースの内容と、`develop` にあってまだリリースされていないもの。現在のバージョン: `app/__init__.py` の `__version__`。`GET /` も返す |
 
 ---
 
@@ -92,8 +93,8 @@
   全 26 個のルーターファイルをカバーするようになった — ただし、そのポリシー自体（どのルートがどのティアに属するか、
   その正確な上限値と時間枠）はポートフォリオの範囲での判断であり、正式な負荷試験に基づいたものではない。
 
-- 既知の未解決バグ（プロキシ背後で IP ベースのレート制限が偽装可能、Redis 障害時の処理がない、PayPal の保留状態の
-  クリーンアップなど）は `docs/bugs_JP.md` で管理しており、修正計画は `docs/plans/` にある。
+- 既知の未解決バグ（PayPal のキャプチャの突き合わせ、キャンセルされた注文も数える転売防止の上限など）は
+  `docs/bugs_JP.md` で管理しており、修正計画は `docs/plans/` にある。
 
 重要度順に並べた完全な一覧 — すでに修正済みのもの（購入時の競合状態、レートリミッターのキー衝突、Webhook の冪等性など）
 も含む: `docs/project_status_JP.md` §4 と `docs/bugs_JP.md`。

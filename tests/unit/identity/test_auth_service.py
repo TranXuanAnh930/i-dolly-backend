@@ -112,6 +112,19 @@ class TestAuthService:
         db.add.assert_called_once()
         db.commit.assert_called_once()
 
+    def test_create_tokens_stores_only_the_hash(self):
+        # bugs.md #20: the row holds the SHA-256 of the token; the raw value only goes to the cookie.
+        from app.services.identity.auth_service import AuthService
+        from app.utils.hashing import hash_refresh_token
+
+        db = MagicMock()
+        with patch("app.services.identity.auth_service.create_access_token", return_value="access_tok"):
+            result = AuthService.create_tokens(db, make_mock_user())
+
+        stored = db.add.call_args.args[0]
+        assert stored.token_hash == hash_refresh_token(result["refresh_token"])
+        assert stored.token_hash != result["refresh_token"]
+
     def test_verify_refresh_token_valid(self):
         from app.services.identity.auth_service import AuthService
 
@@ -194,11 +207,11 @@ class TestAuthService:
         mock_user = make_mock_user()
 
         with patch("app.services.identity.auth_service.create_email_verification_token", return_value="tok123"), \
-             patch("app.services.identity.auth_service.celery_app.send_task") as mock_send_task:
+             patch("app.services.identity.auth_service.dispatch_email") as mock_send_task:
             result = AuthService.email_verification_process(mock_user)
 
         mock_send_task.assert_called_once()
-        assert mock_send_task.call_args[0][0] == "app.tasks.email.send_email"
+        assert mock_send_task.call_args.args[0] == mock_user.email
         assert result is None
 
     def test_cleanup_expired_tokens(self):
