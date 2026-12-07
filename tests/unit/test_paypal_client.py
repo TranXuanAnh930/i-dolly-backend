@@ -1,6 +1,13 @@
+from unittest.mock import MagicMock, patch
+
 import pytest
 
-from app.utils.paypal_client import capture_id_from_response, order_id_from_webhook
+from app.utils.paypal_client import (
+    capture_id_from_response,
+    capture_order,
+    capture_status_from_response,
+    order_id_from_webhook,
+)
 
 
 @pytest.mark.parametrize("response, expected", [
@@ -35,3 +42,24 @@ def test_capture_id_from_response(response, expected):
 ])
 def test_order_id_from_webhook(event, expected):
     assert order_id_from_webhook(event) == expected
+
+
+@pytest.mark.parametrize("response, expected", [
+    ({"status": "COMPLETED", "purchase_units": [{"payments": {"captures": [{"id": "C", "status": "PENDING"}]}}]}, "PENDING"),
+    ({"status": "COMPLETED", "purchase_units": [{"payments": {"captures": [{"id": "C", "status": "DECLINED"}]}}]}, "DECLINED"),
+    ({"purchase_units": [{"payments": {}}, {"payments": {"captures": [{"status": "COMPLETED"}]}}]}, "COMPLETED"),
+    ({"status": "COMPLETED"}, None),
+    ({"purchase_units": [{"payments": None}]}, None),
+])
+def test_capture_status_from_response(response, expected):
+    assert capture_status_from_response(response) == expected
+
+
+def test_capture_order_asks_for_the_full_representation():
+    # The default minimal response has no captures: no capture status, no capture id for refunds.
+    response = MagicMock()
+    response.json.return_value = {"status": "COMPLETED"}
+    with patch("app.utils.paypal_client.httpx.post", return_value=response) as post, \
+         patch("app.utils.paypal_client.get_access_token", return_value="tok"):
+        capture_order("ORDER-1")
+    assert post.call_args.kwargs["headers"]["Prefer"] == "return=representation"

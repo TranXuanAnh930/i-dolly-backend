@@ -1444,6 +1444,30 @@ newly introduced.
       at 3/min.
     - Verified: 675 unit and 456 integration tests pass, ruff clean.
 
+65. **A PayPal capture is judged by the capture's own status** (`bugs.md` #32).
+    - `finalize_paypal_payment` took the capture response's top-level `status == "COMPLETED"` as
+      paid. That is the order's status: a completed order can carry a `PENDING` capture (held for
+      review, money not moved yet) or a `DECLINED` one, and both were confirmed as paid.
+    - `PaymentService._capture_outcome` now reads `purchase_units[].payments.captures[].status`
+      (`paypal_client.capture_status_from_response`): `COMPLETED` is paid; `PENDING`, or a
+      completed order that lists no capture, is held by `_hold_pending_capture` (payment, ticket or
+      order stay pending, stock and seats untouched, the capture id kept in `pg_payment_id`, a
+      warning logged); anything else fails the payment as a declined capture did.
+    - `capture_order` sends `Prefer: return=representation`. Without it PayPal may answer with the
+      minimal form (`id`, `status`, `links`), which has no captures: no status to check and no
+      capture id for refunds.
+    - **Known limitation:** nothing settles a held capture yet. A later capture call or webhook
+      re-captures and gets `ORDER_ALREADY_CAPTURED`; applying `PAYMENT.CAPTURE.COMPLETED` /
+      `DENIED` from the webhook is part of `bugs.md` #8. The capture endpoint now answers
+      `status: "pending"` in this case; the frontend shows that as failed until
+      `docs/frontend-tasks/paypal-capture-pending.md` is done.
+    - **Tests:** five in `test_paypal_capture_unavailable.py` (pending order, pending ticket,
+      declined capture on a completed order, a completed order with no capture, and a guard for a
+      completed capture) and three in `tests/unit/test_paypal_client.py`. The four feature tests
+      fail against the old order-status check. Eight existing tests mocked a success as a bare
+      `{"status": "COMPLETED"}`; they now mock the full response with a completed capture.
+    - Verified: 681 unit and 461 integration tests pass, ruff clean.
+
 ## 5. Deliberately deferred — next phase, not forgotten
 
 - ~~**Group/idol CRUD success-path integration coverage**~~ — **DONE**:

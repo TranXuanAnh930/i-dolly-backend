@@ -263,7 +263,7 @@ class TestFinalizePaypalPayment:
 
         with patch(
             "app.services.marketplace.payment_service.capture_order",
-            return_value={"status": "COMPLETED", "purchase_units": [{"payments": {"captures": [{"id": "CAPTURE-T1"}]}}]},
+            return_value={"status": "COMPLETED", "purchase_units": [{"payments": {"captures": [{"id": "CAPTURE-T1", "status": "COMPLETED"}]}}]},
         ), patch.object(CacheInvalidation, "delete_cached_concert_detail") as mock_invalidate_concert, \
            patch.object(CacheInvalidation, "delete_cached_products") as mock_invalidate_products, \
            patch("app.services.marketplace.payment_service.NotificationService.create_notification") as mock_notify:
@@ -408,7 +408,7 @@ class TestFinalizePaypalPayment:
 
         with patch(
             "app.services.marketplace.payment_service.capture_order",
-            return_value={"status": "COMPLETED", "purchase_units": [{"payments": {"captures": [{"id": "CAPTURE-O1"}]}}]},
+            return_value={"status": "COMPLETED", "purchase_units": [{"payments": {"captures": [{"id": "CAPTURE-O1", "status": "COMPLETED"}]}}]},
         ), patch.object(CacheInvalidation, "delete_cached_products") as mock_invalidate, \
            patch("app.services.marketplace.payment_service.NotificationService.create_notification") as mock_notify:
             result = PaymentService.finalize_paypal_payment(db, "PAYPAL-ORDER-1")

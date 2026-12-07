@@ -1169,7 +1169,11 @@ Everything below only applies when `gateway="paypal"` was passed to `POST /order
    same value as `pg_order_id`) and `PayerID` as query params.
 5. **Capture** — the frontend route from step 4 calls `POST /payment/paypal/capture/{pg_order_id}`
    (using the `token` query param as `pg_order_id`) 🔒 fan. Response is the updated
-   `PaymentResponse` — `status` is now `"success"` or `"failed"`. `"failed"` covers a declined
+   `PaymentResponse` — `status` is now `"success"`, `"failed"` or, rarely, still `"pending"`.
+   `"pending"` means PayPal accepted the capture but hasn't settled it (the capture itself is
+   `PENDING`, e.g. held for review): the money may still move, the ticket or order stays pending,
+   and the frontend should say the payment is being processed rather than that it failed.
+   `"failed"` covers a declined
      capture, and also a payment that can't be captured because what it paid for is gone: the ticket
      tier sold out, the product ran short, or the product was taken off sale since the fan ordered.
      In those cases nothing was captured, no money moved, and the ticket or order is already

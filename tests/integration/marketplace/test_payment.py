@@ -197,7 +197,7 @@ def test_capture_success_resolves_pending_paypal_payment(factory):
 
     with patch(
         "app.services.marketplace.payment_service.capture_order",
-        return_value={"status": "COMPLETED"},
+        return_value={"status": "COMPLETED", "purchase_units": [{"payments": {"captures": [{"id": "CAPTURE-1", "status": "COMPLETED"}]}}]},
     ):
         response = client.post(f"/payment/paypal/capture/{pg_order_id}", headers=factory.token(fan))
 
@@ -239,7 +239,7 @@ def test_webhook_resolves_pending_payment(factory):
         _buy_ticket(factory, fan, gateway="paypal", simulate_succ=None)
 
     with patch("app.router.marketplace.payment.verify_webhook_signature", return_value=True), \
-         patch("app.services.marketplace.payment_service.capture_order", return_value={"status": "COMPLETED"}):
+         patch("app.services.marketplace.payment_service.capture_order", return_value={"status": "COMPLETED", "purchase_units": [{"payments": {"captures": [{"id": "CAPTURE-1", "status": "COMPLETED"}]}}]}):
         response = client.post("/payment/paypal/webhook", json=_webhook_payload(pg_order_id))
 
     assert response.status_code == 200

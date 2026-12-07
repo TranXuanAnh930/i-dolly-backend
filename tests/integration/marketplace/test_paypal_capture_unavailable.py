@@ -21,7 +21,7 @@ from main import app
 
 client = TestClient(app)
 PAYMENT_SERVICE = "app.services.marketplace.payment_service"
-COMPLETED = {"status": "COMPLETED"}
+COMPLETED = {"status": "COMPLETED", "purchase_units": [{"payments": {"captures": [{"id": "CAPTURE-1", "status": "COMPLETED"}]}}]}
 
 
 @pytest.fixture
@@ -205,3 +205,77 @@ def test_a_declined_capture_still_fails_the_payment(world):
     assert res.status_code == 200
     assert res.json()["status"] == "failed"
     assert reload(seed, Order, order_id).status.value == "cancelled"
+
+
+# ─── #32: the capture's own status, not the order's ────────────
+# PayPal's capture response has the order's status at the top and each capture's status under
+# purchase_units[].payments.captures[]. The money moved only if the capture is COMPLETED.
+
+def capture_response(capture_status, order_status="COMPLETED"):
+    return {"id": "ORDER", "status": order_status,
+            "purchase_units": [{"payments": {"captures": [{"id": "CAPTURE-9", "status": capture_status}]}}]}
+
+
+def test_a_pending_capture_leaves_the_order_pending_and_keeps_the_capture_id(world):
+    seed, pg_order_id = world["seed"], new_pg_order_id()
+    order_id = start_order_checkout(world, pg_order_id, units=2)
+
+    res, _ = capture(world, pg_order_id, capture_response("PENDING"))
+
+    assert res.status_code == 200
+    assert res.json()["status"] == "pending"
+    payment = seed.db.query(Payment).filter(Payment.pg_order_id == pg_order_id).one()
+    seed.db.refresh(payment)
+    assert payment.is_paid is False
+    assert payment.pg_payment_id == "CAPTURE-9"  # kept for reconciliation and refunds
+    assert reload(seed, Order, order_id).status.value == "pending"
+    assert reload(seed, Product, world["product"].id).quantity == 10  # not taken until it completes
+
+
+def test_a_pending_capture_leaves_the_ticket_pending(world):
+    seed, pg_order_id = world["seed"], new_pg_order_id()
+    ticket_id = start_ticket_checkout(world, pg_order_id)
+
+    res, _ = capture(world, pg_order_id, capture_response("PENDING"))
+
+    assert res.status_code == 200
+    assert res.json()["status"] == "pending"
+    assert reload(seed, Ticket, ticket_id).status.value == "pending_payment"
+    assert reload(seed, TicketType, world["direct"].id).sold_quantity == 0
+
+
+def test_a_declined_capture_on_a_completed_order_fails_the_payment(world):
+    seed, pg_order_id = world["seed"], new_pg_order_id()
+    order_id = start_order_checkout(world, pg_order_id, units=2)
+
+    res, _ = capture(world, pg_order_id, capture_response("DECLINED"))
+
+    assert res.status_code == 200
+    assert res.json()["status"] == "failed"
+    assert reload(seed, Order, order_id).status.value == "cancelled"
+    assert shipping_status_of(seed, order_id) == "cancelled"
+    assert reload(seed, Product, world["product"].id).quantity == 10
+
+
+def test_a_completed_order_with_no_capture_listed_is_not_taken_as_paid(world):
+    seed, pg_order_id = world["seed"], new_pg_order_id()
+    order_id = start_order_checkout(world, pg_order_id, units=2)
+
+    res, _ = capture(world, pg_order_id, {"id": "ORDER", "status": "COMPLETED"})
+
+    assert res.status_code == 200
+    assert res.json()["status"] == "pending"
+    assert reload(seed, Order, order_id).status.value == "pending"
+
+
+def test_a_completed_capture_is_paid(world):
+    # Guard
+    seed, pg_order_id = world["seed"], new_pg_order_id()
+    order_id = start_order_checkout(world, pg_order_id, units=2)
+
+    res, _ = capture(world, pg_order_id, capture_response("COMPLETED"))
+
+    assert res.status_code == 200
+    assert res.json()["status"] == "success"
+    assert reload(seed, Order, order_id).status.value == "confirmed"
+    assert reload(seed, Product, world["product"].id).quantity == 8

@@ -302,7 +302,7 @@ def test_cannot_cancel_a_captured_payment(world):
     # Guard
     seed, fan, pg_order_id = world["seed"], world["fan"], new_pg_order_id()
     pending = buy_ticket(world, fan, "paypal", pg_order_id)
-    with patch(f"{PAYMENT_SERVICE}.capture_order", return_value={"status": "COMPLETED"}):
+    with patch(f"{PAYMENT_SERVICE}.capture_order", return_value={"status": "COMPLETED", "purchase_units": [{"payments": {"captures": [{"id": "CAPTURE-1", "status": "COMPLETED"}]}}]}):
         assert client.post(f"/payment/paypal/capture/{pg_order_id}", headers=seed.headers(fan)).status_code == 200
 
     res = client.post(f"/payment/paypal/cancel/{pg_order_id}", headers=seed.headers(fan))

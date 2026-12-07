@@ -19,7 +19,13 @@ from app.schema.marketplace import ShippingStatus as SchemaShipStatus
 from app.schema.shared import NotificationType
 from app.services.shared.notification_service import NotificationService
 from app.utils.mock_id import generate_mock_id
-from app.utils.paypal_client import capture_id_from_response, capture_order, create_order, extract_approval_url
+from app.utils.paypal_client import (
+    capture_id_from_response,
+    capture_order,
+    capture_status_from_response,
+    create_order,
+    extract_approval_url,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -233,6 +239,34 @@ class PaymentService:
         return payment
 
     @staticmethod
+    def _capture_outcome(capture_response: dict) -> str:
+        """'completed', 'pending' or 'failed', from the capture's own status.
+
+        The order's top-level COMPLETED only says the capture call went through; the money moved
+        only if the capture itself is COMPLETED. A PENDING capture (held for review) may still
+        complete or be denied later, so it is neither paid nor failed. A COMPLETED order whose
+        response lists no capture can't be confirmed either, so it is treated as pending too.
+        """
+        capture_status = capture_status_from_response(capture_response)
+        if capture_status == "COMPLETED":
+            return "completed"
+        if capture_status == "PENDING":
+            return "pending"
+        if capture_status is None and capture_response.get("status") == "COMPLETED":
+            return "pending"
+        return "failed"
+
+    @staticmethod
+    def _hold_pending_capture(db: Session, payment: Payment, capture_response: dict) -> Payment:
+        """Leave the payment, and its ticket or order, pending: PayPal has not settled the
+        capture. The capture id is kept so the payment can be reconciled later (bugs.md #8)."""
+        payment.pg_payment_id = capture_id_from_response(capture_response)
+        logger.warning("PayPal order %s: capture not completed yet (%s); payment %s stays pending",
+                       payment.pg_order_id, capture_status_from_response(capture_response), payment.id)
+        commit_or_raise(db)
+        return payment
+
+    @staticmethod
     def finalize_paypal_payment(db:Session, pg_order_id:str, user_id: uuid.UUID | None = None) -> Payment | None:
         payment = db.query(Payment).filter(Payment.pg_order_id==pg_order_id).with_for_update().first()
         if not payment or payment.status != PaymentStatus.pending or (user_id and payment.user_id!= user_id):
@@ -256,7 +290,10 @@ class PaymentService:
                     return None
 
             paypal_payment = capture_order(pg_order_id)
-            if paypal_payment["status"] == "COMPLETED":
+            outcome = PaymentService._capture_outcome(paypal_payment)
+            if outcome == "pending":
+                return PaymentService._hold_pending_capture(db, payment, paypal_payment)
+            if outcome == "completed":
                 payment.status = PaymentStatus.success
                 payment.is_paid = True
                 payment.pg_payment_id = capture_id_from_response(paypal_payment)
@@ -289,7 +326,10 @@ class PaymentService:
                 if product.quantity < item.quantity:
                     return PaymentService._fail_uncapturable_payment(db, payment)
             paypal_payment = capture_order(pg_order_id)
-            if paypal_payment["status"] == "COMPLETED":
+            outcome = PaymentService._capture_outcome(paypal_payment)
+            if outcome == "pending":
+                return PaymentService._hold_pending_capture(db, payment, paypal_payment)
+            if outcome == "completed":
                 payment.status = PaymentStatus.success
                 payment.is_paid = True
                 payment.pg_payment_id = capture_id_from_response(paypal_payment)
