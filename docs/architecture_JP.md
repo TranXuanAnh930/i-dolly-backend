@@ -250,6 +250,11 @@ FastAPI は `async def` のハンドラーをイベントループ上で直接�
   `LocalStorageBackend`/`S3StorageBackend` があり、`get_storage()` を通じて `settings.STORAGE_BACKEND` で選択される。
   アップロードを行うすべての箇所は、バックエンドを直接使わず `get_storage()` を経由する。
 - ドメインの例外（§2）は、それを送出するルーターで一元的に捕捉する。
+- **分析のパイプライン（`app/services/analytics/`）** — サービスはビジネスのイベントを、変更と同じトランザクションで
+  `domain_events` のアウトボックスに記録する（`DomainEvents.*`）。ワーカーの `app.tasks.analytics.run_etl` がそれを
+  `analytics.fact_*` テーブルにちょうど 1 回だけ適用する（`AnalyticsEtl`）。`GET /analytics/concerts/{id}` はファクトだけを
+  読む。数えるべき新しいコードは、変更がコミットされる場所でイベントを追加し、OLTP のテーブルを走査するジョブは作らない。
+  （`docs/project_status_JP.md` §4 項目 71。）
 
 ## 4. ローカルでの実行
 

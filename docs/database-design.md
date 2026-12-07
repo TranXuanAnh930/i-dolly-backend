@@ -1356,3 +1356,20 @@ corresponding service functions; both raise `NotFoundError`/`ForbiddenError`
 **Verification**: same static-analysis substitute as §8 — `py_compile` across `app/`, `main.py`,
 and `alembic/` passes clean; the AST-based FK/relationship and import-resolution checks found no
 issues.
+
+## 10. Analytics schema (outbox → facts)
+
+`domain_events` (public schema) is the outbox: `id` (identity, processing order), `event_type`,
+`aggregate_id`, `payload` (JSONB, everything the facts need), `occurred_at`, `processed_at` (set by
+the ETL in the same transaction that applies the event; partial index on the unprocessed rows).
+The `analytics` schema holds pre-aggregated counters, written only by the ETL and keyed by the
+dimensions reports group by; days are Asia/Tokyo:
+
+| Table | Key | Measures |
+|---|---|---|
+| `fact_sales_by_concert` | concert_id, day, sale_method | tickets_sold, revenue |
+| `fact_lottery_conversion` | concert_id | entries, wins, losses, paid_wins |
+| `fact_fan_activity` | user_id, day | tickets_bought, lottery_entries, orders, spend |
+
+No foreign keys into the OLTP tables: facts must survive OLTP deletes and are rebuilt from the
+outbox (`AnalyticsEtl.rebuild`), not joined to live rows. See `project_status.md` §4 item 71.

@@ -12,7 +12,7 @@ celery_app = Celery(
     "i_dolly",
     broker=_redis_url,
     backend=_redis_url,
-    include=["app.tasks.example", "app.tasks.lottery", "app.tasks.email", "app.tasks.maintenance"],
+    include=["app.tasks.example", "app.tasks.lottery", "app.tasks.email", "app.tasks.maintenance", "app.tasks.analytics"],
 )
 
 celery_app.conf.update(
@@ -28,6 +28,10 @@ celery_app.conf.update(
         "expire-unpaid-lottery-wins": {
             "task": "app.tasks.maintenance.expire_unpaid_lottery_wins",
             "schedule": float(settings.LOTTERY_SWEEP_INTERVAL_SECONDS),
+        },
+        "analytics-etl": {
+            "task": "app.tasks.analytics.run_etl",
+            "schedule": float(settings.ANALYTICS_ETL_INTERVAL_SECONDS),
         },
     },
 )

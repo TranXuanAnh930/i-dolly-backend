@@ -1218,3 +1218,19 @@ IAM ロール — にフォールバックする）。`.env.example` とロー�
 
 **検証**: §8 と同じ静的解析による代用 — `app/`、`main.py`、`alembic/` 全体に対する `py_compile` はクリーンに通り、
 AST ベースの FK／リレーションシップとインポートの解決のチェックでは問題は見つからなかった。
+
+## 10. 分析のスキーマ（アウトボックス → ファクト）
+
+`domain_events`（public スキーマ）がアウトボックス: `id`（identity、処理の順序）、`event_type`、`aggregate_id`、`payload`
+（JSONB、ファクトに必要なすべて）、`occurred_at`、`processed_at`（イベントを適用するのと同じトランザクションで ETL が設定する。
+未処理の行に部分インデックス）。`analytics` スキーマは集計済みのカウンターを持ち、ETL だけが書き、レポートがまとめる次元を
+キーにする。日付は Asia/Tokyo:
+
+| テーブル | キー | 指標 |
+|---|---|---|
+| `fact_sales_by_concert` | concert_id、day、sale_method | tickets_sold、revenue |
+| `fact_lottery_conversion` | concert_id | entries、wins、losses、paid_wins |
+| `fact_fan_activity` | user_id、day | tickets_bought、lottery_entries、orders、spend |
+
+OLTP のテーブルへの外部キーはない: ファクトは OLTP の削除を超えて残る必要があり、生きている行と結合するのではなく、
+アウトボックスから作り直す（`AnalyticsEtl.rebuild`）。`project_status_JP.md` §4 項目 71 を参照。

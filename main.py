@@ -11,6 +11,7 @@ from app.config.log_config import configure_logging
 from app.config.settings import settings
 from app.db.session import session as SessionLocal
 from app.exception.handlers import UnhandledErrorMiddleware, register_exception_handlers
+from app.router.analytics.analytics import router as analytics_router
 from app.router.events.concert import router as concert_router
 from app.router.events.direct_sale_campaign import router as direct_sale_campaign_router
 from app.router.events.lottery_campaign import router as lottery_campaign_router
@@ -107,3 +108,4 @@ app.include_router(genre_router)
 app.include_router(merch_detail_router)
 app.include_router(notification_router)
 app.include_router(inquiry_router)
+app.include_router(analytics_router)

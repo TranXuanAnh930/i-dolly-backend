@@ -14,6 +14,7 @@ from app.schema.events.lottery_result import LotteryResult
 from app.schema.events.ticket import TicketStatus
 from app.schema.identity import UserRole
 from app.schema.shared import NotificationType
+from app.services.analytics.domain_events import DomainEvents
 from app.services.shared.notification_service import NotificationService
 
 
@@ -88,6 +89,9 @@ class LotteryDrawService:
                 if entry.user_id not in won_user_ids:
                     lost_user_ids.add(entry.user_id)
                 NotificationService.create_notification(db, entry.user_id, NotificationType.lottery_result, lottery_entry_id=entry.id)
+
+        for entry in entries:
+            DomainEvents.lottery_entry_decided(db, entry, concert_id)
 
         for campaign in campaigns:
             campaign.status = CampaignStatus.drawn

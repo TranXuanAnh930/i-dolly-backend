@@ -13,6 +13,7 @@ from app.schema.events.lottery_entry import LotteryEntryStatus
 from app.schema.events.ticket import TicketStatus
 from app.schema.identity import UserRole
 from app.schema.shared import NotificationType
+from app.services.analytics.domain_events import DomainEvents
 from app.services.shared.notification_service import NotificationService
 
 _LIVE_TICKET_STATUSES = (TicketStatus.reserved, TicketStatus.pending_payment, TicketStatus.paid, TicketStatus.used)
@@ -92,6 +93,7 @@ class LotteryEntryService:
         db_entry = LotteryEntry(campaign_id=campaign_id, user_id=current_user.id)
         db.add(db_entry)
         flush_or_raise(db)  # backstop for trg_lottery_entries_fan_only/_cap/_require_preference
+        DomainEvents.lottery_entry_created(db, db_entry, ticket_type.concert_id)
         # Created in the same transaction as the entry.
         NotificationService.create_notification(db, current_user.id, NotificationType.lottery_registered, lottery_entry_id=db_entry.id)
         return db_entry

@@ -17,6 +17,7 @@ from app.schema.events.ticket_type import SaleMethod
 from app.schema.marketplace import OrderStatus, PaymentCreate, PaymentGateway, PaymentStatus
 from app.schema.marketplace import ShippingStatus as SchemaShipStatus
 from app.schema.shared import NotificationType
+from app.services.analytics.domain_events import DomainEvents
 from app.services.events.lottery_expiry_service import LotteryExpiryService
 from app.services.shared.notification_service import NotificationService
 from app.utils.mock_id import generate_mock_id
@@ -62,6 +63,7 @@ class PaymentService:
                 pg_signature = ids["signature_id"]
                 order.status = OrderStatus.confirmed
                 shipstatus = ModelShipStatus(order_id=order.id, status=SchemaShipStatus.pending)
+                DomainEvents.order_confirmed(db, order, data.amount)
         elif gateway == PaymentGateway.paypal:
             payment_status = PaymentStatus.pending
             order_response = PaymentService._create_paypal_order(data.amount)
@@ -111,6 +113,7 @@ class PaymentService:
                 pg_payment_id = ids["payment_id"]
                 pg_signature = ids["signature_id"]
                 ticket.status = TicketStatus.paid
+                DomainEvents.ticket_paid(db, ticket, ticket.ticket_type, data.amount)
         elif gateway == PaymentGateway.paypal:
             order_response = PaymentService._create_paypal_order(data.amount)
             pg_order_id = order_response["id"]
@@ -301,6 +304,7 @@ class PaymentService:
                 payment.pg_payment_id = capture_id_from_response(paypal_payment)
                 ticket.status = TicketStatus.paid
                 ticket.payment_id = payment.id
+                DomainEvents.ticket_paid(db, ticket, ticket_type, payment.amount)
                 if ticket_type.sale_method == SaleMethod.direct:
                     ticket_type.sold_quantity += 1
                     NotificationService.create_notification(db, ticket.user_id, NotificationType.ticket_confirmation, ticket_id=ticket.id)
@@ -343,6 +347,7 @@ class PaymentService:
                 db.query(Cart).filter(Cart.user_id==payment.user_id, Cart.product_id.in_(product_ids)).delete()
                 new_ship_status = SchemaShipStatus.pending
                 order.status = OrderStatus.confirmed
+                DomainEvents.order_confirmed(db, order, payment.amount)
                 NotificationService.create_notification(db, payment.user_id, NotificationType.order_confirmation, order_id=order.id)
             else:
                 payment.status = PaymentStatus.failed
