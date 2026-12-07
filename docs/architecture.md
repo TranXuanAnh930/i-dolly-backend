@@ -19,8 +19,9 @@ How the codebase is organized and the conventions new code should follow. For th
   (`app/tasks/lottery.py`, `app/tasks/email.py`) today; new tasks go in `app/tasks/` and must be
   added to `celery_app.py`'s `include=[...]` list — a task not listed there is never discovered by
   a worker, even if it's `@celery_app.task`-decorated.
-- **JWT** (python-jose, HS256): short-lived access tokens + opaque UUID refresh tokens in a
-  `refresh_tokens` table, rotated on every login/refresh, delivered as an
+- **JWT** (python-jose, HS256): short-lived access tokens + opaque UUID refresh tokens, stored in
+  the `refresh_tokens` table only as their SHA-256 (`token_hash`; `app/utils/hashing.py`), rotated
+  on every login/refresh, delivered as an
   `httponly/secure/samesite=none` cookie. `samesite=none` because the frontend and API are on
   different origins — a `Lax` cookie wouldn't survive the cross-site refresh call. A separate
   secret (`JWT_EMAIL_SECRET_KEY`) signs email-verification/password-reset tokens, discriminated by
