@@ -15,7 +15,12 @@ Dates are the release commit dates (JST). Bug numbers refer to `docs/bugs.md`.
 
 ## Unreleased
 
-Nothing yet.
+- **Fixed — three old migrations' downgrades left their enum types behind**, so downgrading past
+  them and upgrading again failed (`e063e15e6210`, `cc69b18aa506`, `a8b378fe0c4f`). Upgrades are
+  unchanged.
+- **Tests:** the PayPal client's HTTP paths and webhook signature check, a lottery win captured
+  through PayPal after its deadline, and a migration round trip (every migration down to base and
+  back up) that runs with the integration suite.
 
 ## 1.5.0 — 2026-12-07
 

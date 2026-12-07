@@ -32,3 +32,5 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_table("orders")
+    # The table drop leaves the enum type behind; without this, upgrading again fails on it.
+    op.execute(sa.text("DROP TYPE IF EXISTS order_status_enum"))

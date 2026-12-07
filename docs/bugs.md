@@ -279,6 +279,14 @@ still hold. That pass corrected line references, added the **Review** notes belo
   `httpx.HTTPError` escape. **FIXED for order creation** (`project_status.md` §4 item 61): it is a
   502 `payment_gateway_unavailable`, with nothing created. The capture and webhook half is folded
   into #8, since what to answer there depends on reconciliation. Found 2026-11-17.
+- [ ] **37. A lottery win paid through PayPal past its deadline leaves the payment `pending`.**
+  `finalize_paypal_payment` expires the ticket and releases its seat when the capture arrives
+  after `payment_deadline_at`, but returns without touching the payment, which stays `pending`
+  (`is_paid = false`) for an expired ticket forever. No money moves (nothing is captured), so
+  it's a data-consistency bug: History and the payment status endpoint can show a pending payment
+  for a ticket that is gone. Fix: end the payment as `cancelled` (or `failed`) in the same commit,
+  like `_fail_uncapturable_payment`. Found 2026-12-08 while adding
+  `test_a_paypal_capture_after_the_deadline_expires_the_ticket_without_capturing`.
 - [x] **29. `manager-*-page` reads have no auth and no server-side company scoping.**
   `GET /concerts/manager-events-page`, `/groups/manager-groups-page`,
   `/idols/manager-idols-page`, `/idols/manager-idol-form-page`,
