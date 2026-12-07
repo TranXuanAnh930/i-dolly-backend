@@ -1506,6 +1506,29 @@ newly introduced.
       now drop them; upgrades are unchanged.
     - Verified: 702 unit and 468 integration tests pass, ruff clean.
 
+70. **The load-test tool is finished, and found a stall under load** (`bugs.md` #38).
+    - `benchmark/bench.py` (scaffolded with TODOs since items 45–46) now has its scenarios:
+      `rate_limit` (one fresh client IP must get exactly the 30/min budget), `cached_reads` (events
+      page, concert detail, store page, product detail), `product_store`, and the one-shot
+      `checkout_contention` (every seeded fan buys the same tier at once, released together by a
+      barrier; exactly `min(seats, fans)` may succeed and the rest must get `sold_out`). Checks fail
+      the run with a non-zero exit. Latency is reported per HTTP status, with error codes counted.
+    - `benchmark/seed_bench.py` seeds an isolated scenario and mints tokens (login is rate-limited
+      and isn't what's measured) into a gitignored `plan.json`, and `check` reads the tier back from
+      the database. `benchmark/run_local.sh` runs everything against a throwaway `<db>_bench`
+      database and an API container with no host port, `TRUSTED_PROXY_HOPS=1` so `--spoof-ips` can
+      simulate a crowd, and its own Celery broker DB. `benchmark/README.md` has the setup.
+    - `_percentile` used `round()`, which rounds half to even and under-reported (p50 of five
+      samples was the 2nd); it now uses `math.ceil`, the nearest-rank definition.
+    - Baseline (laptop): rate limiter exact (30 allowed, a 429 costs ~2 ms); cached reads 646 req/s,
+      p99 302 ms; 40 buyers for 25 seats -> exactly 25 bought, 15 `sold_out`, database consistent.
+      At 100+ simultaneous buyers the API stalls (#38). No run oversold.
+    - **Tests:** `tests/unit/test_benchmark.py` (21): percentiles, the per-status summary,
+      placeholders, spoofed IPs, both checks, and both runners against an in-process fake API.
+    - Verified: 723 unit tests pass, ruff clean; the scenarios ran end to end with
+      `run_local.sh 40 25 50 10` (all checks passed) and `run_local.sh 200 25 50 15` (contention
+      fails as described in #38).
+
 ## 5. Deliberately deferred — next phase, not forgotten
 
 - ~~**Group/idol CRUD success-path integration coverage**~~ — **DONE**:

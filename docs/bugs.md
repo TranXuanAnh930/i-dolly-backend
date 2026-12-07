@@ -287,6 +287,22 @@ still hold. That pass corrected line references, added the **Review** notes belo
   for a ticket that is gone. Fix: end the payment as `cancelled` (or `failed`) in the same commit,
   like `_fail_uncapturable_payment`. Found 2026-12-08 while adding
   `test_a_paypal_capture_after_the_deadline_expires_the_ticket_without_capturing`.
+- [ ] **38. ~50 simultaneous authenticated requests stall the whole API for 10 s or more.**
+  Found with `benchmark/` (2026-12-08): up to 40 fans buying one tier at once, every purchase
+  answers in under 300 ms; at 100, 80 answer 500 after 10 or 20 s and the rest time out, and for
+  those seconds every other request waits too. During the stall all pool connections are
+  `idle in transaction` with the auth dependency's `SELECT users` as their last statement. A
+  request authenticates in one FastAPI worker thread (`get_current_user` / `get_db`, sync), the
+  session keeps that connection, and the sync route handler then needs a second worker thread.
+  Once threads (40) + pool connections (5 + 5 overflow) requests are in flight, every thread waits
+  for a connection held by a request that waits for a thread; nothing moves until `pool_timeout`
+  (10 s) raises `QueuePool limit ... reached` -> 500. A pool of 50 only moved the threshold (40 of
+  100 still failed). No data is wrong: nothing oversold, and the database stays consistent.
+  Options: end the auth dependency's transaction before the handler runs (load the user, then
+  `commit()` so the connection returns to the pool; needs care with `expire_on_commit`), or run
+  auth and handler in one thread (async route + one `run_in_threadpool` block), plus admission
+  control (`uvicorn --limit-concurrency` below threads + pool) so a spike gets a fast 503 instead
+  of a 10 s stall. Reproduce: `benchmark/run_local.sh 100 1000 50 5`.
 - [x] **29. `manager-*-page` reads have no auth and no server-side company scoping.**
   `GET /concerts/manager-events-page`, `/groups/manager-groups-page`,
   `/idols/manager-idols-page`, `/idols/manager-idol-form-page`,
