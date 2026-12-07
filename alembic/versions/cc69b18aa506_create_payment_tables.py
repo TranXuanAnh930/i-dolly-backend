@@ -49,3 +49,6 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_table("payment")
+    # The table drop leaves the enum types behind; without this, upgrading again fails on them.
+    op.execute(sa.text("DROP TYPE IF EXISTS payment_status_enum"))
+    op.execute(sa.text("DROP TYPE IF EXISTS payment_gateway_enum"))

@@ -1488,6 +1488,24 @@ newly introduced.
       `{"status": "COMPLETED"}`; they now mock the full response with a completed capture.
     - Verified: 682 unit and 464 integration tests pass with #20 merged, ruff clean.
 
+68. **Test gaps closed: the PayPal client, a late lottery capture, and migrations both ways.**
+    - `tests/unit/test_paypal_client_http.py` (20 tests): the OAuth token cache and its refresh
+      margin, the live/sandbox host, the `create_order` body (amount, JPY, the frontend return and
+      cancel URLs), error responses, and `verify_webhook_signature` (PayPal's SUCCESS/FAILURE,
+      case-insensitive headers, a missing header or unparseable body refused without calling
+      PayPal, an error from the verification endpoint raising rather than passing).
+    - Two integration tests in `test_won_ticket_checkout.py`: a PayPal capture after a lottery
+      win's deadline expires the ticket, releases the seat and never calls PayPal; a second late
+      capture releases nothing. They surfaced `bugs.md` #37 (the payment is left `pending`).
+    - `tests/integration/test_migrations.py`: on a scratch database, every migration downgrades to
+      base and upgrades again, and the refresh-token hashing migration keeps a token inserted
+      before it working. CI only ever ran `upgrade head`. The round trip found three old
+      downgrades (`e063e15e6210`, `cc69b18aa506`, `a8b378fe0c4f`) that dropped their tables but not
+      the enum types they created (`order_status_enum`, `payment_status_enum`,
+      `payment_gateway_enum`, `shipping_status_enum`), so upgrading again failed. Their downgrades
+      now drop them; upgrades are unchanged.
+    - Verified: 702 unit and 468 integration tests pass, ruff clean.
+
 ## 5. Deliberately deferred — next phase, not forgotten
 
 - ~~**Group/idol CRUD success-path integration coverage**~~ — **DONE**:
