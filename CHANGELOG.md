@@ -70,6 +70,10 @@ Dates are the release commit dates (JST). Bug numbers refer to `docs/bugs.md`.
   of an unhandled 500; nothing is created. Capture and the webhook are not covered yet.
 - **Fixed — the forgot-password per-email message is reachable (#35).** The route's per-IP limit is
   8/min instead of 3/min, so a user retrying gets `too_many_reset_requests`.
+- **Security — refresh tokens are stored hashed (#20).** The table keeps only each token's SHA-256
+  (`refresh_tokens.token_hash`, now with a unique index), so a copy of it can't be used to log in.
+  Existing sessions were hashed in place and keep working. Migrations `f2a6c8e0b4d1`,
+  `a4c8e2f6b0d3`; downgrading past them logs everyone out.
 
 ## 1.4.2 — 2026-11-14
 

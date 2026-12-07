@@ -17,8 +17,8 @@
   している。現在は抽選ジョブとすべてのトランザクションメール送信（`app/tasks/lottery.py`、`app/tasks/email.py`）を
   実行する。新しいタスクは `app/tasks/` に置き、`celery_app.py` の `include=[...]` リストに追加しなければならない —
   ここに載っていないタスクは、`@celery_app.task` でデコレートされていてもワーカーに発見されない。
-- **JWT**（python-jose、HS256）: 短命なアクセストークン + `refresh_tokens` テーブルに保存する不透明な UUID の
-  リフレッシュトークン。ログイン／リフレッシュのたびにローテーションし、`httponly/secure/samesite=none` の Cookie で
+- **JWT**（python-jose、HS256）: 短命なアクセストークン + 不透明な UUID のリフレッシュトークン。リフレッシュトークンは
+  `refresh_tokens` テーブルに SHA-256 だけを保存する（`token_hash`。`app/utils/hashing.py`）。ログイン／リフレッシュのたびにローテーションし、`httponly/secure/samesite=none` の Cookie で
   渡す。`samesite=none` なのはフロントエンドと API が別オリジンにあるため — `Lax` の Cookie ではクロスサイトの
   リフレッシュ呼び出しで送られない。別のシークレット（`JWT_EMAIL_SECRET_KEY`）でメール認証／パスワードリセットの
   トークンを署名し、`type` クレームで区別することで、一方をもう一方として再利用できないようにしている。リセット

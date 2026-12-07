@@ -184,10 +184,13 @@ still hold. That pass corrected line references, added the **Review** notes belo
   **FIXED** (`project_status.md` §4 item 54): the reset token carries a fingerprint of the
   password hash it was issued against, and `set-password` rejects it once the hash has changed.
   A link works once, and dies early if the password changes another way. No migration.
-- [ ] **20.** Refresh tokens stored plaintext; every login revokes all other sessions
+- [x] **20.** Refresh tokens stored plaintext; every login revokes all other sessions
   (`auth_service.py` `create_tokens`).
   **Review:** only the plaintext storage is a defect. One session per user is the documented
   design (see the comment in `create_tokens`).
+  **FIXED** (`project_status.md` §4 item 64): the table stores the token's SHA-256
+  (`refresh_tokens.token_hash`, unique index); existing rows were hashed in place, so nobody was
+  logged out. One session per user is unchanged.
 - [x] **21.** `get_current_user`: `uuid.UUID(payload.get("sub"))` 500s on missing `sub`; unknown
   user returns 404 instead of 401.
   **FIXED**: a missing or malformed `sub` and an unknown user all return 401 (`None` for
@@ -308,8 +311,8 @@ still hold. That pass corrected line references, added the **Review** notes belo
 ## Suggested order (updated 2026-11-18)
 
 Fixed so far: #1, #2, #3, #4, #5, #6 (mitigated), #7, #9, #10, #11, #12, #13, #14 (mitigated), #15,
-#16, #17, #18, #19, #21, #22, #23, #25, #26, #27, #28, #29, #31, #33, #34, #35, #36 (checkout; the
-capture half is in #8), and nine code smells.
+#16, #17, #18, #19, #21, #22, #23, #25, #26, #27, #20, #28, #29, #31, #33, #34, #35, #36 (checkout;
+the capture half is in #8), and nine code smells.
 
 1. ~~Quick wins: #10, #15, #16, #17~~ (done).
 2. ~~New quick wins: #26 require `confirmed` before shipping; #14 remove or disable the cancel
@@ -320,7 +323,7 @@ capture half is in #8), and nine code smells.
    soft delete or block)~~ (done).
 5. ~~**Planned:** #11 Redis outage handling and #25 committed draw reported as failed~~ (both
    done).
-6. **Auth:** ~~#18, #19~~ (done), then the plaintext-storage half of #20.
+6. ~~**Auth:** #18, #19, then the plaintext-storage half of #20~~ (done).
 7. **PayPal pending state:** ~~#12, #27~~ (done without a sweep: released on the fan's next
    checkout or on PayPal cancel), ~~#13~~ (the cap ignores cancelled orders), ~~#31, #33~~ (a
    capture whose goods are gone fails the payment). A scheduled sweep is still needed for unpaid
