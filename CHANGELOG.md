@@ -74,6 +74,9 @@ Dates are the release commit dates (JST). Bug numbers refer to `docs/bugs.md`.
   (`refresh_tokens.token_hash`, now with a unique index), so a copy of it can't be used to log in.
   Existing sessions were hashed in place and keep working. Migrations `f2a6c8e0b4d1`,
   `a4c8e2f6b0d3`; downgrading past them logs everyone out.
+- **Fixed — a PayPal payment is confirmed only when the capture itself completed (#32).** A
+  `DECLINED` capture fails the payment; a `PENDING` one leaves it pending (the capture endpoint
+  answers `status: "pending"`) instead of confirming it. Captures ask PayPal for the full response.
 
 ## 1.4.2 — 2026-11-14
 

@@ -77,6 +77,9 @@ still hold. That pass corrected line references, added the **Review** notes belo
   escape as a bare 500. Not a simple 502 like checkout: a capture that times out may have
   charged the fan, and `ORDER_NOT_APPROVED` / `ORDER_ALREADY_CAPTURED` need their own handling,
   so the answer depends on reconciling with PayPal.
+  Also settles captures left pending by #32: the payment stays `pending` with its capture id, and
+  a later capture call or webhook re-captures and gets `ORDER_ALREADY_CAPTURED` today. The webhook
+  should apply `PAYMENT.CAPTURE.COMPLETED` / `DENIED` instead.
 
 ## 🟠 High
 
@@ -241,12 +244,17 @@ still hold. That pass corrected line references, added the **Review** notes belo
   **FIXED** (`project_status.md` §4 item 59): the payment fails, the ticket or order (and its
   shipping status) is cancelled, nothing is captured, and the endpoint answers 200 with
   `status: "failed"`, like a declined capture.
-- [ ] **32. Capture success is read from the order status only.** `finalize_paypal_payment` treats
+- [x] **32. Capture success is read from the order status only.** `finalize_paypal_payment` treats
   the capture response's top-level `status == "COMPLETED"` as paid (`payment_service.py:154`,
   `:183`) and never reads the capture's own status
   (`purchase_units[].payments.captures[].status`), which can be `PENDING` or `DECLINED` on a
   completed order. Not reproduced against the sandbox. Check the capture status too.
   Found in the 2026-11-13 review.
+  **FIXED** (`project_status.md` §4 item 65): only a `COMPLETED` capture is paid; `DECLINED` (or
+  any other) fails the payment; `PENDING`, or a completed order that lists no capture, leaves the
+  payment and its ticket or order pending with the capture id kept. `capture_order` now asks for
+  the full response (`Prefer: return=representation`). Settling a pending capture later is part
+  of #8.
 - [x] **33. A pending PayPal order can still be captured after its product is deactivated.**
   Applies once products are soft-deleted (#2). `finalize_paypal_payment` re-checks stock before
   capturing but not whether the product is still on sale, so an order placed while the product was
@@ -311,8 +319,8 @@ still hold. That pass corrected line references, added the **Review** notes belo
 ## Suggested order (updated 2026-11-18)
 
 Fixed so far: #1, #2, #3, #4, #5, #6 (mitigated), #7, #9, #10, #11, #12, #13, #14 (mitigated), #15,
-#16, #17, #18, #19, #21, #22, #23, #25, #26, #27, #20, #28, #29, #31, #33, #34, #35, #36 (checkout;
-the capture half is in #8), and nine code smells.
+#16, #17, #18, #19, #20, #21, #22, #23, #25, #26, #27, #28, #29, #31, #32, #33, #34, #35, #36
+(checkout; the capture half is in #8), and nine code smells.
 
 1. ~~Quick wins: #10, #15, #16, #17~~ (done).
 2. ~~New quick wins: #26 require `confirmed` before shipping; #14 remove or disable the cancel
@@ -329,5 +337,5 @@ the capture half is in #8), and nine code smells.
    capture whose goods are gone fails the payment). A scheduled sweep is still needed for unpaid
    lottery wins, which do hold seats (`project_status.md` §8).
 8. **Needs design first:** #8 PayPal capture under locks / webhook reconciliation, with #30,
-   #32 and the capture half of #36.
+   the capture half of #36, and settling the captures #32 leaves pending (~~#32~~ itself is done).
 9. **Whenever convenient:** ~~#22, #23~~ (done), #24.

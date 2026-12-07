@@ -88,6 +88,24 @@ def extract_approval_url(order_response: dict) -> str | None:
     return None
 
 
+def _first_capture(capture_response: dict) -> dict | None:
+    for unit in capture_response.get("purchase_units") or []:
+        for capture in ((unit or {}).get("payments") or {}).get("captures") or []:
+            if isinstance(capture, dict):
+                return capture
+    return None
+
+
+def capture_status_from_response(capture_response: dict) -> str | None:
+    """The capture's own status (purchase_units[0].payments.captures[0].status), or None.
+
+    It can differ from the order's top-level status: a COMPLETED order can carry a PENDING capture
+    (held for review, money not yet moved) or a DECLINED one.
+    """
+    capture = _first_capture(capture_response)
+    return capture.get("status") if capture else None
+
+
 def capture_id_from_response(capture_response: dict) -> str | None:
     """Capture id from a capture-order response (purchase_units[0].payments.captures[0].id), or None.
 
@@ -116,10 +134,13 @@ def order_id_from_webhook(event: dict) -> str | None:
 
 
 def capture_order(paypal_order_id: str) -> dict:
-    """Capture an approved order. Raises httpx.HTTPStatusError (e.g. 422) if not approved yet."""
+    """Capture an approved order. Raises httpx.HTTPStatusError (e.g. 422) if not approved yet.
+
+    Asks for the full representation: the default minimal response has no captures, so neither the
+    capture's status nor its id (needed for refunds) could be read."""
     response = httpx.post(
         f"{_base_url()}/v2/checkout/orders/{paypal_order_id}/capture",
-        headers=_auth_headers(),
+        headers={**_auth_headers(), "Prefer": "return=representation"},
         timeout=10.0,
     )
     response.raise_for_status()

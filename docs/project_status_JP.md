@@ -1260,6 +1260,27 @@ HTTP で機能を動かし（登録 → パスワードリセットを要求 →
       動く。
     - 確認: ユニットテスト 676 件と結合テスト 459 件が成功、ruff も問題なし。
 
+65. **PayPal のキャプチャを、キャプチャ自体のステータスで判断する**（`bugs_JP.md` #32）。
+    - `finalize_paypal_payment` は、キャプチャのレスポンスの最上位の `status == "COMPLETED"` を支払い済みとしていた。これは
+      注文のステータス: 完了した注文でも、キャプチャは `PENDING`（審査のための保留、お金はまだ動いていない）や `DECLINED` に
+      なりえて、どちらも支払い済みとして確定されていた。
+    - `PaymentService._capture_outcome` は `purchase_units[].payments.captures[].status`
+      （`paypal_client.capture_status_from_response`）を読む: `COMPLETED` は支払い済み。`PENDING`、またはキャプチャが
+      載っていない完了した注文は `_hold_pending_capture` が保留する（決済とチケットや注文は pending のまま、在庫と席は
+      変えず、キャプチャ ID を `pg_payment_id` に保存し、警告をログに出す）。それ以外は、拒否されたキャプチャと同じく決済を
+      失敗にする。
+    - `capture_order` は `Prefer: return=representation` を送る。これがないと PayPal は最小の形（`id`、`status`、`links`）で
+      答えることがあり、キャプチャが含まれない: 確認するステータスも、返金に使うキャプチャ ID もない。
+    - **既知の制限:** 保留したキャプチャを決着させる仕組みはまだない。後のキャプチャ呼び出しや Webhook は再キャプチャして
+      `ORDER_ALREADY_CAPTURED` になる。Webhook から `PAYMENT.CAPTURE.COMPLETED` / `DENIED` を適用するのは `bugs_JP.md` #8 の
+      一部。この場合、キャプチャのエンドポイントは `status: "pending"` を返す。
+      `docs/frontend-tasks/paypal-capture-pending_JP.md` が終わるまで、フロントエンドはこれを失敗として表示する。
+    - **テスト:** `test_paypal_capture_unavailable.py` に 5 件（pending の注文、pending のチケット、完了した注文での拒否された
+      キャプチャ、キャプチャのない完了した注文、完了したキャプチャのガード）と、`tests/unit/test_paypal_client.py` に 3 件。
+      動作を確認する 4 件は、以前の注文ステータスのチェックに対しては失敗する。成功を `{"status": "COMPLETED"}` だけで
+      モックしていた既存のテスト 8 件は、完了したキャプチャを含む完全なレスポンスをモックするようにした。
+    - 確認: #20 のマージ後、ユニットテスト 682 件と結合テスト 464 件が成功、ruff も問題なし。
+
 ## 5. 意図的に延期したもの — 次のフェーズで、忘れてはいない
 
 - ~~**グループ／アイドルの CRUD の成功の経路の結合テストのカバレッジ**~~ — **完了**:
