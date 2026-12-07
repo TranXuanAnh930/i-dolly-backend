@@ -112,6 +112,19 @@ class TestAuthService:
         db.add.assert_called_once()
         db.commit.assert_called_once()
 
+    def test_create_tokens_stores_only_the_hash(self):
+        # bugs.md #20: the row holds the SHA-256 of the token; the raw value only goes to the cookie.
+        from app.services.identity.auth_service import AuthService
+        from app.utils.hashing import hash_refresh_token
+
+        db = MagicMock()
+        with patch("app.services.identity.auth_service.create_access_token", return_value="access_tok"):
+            result = AuthService.create_tokens(db, make_mock_user())
+
+        stored = db.add.call_args.args[0]
+        assert stored.token_hash == hash_refresh_token(result["refresh_token"])
+        assert stored.token_hash != result["refresh_token"]
+
     def test_verify_refresh_token_valid(self):
         from app.services.identity.auth_service import AuthService
 

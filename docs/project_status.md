@@ -1444,6 +1444,26 @@ newly introduced.
       at 3/min.
     - Verified: 675 unit and 456 integration tests pass, ruff clean.
 
+64. **Refresh tokens are hashed at rest** (`bugs.md` #20).
+    - `refresh_tokens.token` held the raw token, so anyone who could read the table (a backup, a
+      leaked dump, a read-only DB user) could use every live session. The column is now
+      `token_hash`: `create_tokens` stores `hash_refresh_token(token)` (SHA-256 hex,
+      `app/utils/hashing.py`) and returns the raw value for the cookie; `verify_refresh_token` and
+      `revoke_token` look up by hash. SHA-256 rather than bcrypt because the token is a random
+      UUID4, not a guessable secret, and a deterministic hash keeps the lookup an indexed equality.
+    - Migration `f2a6c8e0b4d1` hashes existing rows in SQL with the same digest
+      (`encode(sha256(convert_to(token, 'UTF8')), 'hex')`) and renames the column, so nobody is
+      logged out. Its downgrade can't recover raw tokens, so it deletes every row (everyone logs in
+      again). Migration `a4c8e2f6b0d3` adds the unique index the model always declared but no
+      migration had created, so each refresh was a table scan and uniqueness wasn't enforced.
+    - One session per user is unchanged (a login still revokes the others).
+    - **Tests:** `tests/integration/identity/test_refresh_token_storage.py` (the row holds the
+      hash, the hash can't be used as a cookie, refresh and logout still work) and a unit test in
+      `test_auth_service.py`. The three storage tests fail when the hash is replaced by the raw
+      token. The migration was checked by hand on a scratch database: a token inserted before the
+      upgrade still logs in after it, the index exists, and downgrade then upgrade work.
+    - Verified: 676 unit and 459 integration tests pass, ruff clean.
+
 ## 5. Deliberately deferred — next phase, not forgotten
 
 - ~~**Group/idol CRUD success-path integration coverage**~~ — **DONE**:

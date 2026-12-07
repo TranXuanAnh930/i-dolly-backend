@@ -9,7 +9,7 @@ from app.exception.common import BadRequestError, ConflictError
 from app.schema.identity import UserCreate
 from app.utils.email_dispatch import dispatch_email
 from app.utils.email_templates import EmailTemplate
-from app.utils.hashing import hash_password, verify_password
+from app.utils.hashing import hash_password, hash_refresh_token, verify_password
 from app.utils.jwt_manager import create_access_token, create_email_verification_token, decode_email_token
 
 
@@ -51,7 +51,7 @@ class AuthService:
         expires = datetime.now(timezone.utc) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
         refresh_token = RefreshToken(
             user_id = user.id,
-            token = refresh_token_str,
+            token_hash = hash_refresh_token(refresh_token_str),
             expires_at = expires
         )
         db.add(refresh_token)
@@ -65,7 +65,7 @@ class AuthService:
 
     @staticmethod
     def verify_refresh_token(db: Session, token: str) -> Users | None:
-        db_token = db.query(RefreshToken).filter(RefreshToken.token == token).first()
+        db_token = db.query(RefreshToken).filter(RefreshToken.token_hash == hash_refresh_token(token)).first()
         if db_token and not db_token.revoked:
             expires = db_token.expires_at
             if expires > datetime.now(timezone.utc):

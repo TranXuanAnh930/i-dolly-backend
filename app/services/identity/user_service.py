@@ -12,7 +12,7 @@ from app.schema.shared import NotificationType
 from app.services.shared.notification_service import NotificationService
 from app.utils.email_dispatch import dispatch_email
 from app.utils.email_templates import EmailTemplate
-from app.utils.hashing import hash_password, verify_password
+from app.utils.hashing import hash_password, hash_refresh_token, verify_password
 from app.utils.jwt_manager import (
     create_password_reset_token,
     decode_password_reset_token,
@@ -113,7 +113,7 @@ class UserService:
 
     @staticmethod
     def revoke_token(db:Session, token: str) -> bool:
-        db_token = db.query(RefreshToken).filter(RefreshToken.token == token).first()
+        db_token = db.query(RefreshToken).filter(RefreshToken.token_hash == hash_refresh_token(token)).first()
         if not db_token:
             return False
         db_token.revoked = True
