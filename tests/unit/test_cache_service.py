@@ -528,7 +528,7 @@ class TestManagerProductsPageCache:
         page_a = ManagerProductsPageRead(products=[make_product_read(id=DEFAULT_ID)])
         page_b = ManagerProductsPageRead(products=[make_product_read(id=OTHER_ID)])
 
-        def fake_get(db, company_id):
+        def fake_get(db, company_id, include_ownerless=True):
             return page_a if company_id == DEFAULT_ID else page_b
 
         with patch.object(ProductService, "get_manager_products_page", side_effect=fake_get) as mocked:
@@ -542,6 +542,26 @@ class TestManagerProductsPageCache:
             # no cross-company leakage, and no extra service call.
             CacheService.get_cached_manager_products_page(db, DEFAULT_ID)
             CacheService.get_cached_manager_products_page(db, OTHER_ID)
+            assert mocked.call_count == 2
+
+    def test_a_page_without_ownerless_products_is_cached_separately(self):
+        # Same company, admin's page (ownerless included) vs. a manager's (left out): two entries,
+        # so one never serves the other.
+        from app.cache.cache_service import CacheService
+        from app.schema.marketplace import ManagerProductsPageRead
+        from app.services.marketplace.product_service import ProductService
+
+        db = MagicMock()
+        with_ownerless = ManagerProductsPageRead(products=[make_product_read(id=DEFAULT_ID), make_product_read(id=OTHER_ID)])
+        without = ManagerProductsPageRead(products=[make_product_read(id=DEFAULT_ID)])
+
+        def fake_get(db, company_id, include_ownerless=True):
+            return with_ownerless if include_ownerless else without
+
+        with patch.object(ProductService, "get_manager_products_page", side_effect=fake_get) as mocked:
+            assert len(CacheService.get_cached_manager_products_page(db, DEFAULT_ID, True).products) == 2
+            assert len(CacheService.get_cached_manager_products_page(db, DEFAULT_ID, False).products) == 1
+            assert len(CacheService.get_cached_manager_products_page(db, DEFAULT_ID, False).products) == 1
             assert mocked.call_count == 2
 
     def test_none_company_id_maps_to_all(self):

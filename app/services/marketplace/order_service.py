@@ -255,7 +255,7 @@ class OrderService:
         product_ids = {item.product_id for item in order.items}
         products = db.query(Product).filter(Product.id.in_(product_ids)).all()
         company_by_product = ProductService.resolve_product_company_ids(db, products)
-        return not any(company_id in (None, current_user.company_id) for company_id in company_by_product.values())
+        return not any(company_id == current_user.company_id for company_id in company_by_product.values())
 
     @staticmethod
     def ship_order(db: Session, order_id: uuid.UUID, current_user: Users) -> Order:
@@ -281,13 +281,14 @@ class OrderService:
         return order
 
     # --- manager/admin orders page. An order belongs to a company if it contains one of that
-    # company's products (resolved via album_details/merch_details; ownerless products count for
-    # every company).
+    # company's products (resolved via album_details/merch_details). Ownerless products belong to
+    # the platform: they count only on an admin's page (include_ownerless).
 
     @staticmethod
-    def _company_products_query(db: Session, company_id: uuid.UUID | None) -> Query:
-        """(id, name) of the products a company's orders may show: its own and ownerless ones (all
-        of them when company_id is None). The owner is the detail row's idol, else its group."""
+    def _company_products_query(db: Session, company_id: uuid.UUID | None, include_ownerless: bool) -> Query:
+        """(id, name) of the products a company's orders may show: its own, plus the ownerless
+        ones when include_ownerless (all of them when company_id is None). The owner is the detail
+        row's idol, else its group."""
         query = db.query(Product.id, Product.name)
         if company_id is None:
             return query
@@ -300,16 +301,17 @@ class OrderService:
             (details.c.group_id.isnot(None), Group.company_id),
             else_=None,
         )
+        owned = or_(owner == company_id, owner.is_(None)) if include_ownerless else owner == company_id
         return (
             query.outerjoin(details, details.c.product_id == Product.id)
             .outerjoin(Idol, Idol.id == details.c.idol_id)
             .outerjoin(Group, Group.id == details.c.group_id)
-            .filter(or_(owner.is_(None), owner == company_id))
+            .filter(owned)
         )
 
     @staticmethod
-    def get_manager_orders_page(db: Session, company_id: uuid.UUID | None, page: int = 1, limit: int = 10) -> ManagerOrdersPageRead:
-        relevant = OrderService._company_products_query(db, company_id)
+    def get_manager_orders_page(db: Session, company_id: uuid.UUID | None, page: int = 1, limit: int = 10, include_ownerless: bool = True) -> ManagerOrdersPageRead:
+        relevant = OrderService._company_products_query(db, company_id, include_ownerless)
         visible = db.query(Order.id).filter(
             Order.id.in_(db.query(OrderItem.order_id).filter(OrderItem.product_id.in_(relevant.with_entities(Product.id).scalar_subquery())))
         )

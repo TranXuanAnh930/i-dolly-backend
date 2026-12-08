@@ -1,5 +1,5 @@
 import uuid
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -110,10 +110,25 @@ class TestManagementCompanyService:
         mock_company = make_mock_company()
         db.get.return_value = mock_company
 
-        result = ManagementCompanyService.delete_company(db, DEFAULT_ID)
+        with patch.object(ManagementCompanyService, "_has_dependents", return_value=False):
+            result = ManagementCompanyService.delete_company(db, DEFAULT_ID)
         db.delete.assert_called_once_with(mock_company)
         db.commit.assert_called_once()
         assert result is True
+
+    def test_delete_company_with_dependents_is_refused(self):
+        from app.exception.common import ConflictError
+        from app.services.talent.management_company_service import ManagementCompanyService
+
+        db = MagicMock()
+        db.get.return_value = make_mock_company()
+
+        with patch.object(ManagementCompanyService, "_has_dependents", return_value=True):
+            with pytest.raises(ConflictError) as exc:
+                ManagementCompanyService.delete_company(db, DEFAULT_ID)
+        assert exc.value.code == "company_not_empty"
+        db.delete.assert_not_called()
+        db.commit.assert_not_called()
 
     def test_delete_company_not_found(self):
         from app.services.talent.management_company_service import ManagementCompanyService

@@ -1391,6 +1391,36 @@ HTTP で機能を動かし（登録 → パスワードリセットを要求 →
       アプリがスレッド数より少ない上限で組み込まれている。
     - 確認: ユニットテスト 731 件と結合テスト 503 件が成功、ruff も問題なし（項目 69〜71 のマージ後）。
 
+73. **アクセスの緊急修正: RBAC の再設計のフェーズ 0**（`bugs_JP.md` #39〜#43、`plans/rbac-redesign_JP.md`）。
+    - **#39:** `require_manager_or_admin` が事務所のないマネージャーを 403 `no_company`（`ApiHTTPException`）で拒否する
+      ので、マネージャーの `company_id` の `None` が、`None` が「すべての事務所」を意味していた `_scoped_company_id` や
+      注文のページに届くことはもうない。
+    - **#42:** `_user_from_token` は無効なユーザーを存在しないユーザーと同じに扱う（401）。
+      `AuthService.authenticate_user` と `verify_refresh_token` も拒否する。ログインはパスワード違いと同じ答え。
+    - **#40:** `ManagementCompanyService.delete_company` は、公演、アイドル、グループ、マネージャーが残っている事務所を
+      409 `company_not_empty` で拒否する。以前は ORM が子の `company_id` を `NULL` にしていた: `NOT NULL` のものは 500、
+      それ以外はマネージャーの孤立（#39）。
+    - **#41:** 所有者のない商品（アルバム／グッズの詳細なし）はプラットフォームのもの。
+      `ProductService._manager_scope_violation` はそれらをどの事務所のものでもないと扱う。商品と注文のページは
+      `include_ownerless` を受け取る（管理者は true、マネージャーは false。商品のページは 2 つを別々にキャッシュし、キーの
+      末尾が `:own`）。マネージャーが発送できるのは自分の事務所の商品を含む注文だけ。`POST /album_details/add` と
+      `/merch_details/add` はマネージャーを拒否する（商品にまだ詳細がないので所有者なし）。`POST /products/bulk_products`
+      は管理者だけ。管理者はどの事務所を選んでも所有者のない商品を見られるので、管理者の UI にはそれらが残る。
+    - **#43:** `GET /tickets/{id}` は持ち主か管理者のもので、`TicketService.get_ticket_for_user` で確認する。ルーターは
+      もう自分でロールを確認しない。
+    - **意図した振る舞いの変更、書き直したテスト:** マネージャーは所有者のない商品の注文を見ることも発送することも
+      もうない（`test_ownerless_product_order_shippable_by_admin_only`、
+      `test_ownerless_product_orders_show_on_admin_pages_only`）、それらを削除することもなく（`test_delete_scoping`）、
+      マネージャーの商品のページでも見ない。
+    - **テスト:** `tests/integration/identity/test_access_lifecycle.py`（18 件: 事務所の削除前と削除後の 6 つの
+      マネージャーのページ、書き込み、管理者、無効化されたアカウントのトークン、ログイン、リフレッシュ）、
+      `tests/integration/talent/test_company_delete_guard.py`（5 件）、`tests/integration/marketplace/test_ownerless_products.py`
+      （6 件）、`test_permissions.py` に 1 件（#43）、ユニットテスト 2 件（409 の経路、別々のキャッシュのエントリー）。
+      どの修正のテストも、修正なしでは失敗する。
+    - 確認: ユニットテスト 733 件と結合テスト 533 件が成功、ruff も問題なし。
+    - **未対応（後のフェーズ）:** データベースの安全網（`ON DELETE RESTRICT`、`CHECK` 制約）、事務所の論理的な無効化、
+      ユーザーを無効化するエンドポイント、`buyer.read` によるチケットの事務所への `GET /tickets/{id}` の開放。
+
 ## 5. 意図的に延期したもの — 次のフェーズで、忘れてはいない
 
 - ~~**グループ／アイドルの CRUD の成功の経路の結合テストのカバレッジ**~~ — **完了**:
@@ -1451,7 +1481,8 @@ HTTP で機能を動かし（登録 → パスワードリセットを要求 →
   それを強制するには、アトミックな作成フローか、コミット時にチェックされる `DEFERRABLE` 制約のどちらかが必要になる。
   より穏やかな代替案: `products.status`（`draft`/`published`）によるゲート、または DB レベルの強制なしの定期的な監査
   クエリ。これもまだ決まっていない: これはすべての商品に適用されるのか、それとも一部のグッズは意図的に所有者なしの
-  ままにすべきか？
+  ままにすべきか？ **項目 73 で一部に答えが出た:** 所有者なしは正当な状態のままだが、プラットフォームのもの（管理は
+  管理者だけ）で、マネージャーはもう作れない。すべての商品に所有者を必須にするかは、まだ未解決。
 
 ## 6. 推奨する次のステップ（順番に）
 

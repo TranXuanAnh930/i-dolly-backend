@@ -665,8 +665,9 @@ which categories can use it changed.
 **Strict XOR on `idol_id`/`group_id`**, unlike `album_details`' "at least one of": a piece of merch
 is always either one member's personal item or one group's official one, never ambiguously both at
 once, so the `CHECK` constraint requires exactly one. A product with no `merch_details` row at all
-stays fully ownerless (any manager may manage it) — attaching one is opt-in, not required, so
-plain/generic merch is unaffected.
+stays ownerless — attaching one is opt-in, not required, so plain/generic merch is unaffected. An
+ownerless product belongs to the platform: only an admin changes it, attaches it to an idol or
+group, or sees and ships its orders (`project_status.md` §4 item 73, `bugs.md` #41).
 
 **`color_id` reuses `idol_colors`** rather than introducing a second color lookup — a lightstick's
 shell/light color, or a hoodie's print color, is usually the group's or a member's signature color
@@ -1138,7 +1139,10 @@ cross-company edit through once already. Turning "possible" into "required" is a
 not a bug fix, and collides with product creation being two-step (a bare `Product` first, an
 ownership row after) — enforcing it at the DB level needs either an atomic creation flow or a
 `DEFERRABLE` constraint checked at commit. Also open: does this apply to every product, or should
-platform-level/unbranded merch stay legitimately ownerless?
+platform-level/unbranded merch stay legitimately ownerless? **Partly answered** (`project_status.md`
+§4 item 73): ownerless stays legitimate but belongs to the platform, and managers can no longer
+create one (`add_with_detail` needs their own idol or group; `bulk_products` is admin-only). Whether
+every product must have an owner is still open.
 
 ## 7. Priorities: what's urgent vs. next phase
 

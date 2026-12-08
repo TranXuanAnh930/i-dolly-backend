@@ -29,7 +29,6 @@ from app.schema.events import (
     TicketUpdate,
     WonTicketCheckoutCreate,
 )
-from app.schema.identity import UserRole
 from app.services.events.ticket_service import TicketService
 
 # Fans buy direct-sale tickets via /checkout, pay for lottery wins via /{id}/checkout, and read
@@ -100,12 +99,10 @@ def get_concert_sales(
 # Not used by the frontend.
 @router.get("/{id}", response_model=TicketRead)
 def get_ticket_by_id(id: uuid.UUID, current_user: Users = Depends(get_current_user), db: Session = Depends(get_db)) -> Ticket:
-    ticket = TicketService.get_ticket(db, id)
-    if not ticket:
-        raise HTTPException(status_code=404, detail="Ticket not found")
-    if current_user.role not in (UserRole.admin, UserRole.manager) and ticket.user_id != current_user.id:
-        raise HTTPException(status_code=403, detail="You can only view your own tickets")
-    return ticket
+    try:
+        return TicketService.get_ticket_for_user(db, id, current_user)
+    except ServiceError as e:
+        raise HTTPException(status_code=e.status_code, detail=str(e)) from e
 
 # Not used by the frontend.
 @router.put("/update/{id}", response_model=TicketRead)

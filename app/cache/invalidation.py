@@ -40,13 +40,14 @@ def group_detail_key(id: uuid.UUID) -> str:
     return f"groups:detail:{id}"
 
 
-# Manager product pages are cached per company_id; None (admin) shares the "all" entry.
-def manager_products_page_key(company_id: uuid.UUID | None) -> str:
-    return f"products:manager_products_page:{company_id if company_id else 'all'}"
+# Manager product pages are cached per company_id; None (admin) shares the "all" entry. A page
+# without the ownerless products (what managers get) has its own ":own" entry.
+def manager_products_page_key(company_id: uuid.UUID | None, include_ownerless: bool = True) -> str:
+    return f"products:manager_products_page:{company_id if company_id else 'all'}{'' if include_ownerless else ':own'}"
 
 
-def manager_product_form_page_key(company_id: uuid.UUID | None) -> str:
-    return f"products:manager_product_form_page:{company_id if company_id else 'all'}"
+def manager_product_form_page_key(company_id: uuid.UUID | None, include_ownerless: bool = True) -> str:
+    return f"products:manager_product_form_page:{company_id if company_id else 'all'}{'' if include_ownerless else ':own'}"
 
 
 def _delete_matching(pattern: str) -> None:

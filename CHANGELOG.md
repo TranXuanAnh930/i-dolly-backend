@@ -15,6 +15,15 @@ Dates are the release commit dates (JST). Bug numbers refer to `docs/bugs.md`.
 
 ## Unreleased
 
+- **Fixed — access holes found while planning the RBAC redesign (#39–#43).** A manager whose
+  company was deleted no longer sees every company's orders and products (403 `no_company`). A
+  deactivated account can't use its token, log in or refresh. Deleting a company that still has
+  concerts, idols, groups or managers answers 409 `company_not_empty` instead of 500. `GET
+  /tickets/{id}` is for the ticket's holder or an admin only.
+- **Changed — ownerless products belong to the platform (#41).** A product with no album/merch
+  detail is managed by admins only: managers no longer change it, attach it to an idol or group,
+  or see and ship its orders, and their product and order pages leave it out.
+  `POST /products/bulk_products` is admin-only.
 - **Fixed — a burst of requests no longer stalls the API (#38).** At most
   `MAX_CONCURRENT_REQUESTS` (32) requests are worked on at once; the rest queue, and after 10 s get
   503 `server_busy`. 400 simultaneous buyers now all succeed instead of the API freezing with 500s.

@@ -48,7 +48,10 @@ def update_existing_company(id: uuid.UUID, data: ManagementCompanyBase, current_
 
 @router.delete("/delete/{id}", response_model=MessageResponse)
 def delete_existing_company(id: uuid.UUID, current_user: Users = Depends(require_admin), db: Session = Depends(get_db)) -> MessageResponse:
-    result = ManagementCompanyService.delete_company(db, id)
+    try:
+        result = ManagementCompanyService.delete_company(db, id)
+    except ServiceError as e:
+        raise HTTPException(status_code=e.status_code, detail=str(e)) from e
     if not result:
         raise HTTPException(status_code=404, detail="Management company not found")
     CacheService.delete_cached_management_companies()
