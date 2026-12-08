@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session, joinedload
 
+from app.authz import Permission, authorize
 from app.db.models.events import Concert, LotteryCampaign, LotteryEntry, LotteryPreference, Ticket, TicketType
 from app.db.models.identity import Users
 from app.exception.common import BadRequestError, ForbiddenError, NotFoundError
@@ -22,10 +23,6 @@ class LotteryEntryService:
 
     # Fan-facing: entries are owned by current_user. Checks here mirror the DB triggers
     # (trg_lottery_entries_cap, trg_lottery_entries_require_preference) to return clean 400/403s.
-
-    @staticmethod
-    def _manager_scope_violation(current_user: Users, company_id: uuid.UUID) -> bool:
-        return current_user.role == UserRole.manager and current_user.company_id != company_id
 
     @staticmethod
     def _stage_entry(db: Session, campaign_id: uuid.UUID, current_user: Users) -> LotteryEntry:
@@ -141,8 +138,7 @@ class LotteryEntryService:
         concert = db.get(Concert, ticket_type.concert_id) if ticket_type else None
         if not concert:
             raise NotFoundError("Lottery campaign not found")
-        if LotteryEntryService._manager_scope_violation(current_user, concert.company_id):
-            raise ForbiddenError("Managers can only view entries for their own company's campaigns")
+        authorize(current_user, Permission.buyer_read, concert.company_id, "Managers can only view entries for their own company's campaigns")
         return db.query(LotteryEntry).filter(LotteryEntry.campaign_id == campaign_id).all()
 
     @staticmethod
@@ -153,8 +149,7 @@ class LotteryEntryService:
         concert = db.get(Concert, concert_id)
         if not concert:
             raise NotFoundError("Concert not found")
-        if LotteryEntryService._manager_scope_violation(current_user, concert.company_id):
-            raise ForbiddenError("Managers can only view lottery results for their own company's concerts")
+        authorize(current_user, Permission.buyer_read, concert.company_id, "Managers can only view lottery results for their own company's concerts")
 
         entries = (
             db.query(LotteryEntry)

@@ -4,6 +4,7 @@ from typing import Any
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from app.authz import Permission, ScopeKind, authorize, scope_for
 from app.db.models.events import (
     Concert,
     ConcertPerformer,
@@ -46,13 +47,8 @@ class ConcertService:
     # BadRequestError (400, business-rule violation).
 
     @staticmethod
-    def _manager_scope_violation(current_user: Users, company_id: uuid.UUID) -> bool:
-        return current_user.role == UserRole.manager and current_user.company_id != company_id
-
-    @staticmethod
     def add_concert(db: Session, concert: ConcertCreate, current_user: Users) -> Concert:
-        if ConcertService._manager_scope_violation(current_user, concert.company_id):
-            raise ForbiddenError("Managers can only manage concerts for their own company")
+        authorize(current_user, Permission.event_manage, concert.company_id, "Managers can only manage concerts for their own company")
         if not db.get(ManagementCompany, concert.company_id):
             raise NotFoundError("Management company not found")
         if not db.get(Venue, concert.venue_id):
@@ -70,6 +66,16 @@ class ConcertService:
     @staticmethod
     def get_concert(db: Session, id: uuid.UUID) -> Concert | None:
         return db.get(Concert, id)
+
+    @staticmethod
+    def get_drawable_concert(db: Session, id: uuid.UUID, current_user: Users) -> Concert:
+        """The concert, if the caller may run its lottery draw. Checked before the draw is queued,
+        since a refusal inside the Celery task couldn't reach the caller."""
+        concert = db.get(Concert, id)
+        if not concert:
+            raise NotFoundError("Concert not found")
+        authorize(current_user, Permission.lottery_draw, concert.company_id, "Managers can only manage concerts for their own company")
+        return concert
 
     @staticmethod
     def _manager_ids_for_company(db: Session, company_id: uuid.UUID) -> list[uuid.UUID]:
@@ -111,8 +117,7 @@ class ConcertService:
         db_concert = db.get(Concert, id)
         if not db_concert:
             raise NotFoundError("Concert not found")
-        if ConcertService._manager_scope_violation(current_user, db_concert.company_id):
-            raise ForbiddenError("Managers can only manage concerts for their own company")
+        authorize(current_user, Permission.event_manage, db_concert.company_id, "Managers can only manage concerts for their own company")
         if (
             current_user.role == UserRole.manager
             and db_concert.status in _EVENT_OPEN_STATUSES
@@ -144,8 +149,7 @@ class ConcertService:
         db_concert = db.get(Concert, id)
         if not db_concert:
             raise NotFoundError("Concert not found")
-        if ConcertService._manager_scope_violation(current_user, db_concert.company_id):
-            raise ForbiddenError("Managers can only manage concerts for their own company")
+        authorize(current_user, Permission.event_manage, db_concert.company_id, "Managers can only manage concerts for their own company")
         db_concert.status = ConcertStatus.cancelled
         db.commit()
         db.refresh(db_concert)
@@ -160,8 +164,7 @@ class ConcertService:
         concert = db.get(Concert, data.concert_id)
         if not concert:
             raise NotFoundError("Concert not found")
-        if ConcertService._manager_scope_violation(current_user, concert.company_id):
-            raise ForbiddenError("Managers can only manage concerts for their own company")
+        authorize(current_user, Permission.event_manage, concert.company_id, "Managers can only manage concerts for their own company")
         if data.idol_id is not None and not db.get(Idol, data.idol_id):
             raise NotFoundError("Idol not found")
         if data.group_id is not None and not db.get(Group, data.group_id):
@@ -186,8 +189,7 @@ class ConcertService:
         if not link:
             raise NotFoundError("Performer assignment not found")
         concert = db.get(Concert, link.concert_id)
-        if ConcertService._manager_scope_violation(current_user, concert.company_id):
-            raise ForbiddenError("Managers can only manage concerts for their own company")
+        authorize(current_user, Permission.event_manage, concert.company_id, "Managers can only manage concerts for their own company")
         db.delete(link)
         db.commit()
         return link
@@ -333,13 +335,14 @@ class ConcertService:
     def get_manager_events_page(db: Session) -> ManagerEventsPageRead:
         return ManagerEventsPageRead(concerts=db.query(Concert).all(), venues=db.query(Venue).all())
 
-    # The cached page holds every company's concerts; managers get only their own company's.
-    # Venues are shared across companies and stay unfiltered.
+    # The cached page holds every company's concerts; the caller's scope picks theirs. Venues are
+    # shared across companies and stay unfiltered.
     @staticmethod
     def scope_manager_events_page(page: ManagerEventsPageRead, current_user: Users) -> ManagerEventsPageRead:
-        if current_user.role != UserRole.manager:
+        scope = scope_for(current_user, Permission.console_read)
+        if scope.kind == ScopeKind.all:
             return page
         return ManagerEventsPageRead(
-            concerts=[c for c in page.concerts if c.company_id == current_user.company_id],
+            concerts=[c for c in page.concerts if scope.allows(c.company_id)],
             venues=page.venues,
         )

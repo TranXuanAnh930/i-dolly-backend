@@ -4,11 +4,13 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from app.authz import Permission, ScopeKind, scope_for
+from app.authz.deps import require
 from app.cache.rate_limit import rate_limit, user_key
 from app.db.models.identity import Users
 from app.db.models.marketplace import Order as OrderModel
 from app.db.models.marketplace import ShippingStatus as ModelShippingStatus
-from app.deps.auth import get_current_user, require_admin, require_manager_or_admin
+from app.deps.auth import get_current_user
 from app.deps.db import get_db
 from app.exception.checkout import (
     AddressIdError,
@@ -20,7 +22,6 @@ from app.exception.checkout import (
 )
 from app.exception.common import ServiceError
 from app.exception.db_triggers import TriggerViolationError
-from app.schema.identity import UserRole
 from app.schema.marketplace.order import ManagerOrdersPageRead, Order, OrderStatus
 from app.schema.marketplace.payment import PaymentCreate
 from app.schema.marketplace.shipping import ShippingStatus as SchemaShippingStatus
@@ -58,13 +59,15 @@ def get_manager_orders_page_data(
     company_id: uuid.UUID | None = None,
     page: int = Query(1, ge=1),
     limit: int = Query(10, ge=1, le=50),
-    current_user: Users = Depends(require_manager_or_admin),
+    current_user: Users = Depends(require(Permission.buyer_read)),
     db: Session = Depends(get_db),
 ) -> ManagerOrdersPageRead:
-    # Managers always see their own company; only admins may choose company_id.
-    scoped_company_id = current_user.company_id if current_user.role == UserRole.manager else company_id
-    # Ownerless products belong to the platform: their orders show on an admin's page only.
-    return OrderService.get_manager_orders_page(db, scoped_company_id, page, limit, include_ownerless=current_user.role != UserRole.manager)
+    # Staff always see their own company; only admins may choose company_id, and only they see
+    # the orders of the platform's ownerless products.
+    scope = scope_for(current_user, Permission.buyer_read, company_id)
+    if scope.kind == ScopeKind.none:  # the route gate refuses these first; never read as "all"
+        raise HTTPException(status_code=403, detail="Manager or admin access required")
+    return OrderService.get_manager_orders_page(db, scope.company_id, page, limit, include_ownerless=scope.include_ownerless)
 
 @router.get("/fetch_placed_order", response_model=List[Order])
 def fetch_placed_order_for_user(user:Users=Depends(get_current_user), _:None=Depends(rate_limit(5,60,user_key)), db:Session=Depends(get_db)) -> list[OrderModel]:
@@ -88,14 +91,14 @@ def shipping_status(order_id:uuid.UUID, user:Users=Depends(get_current_user), db
 
 # Admin-only override to set any status. The normal path is the manager "Ship" button below.
 @router.patch("/update_shipping_status/{order_id}", response_model=None)
-def update_status(new_status:SchemaShippingStatus, order_id:uuid.UUID, user:Users=Depends(require_admin), db:Session=Depends(get_db)) -> ModelShippingStatus:
+def update_status(new_status:SchemaShippingStatus, order_id:uuid.UUID, user:Users=Depends(require(Permission.platform_orders)), db:Session=Depends(get_db)) -> ModelShippingStatus:
     try:
         return OrderService.update_shipping_status(db, new_status, order_id)
     except ServiceError as e:
         raise HTTPException(status_code=e.status_code, detail=str(e)) from e
 
 @router.patch("/{order_id}/ship", response_model=Order)
-def ship_order(order_id:uuid.UUID, user:Users=Depends(require_manager_or_admin), db:Session=Depends(get_db)) -> OrderModel:
+def ship_order(order_id:uuid.UUID, user:Users=Depends(require(Permission.order_fulfil)), db:Session=Depends(get_db)) -> OrderModel:
     try:
         return OrderService.ship_order(db, order_id, user)
     except ServiceError as e:

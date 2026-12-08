@@ -81,6 +81,38 @@ def test_an_admin_can_attach_an_ownerless_product_to_an_idol(world):
                       headers=as_(world, "manager")).status_code == 200
 
 
+def test_attaching_a_product_shows_on_the_manager_page_at_once(world):
+    # The manager page is cached; attaching the product to the manager's idol changes its owner,
+    # so the cache must go with it.
+    product, manager = world["ownerless"], as_(world, "manager")
+    page = client.get("/products/manager-products-page", headers=manager)
+    assert str(product.id) not in {p["id"] for p in page.json()["products"]}
+
+    body = {"product_id": str(product.id), "idol_id": str(world["idol"].id)}
+    assert client.post("/album_details/add", json=body, headers=as_(world, "admin")).status_code == 200
+    world["seed"].track(AlbumDetail, product.id)
+
+    page = client.get("/products/manager-products-page", headers=manager)
+    assert str(product.id) in {p["id"] for p in page.json()["products"]}
+
+    assert client.delete(f"/album_details/delete/{product.id}", headers=as_(world, "admin")).status_code == 200
+    page = client.get("/products/manager-products-page", headers=manager)
+    assert str(product.id) not in {p["id"] for p in page.json()["products"]}
+
+
+def test_add_product_is_admin_only(world):
+    # Like bulk_products: the product gets no detail, so it would be ownerless (platform-owned)
+    # and its manager couldn't manage it afterwards.
+    seed = world["seed"]
+    name = f"plain-{uuid.uuid4()}"
+    form = {"name": name, "price": "500", "description": "d", "quantity": "3", "category_id": str(world["ownerless"].category_id)}
+
+    assert client.post("/products/add_product", data=form, headers=as_(world, "manager")).status_code == 403
+    assert client.post("/products/add_product", data=form, headers=as_(world, "admin")).status_code == 200
+    for product in seed.db.query(Product).filter(Product.name == name).all():
+        seed.track(Product, product.id)
+
+
 def test_bulk_products_is_admin_only(world):
     seed, category_id = world["seed"], str(world["ownerless"].category_id)
     name = f"bulk-{uuid.uuid4()}"

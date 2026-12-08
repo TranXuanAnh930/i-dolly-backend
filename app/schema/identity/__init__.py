@@ -3,6 +3,7 @@
 from .refresh_token import RefreshTokenCreate, RefreshTokenRead
 from .user import (
     ChangePasswordRequest,
+    CompanyRole,
     ForgotPasswordRequest,
     MakeAdminRequest,
     ManagerCreate,
@@ -20,6 +21,7 @@ __all__ = [
     "UserCreate",
     "UserOut",
     "UserRole",
+    "CompanyRole",
     "ChangePasswordRequest",
     "ForgotPasswordRequest",
     "SetPasswordRequest",

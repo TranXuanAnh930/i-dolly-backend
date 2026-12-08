@@ -3,9 +3,10 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.authz import Permission
+from app.authz.deps import require
 from app.cache.rate_limit import rate_limit, user_key
 from app.db.models.identity import Users
-from app.deps.auth import require_manager_or_admin
 from app.deps.db import get_db
 from app.exception.common import ServiceError
 from app.schema.analytics import ConcertAnalyticsRead
@@ -18,7 +19,7 @@ router = APIRouter(prefix="/analytics", tags=["Analytics"])
 @router.get("/concerts/{concert_id}", response_model=ConcertAnalyticsRead)
 def get_concert_analytics(
     concert_id: uuid.UUID,
-    current_user: Users = Depends(require_manager_or_admin),
+    current_user: Users = Depends(require(Permission.console_read)),
     _: None = Depends(rate_limit(30, 60, user_key)),
     db: Session = Depends(get_db),
 ) -> ConcertAnalyticsRead:

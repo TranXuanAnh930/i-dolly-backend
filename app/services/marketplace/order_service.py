@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from sqlalchemy import case, func, or_, select, union_all
 from sqlalchemy.orm import Query, Session, selectinload
 
+from app.authz import Permission, as_principal, is_allowed
 from app.cache.invalidation import CacheInvalidation
 from app.db.models.identity import Users
 from app.db.models.marketplace import (
@@ -245,17 +246,20 @@ class OrderService:
         return order_shippingstatus
 
     # --- manager "Ship" button: moves pending/processing -> shipped, only for orders containing one
-    # of the manager's company's products (ownerless products count for every company). Admins
-    # are unrestricted.
+    # of the caller's company's products (ownerless products are no company's). Admins are
+    # unrestricted, and the products are only looked up for anyone else.
 
     @staticmethod
-    def _manager_order_scope_violation(db: Session, order: Order, current_user: Users) -> bool:
-        if current_user.role != UserRole.manager:
+    def _may_ship(db: Session, order: Order, current_user: Users) -> bool:
+        principal = as_principal(current_user)
+        if principal.is_admin:
+            return True
+        if not principal.has(Permission.order_fulfil):
             return False
         product_ids = {item.product_id for item in order.items}
         products = db.query(Product).filter(Product.id.in_(product_ids)).all()
         company_by_product = ProductService.resolve_product_company_ids(db, products)
-        return not any(company_id == current_user.company_id for company_id in company_by_product.values())
+        return any(is_allowed(principal, Permission.order_fulfil, company_id) for company_id in company_by_product.values())
 
     @staticmethod
     def ship_order(db: Session, order_id: uuid.UUID, current_user: Users) -> Order:
@@ -267,7 +271,7 @@ class OrderService:
         )
         if not order:
             raise NotFoundError("Order not found")
-        if OrderService._manager_order_scope_violation(db, order, current_user):
+        if not OrderService._may_ship(db, order, current_user):
             raise ForbiddenError("Managers can only ship orders containing their own company's products")
         OrderService._require_paid(order)
         if not order.shippingstatus or order.shippingstatus.status not in (SchemaShippingStatus.pending, SchemaShippingStatus.processing):
@@ -310,7 +314,7 @@ class OrderService:
         )
 
     @staticmethod
-    def get_manager_orders_page(db: Session, company_id: uuid.UUID | None, page: int = 1, limit: int = 10, include_ownerless: bool = True) -> ManagerOrdersPageRead:
+    def get_manager_orders_page(db: Session, company_id: uuid.UUID | None, page: int = 1, limit: int = 10, *, include_ownerless: bool) -> ManagerOrdersPageRead:
         relevant = OrderService._company_products_query(db, company_id, include_ownerless)
         visible = db.query(Order.id).filter(
             Order.id.in_(db.query(OrderItem.order_id).filter(OrderItem.product_id.in_(relevant.with_entities(Product.id).scalar_subquery())))

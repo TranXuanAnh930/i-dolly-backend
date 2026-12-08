@@ -4,11 +4,12 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.authz import Permission
+from app.authz.deps import require
 from app.cache.cache_service import CacheService
 from app.cache.rate_limit import ip_key, rate_limit
 from app.db.models.identity import Users
 from app.db.models.talent import ManagementCompany
-from app.deps.auth import require_admin
 from app.deps.db import get_db
 from app.exception.common import ServiceError
 from app.schema.common import MessageResponse
@@ -19,7 +20,7 @@ from app.services.talent.management_company_service import ManagementCompanyServ
 router = APIRouter(prefix="/management_companies", tags=["Management Companies"])
 
 @router.post("/add", response_model=ManagementCompanyRead)
-def add_new_company(company: ManagementCompanyCreate, current_user: Users = Depends(require_admin), db: Session = Depends(get_db)) -> ManagementCompany:
+def add_new_company(company: ManagementCompanyCreate, current_user: Users = Depends(require(Permission.platform_companies)), db: Session = Depends(get_db)) -> ManagementCompany:
     db_company = ManagementCompanyService.add_company(db, company)
     CacheService.delete_cached_management_companies()
     return db_company
@@ -38,7 +39,7 @@ def get_company_by_id(id: uuid.UUID, db: Session = Depends(get_db)) -> Managemen
     return company
 
 @router.put("/update/{id}", response_model=ManagementCompanyRead)
-def update_existing_company(id: uuid.UUID, data: ManagementCompanyBase, current_user: Users = Depends(require_admin), db: Session = Depends(get_db)) -> ManagementCompany:
+def update_existing_company(id: uuid.UUID, data: ManagementCompanyBase, current_user: Users = Depends(require(Permission.platform_companies)), db: Session = Depends(get_db)) -> ManagementCompany:
     try:
         db_company = ManagementCompanyService.update_company(db, id, data)
     except ServiceError as e:
@@ -47,7 +48,7 @@ def update_existing_company(id: uuid.UUID, data: ManagementCompanyBase, current_
     return db_company
 
 @router.delete("/delete/{id}", response_model=MessageResponse)
-def delete_existing_company(id: uuid.UUID, current_user: Users = Depends(require_admin), db: Session = Depends(get_db)) -> MessageResponse:
+def delete_existing_company(id: uuid.UUID, current_user: Users = Depends(require(Permission.platform_companies)), db: Session = Depends(get_db)) -> MessageResponse:
     try:
         result = ManagementCompanyService.delete_company(db, id)
     except ServiceError as e:

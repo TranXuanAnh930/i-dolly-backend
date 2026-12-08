@@ -260,24 +260,24 @@ class CacheService(CacheInvalidation):
     # larger key counts.
 
     @staticmethod
-    def get_cached_manager_products_page(db: Session, company_id: uuid.UUID | None, include_ownerless: bool = True) -> ManagerProductsPageRead:
+    def get_cached_manager_products_page(db: Session, company_id: uuid.UUID | None, *, include_ownerless: bool) -> ManagerProductsPageRead:
         cache_key = manager_products_page_key(company_id, include_ownerless)
         cached = cache_get(cache_key)
         if cached:
             return ManagerProductsPageRead.model_validate(msgpack.unpackb(cached, raw=False))
 
-        result = ProductService.get_manager_products_page(db, company_id, include_ownerless)
+        result = ProductService.get_manager_products_page(db, company_id, include_ownerless=include_ownerless)
         cache_set(cache_key, TTL_SECONDS, msgpack.packb(result.model_dump(mode="json")))
         return result
 
     @staticmethod
-    def get_cached_manager_product_form_page(db: Session, company_id: uuid.UUID | None, include_ownerless: bool = True) -> ManagerProductFormPageRead:
+    def get_cached_manager_product_form_page(db: Session, company_id: uuid.UUID | None, *, include_ownerless: bool) -> ManagerProductFormPageRead:
         cache_key = manager_product_form_page_key(company_id, include_ownerless)
         cached = cache_get(cache_key)
         if cached:
             return ManagerProductFormPageRead.model_validate(msgpack.unpackb(cached, raw=False))
 
-        result = ProductService.get_manager_product_form_page(db, company_id, include_ownerless)
+        result = ProductService.get_manager_product_form_page(db, company_id, include_ownerless=include_ownerless)
         cache_set(cache_key, TTL_SECONDS, msgpack.packb(result.model_dump(mode="json")))
         return result
 

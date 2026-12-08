@@ -3,6 +3,8 @@ from typing import List, Literal
 
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from app.authz import Permission, ScopeKind, authorize, scope_for
+from app.authz.ownership import company_of_artist, company_of_product
 from app.db.models.identity import Users
 from app.db.models.marketplace import AlbumDetail, AlbumGenre, Cart, Category, MerchDetail, Order, OrderItem, Product
 from app.db.models.talent import Group, Idol, IdolColor
@@ -34,33 +36,9 @@ class ProductService:
     # platform, so only an admin manages them.
 
     @staticmethod
-    def _resolve_product_company_id(db: Session, product_id: uuid.UUID) -> uuid.UUID | None:
-        album = db.get(AlbumDetail, product_id)
-        if album:
-            if album.idol_id is not None:
-                idol = db.get(Idol, album.idol_id)
-                return idol.company_id if idol else None
-            if album.group_id is not None:
-                group = db.get(Group, album.group_id)
-                return group.company_id if group else None
-            return None
-        merch = db.get(MerchDetail, product_id)
-        if merch:
-            if merch.idol_id is not None:
-                idol = db.get(Idol, merch.idol_id)
-                return idol.company_id if idol else None
-            if merch.group_id is not None:
-                group = db.get(Group, merch.group_id)
-                return group.company_id if group else None
-            return None
-        return None  # plain merch - no company owner
-
-    @staticmethod
-    def _manager_scope_violation(db: Session, current_user: Users, product_id: uuid.UUID) -> bool:
-        if current_user.role != UserRole.manager:
-            return False
-        company_id = ProductService._resolve_product_company_id(db, product_id)
-        return company_id is None or current_user.company_id != company_id
+    def _authorize_product(current_user: Users, permission: Permission, db: Session, product_id: uuid.UUID, message: str) -> None:
+        # The owner is looked up only when it matters (not for an admin).
+        authorize(current_user, permission, lambda: company_of_product(db, product_id), message)
 
     # --- fan-facing reads: deactivated (soft-deleted) products are hidden. The manager pages
     # further down list them too.
@@ -97,17 +75,6 @@ class ProductService:
         db.refresh(db_product)
         return db_product
 
-    # Resolve the owning company from an idol_id or group_id.
-    @staticmethod
-    def _resolve_owner_company_id(db: Session, idol_id: uuid.UUID | None, group_id: uuid.UUID | None) -> uuid.UUID | None:
-        if idol_id is not None:
-            idol = db.get(Idol, idol_id)
-            return idol.company_id if idol else None
-        if group_id is not None:
-            group = db.get(Group, group_id)
-            return group.company_id if group else None
-        return None
-
     @staticmethod
     def _owner_active_or_missing(db: Session, idol_id: uuid.UUID | None, group_id: uuid.UUID | None) -> bool:
         if idol_id is not None:
@@ -133,9 +100,8 @@ class ProductService:
         if not ProductService._owner_active_or_missing(db, data.idol_id, data.group_id):
             raise BadRequestError("Cannot attach a new product to a deactivated idol/group")
 
-        owner_company_id = ProductService._resolve_owner_company_id(db, data.idol_id, data.group_id)
-        if current_user.role == UserRole.manager and current_user.company_id != owner_company_id:
-            raise ForbiddenError("Managers can only create products for their own company's idols/groups")
+        owner_company_id = company_of_artist(db, data.idol_id, data.group_id)
+        authorize(current_user, Permission.product_manage, owner_company_id, "Managers can only create products for their own company's idols/groups")
 
         db_product = Product(
             name=data.name, price=data.price, description=data.description,
@@ -164,8 +130,7 @@ class ProductService:
         db_product = db.get(Product, id)
         if not db_product:
             raise NotFoundError("Product not found")
-        if ProductService._manager_scope_violation(db, current_user, id):
-            raise ForbiddenError("Managers can only manage products belonging to their own company's idols/groups")
+        ProductService._authorize_product(current_user, Permission.product_manage, db, id, "Managers can only manage products belonging to their own company's idols/groups")
         # Only admins can change a product's price after creation.
         if current_user.role == UserRole.manager and round(product.price, 2) != round(db_product.price, 2):
             raise ForbiddenError("Managers cannot change product price after creation — ask an admin")
@@ -188,8 +153,7 @@ class ProductService:
         db_product = db.get(Product, id)
         if not db_product:
             raise NotFoundError("Product not found")
-        if ProductService._manager_scope_violation(db, current_user, id):
-            raise ForbiddenError("Managers can only manage products belonging to their own company's idols/groups")
+        ProductService._authorize_product(current_user, Permission.product_manage, db, id, "Managers can only manage products belonging to their own company's idols/groups")
         db_product.image_url = image_url
         db.commit()
         db.refresh(db_product)
@@ -200,8 +164,7 @@ class ProductService:
         db_product = db.get(Product, id)
         if not db_product:
             raise NotFoundError("Product not found")
-        if ProductService._manager_scope_violation(db, current_user, id):
-            raise ForbiddenError("Managers can only manage products belonging to their own company's idols/groups")
+        ProductService._authorize_product(current_user, Permission.product_manage, db, id, "Managers can only manage products belonging to their own company's idols/groups")
         # Soft delete: order history references the product. It also leaves every cart, since it
         # can no longer be bought.
         db_product.is_active = False
@@ -214,8 +177,7 @@ class ProductService:
         db_product = db.get(Product, id)
         if not db_product:
             raise NotFoundError("Product not found")
-        if ProductService._manager_scope_violation(db, current_user, id):
-            raise ForbiddenError("Managers can only manage products belonging to their own company's idols/groups")
+        ProductService._authorize_product(current_user, Permission.product_manage, db, id, "Managers can only manage products belonging to their own company's idols/groups")
         db_product.is_active = True
         db.commit()
         db.refresh(db_product)
@@ -397,7 +359,7 @@ class ProductService:
             is_active=product.is_active,
         )
 
-    # Batch version of _resolve_product_company_id: one query per detail table. Also used by
+    # Batch version of ownership.company_of_product: one query per detail table. Also used by
     # order_service.
     @staticmethod
     def resolve_product_company_ids(db: Session, products: list[Product]) -> dict[uuid.UUID, uuid.UUID | None]:
@@ -442,12 +404,12 @@ class ProductService:
                 if company_by_product[p.id] == company_id or (include_ownerless and company_by_product[p.id] is None)]
 
     @staticmethod
-    def get_manager_products_page(db: Session, company_id: uuid.UUID | None = None, include_ownerless: bool = True) -> ManagerProductsPageRead:
+    def get_manager_products_page(db: Session, company_id: uuid.UUID | None, *, include_ownerless: bool) -> ManagerProductsPageRead:
         products = ProductService._company_products(db, company_id, include_ownerless)
         return ManagerProductsPageRead(products=[ProductService._product_read_dict(p) for p in products])
 
     @staticmethod
-    def get_manager_product_form_page(db: Session, company_id: uuid.UUID | None = None, include_ownerless: bool = True) -> ManagerProductFormPageRead:
+    def get_manager_product_form_page(db: Session, company_id: uuid.UUID | None, *, include_ownerless: bool) -> ManagerProductFormPageRead:
         products = ProductService._company_products(db, company_id, include_ownerless)
         categories = db.query(Category).all()
         # Every idol/group is returned so admins can pick any company; the manager form filters
@@ -463,15 +425,17 @@ class ProductService:
             colors=colors,
         )
 
-    # Products are already scoped by the company_id the page was built for; this also limits the
-    # idol/group pickers to the manager's own company. Categories and colors are shared.
+    # Products are already scoped by the company the page was built for; this also limits the
+    # idol/group pickers to the caller's scope (an admin keeps every company's). Categories and
+    # colors are shared.
     @staticmethod
     def scope_manager_product_form_page(page: ManagerProductFormPageRead, current_user: Users) -> ManagerProductFormPageRead:
-        if current_user.role != UserRole.manager:
+        scope = scope_for(current_user, Permission.console_read)
+        if scope.kind == ScopeKind.all:
             return page
         return page.model_copy(update={
-            "idols": [i for i in page.idols if i.company_id == current_user.company_id],
-            "groups": [g for g in page.groups if g.company_id == current_user.company_id],
+            "idols": [i for i in page.idols if scope.allows(i.company_id)],
+            "groups": [g for g in page.groups if scope.allows(g.company_id)],
         })
 
     # --- sales history: read-only view of a product's order items.
@@ -480,8 +444,8 @@ class ProductService:
         db_product = db.get(Product, product_id)
         if not db_product:
             raise NotFoundError("Product not found")
-        if ProductService._manager_scope_violation(db, current_user, product_id):
-            raise ForbiddenError("Managers can only view sales for products belonging to their own company's idols/groups")
+        ProductService._authorize_product(current_user, Permission.console_read, db, product_id,
+                                          "Managers can only view sales for products belonging to their own company's idols/groups")
 
         query = (
             db.query(OrderItem)

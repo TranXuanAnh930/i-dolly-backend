@@ -340,7 +340,8 @@ still hold. That pass corrected line references, added the **Review** notes belo
   2026-12-08.
   **FIXED** (`project_status.md` §4 item 73): ownerless products belong to the platform. Only an
   admin changes them, attaches them to an idol or group, sees their orders or ships them;
-  manager pages leave them out; `bulk_products` is admin-only.
+  manager pages leave them out; `bulk_products` is admin-only. `POST /products/add_product`, missed
+  then, became admin-only in phase 1 (`project_status.md` §4 item 74).
 - [x] **42. `users.is_active` is never checked.** No dependency or login path read it, so a
   deactivated account kept working. Found 2026-12-08.
   **FIXED** (`project_status.md` §4 item 73): an inactive user's token gets 401, and login and

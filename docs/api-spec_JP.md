@@ -27,16 +27,18 @@
 `httponly; secure; samesite=none` の Cookie として設定するので、フロントエンドがそれを見ることはなく、ローテーション
 するには認証情報を含めて（`fetch(..., {credentials: "include"})` / `withCredentials`）`/account/refresh` を呼ばなければ
 ならない。🔒 のエンドポイントへのリクエストで、トークンがない／不正／期限切れなら `401`、トークンは有効だがロールが
-違えば `403`（ロールの凡例を参照）。`require_manager_or_admin` は *ロール* だけをチェックし、事務所の所有関係は
-チェックしない — いくつかのサービスは、マネージャーが自分の事務所のリソースの外で操作した場合にさらに 403 を返す
-（エンドポイントごとに「事務所スコープあり」と記載）。
+違えば `403`（ロールの凡例を参照）。ルートの入口（`require(Permission.X)`、`app/authz`）は、呼び出し元が *どこかの*
+事務所でその権限を持つことだけをチェックする — サービスは、マネージャーが自分の事務所のリソースの外で操作した場合に
+さらに 403 を返す（エンドポイントごとに「事務所スコープあり」と記載）。
 
-**ロールの凡例**（`app/deps/auth.py` より、`Users.role` に対してチェック）:
+**ロールの凡例**（`app/authz`: 各ルートは 1 つの権限を要求する。表は `plans/rbac-redesign_JP.md` §3.4 にあり、
+`tests/unit/test_route_permissions.py` がすべてのルートの権限を列挙している）:
 - 🔓 — 認証不要（公開）
 - 🔒 fan — 認証済みの任意のユーザー（`get_current_user`）。ログインしていること以外のロールの制限なし
-- 🔒 manager+ — `require_manager_or_admin`: ロールが `admin`、または事務所に紐付いた `manager`（事務所のない
-  マネージャーは `403` `no_company`）
-- 🔒 admin — `require_admin`: ロールが `admin` のみ
+- 🔒 manager+ — 事務所または共有の権限（`console.read`、`buyer.read`、`talent.manage`、`event.manage`、
+  `lottery.draw`、`product.manage`、`order.fulfil`、`lookup.manage`）: `admin`、または事務所に紐付いた `manager`
+  （事務所のないマネージャーは `403` `no_company`）
+- 🔒 admin — `platform.*` の権限: `admin` のみ
 
 **エラーの形。** すべてのエラーボディは `{"detail": ..., "code": "<snake_case>"}`。
 - `detail` は人間が読める英語の文字列 — ただしリクエスト検証による `422` の場合は、FastAPI の `{loc, msg, type}` の
@@ -260,6 +262,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - UI:「パスワードをお忘れですか？」のフロー、ステップ 2（リンクの遷移先）。`401` のときは新しいリンクの送信を促す
 
 ### `POST /profile/make-admin` 🔒 admin
+昇格したマネージャーは事務所を離れる（`company_id` は `null` になる）: 管理者はすべての事務所に対して操作する。
 - リクエスト（`MakeAdminRequest`）: `user_id`（uuid）
 - レスポンス: `{"msg": "user <id> promoted to admin successfully"}`
 - UI: 管理者のユーザー管理画面
@@ -305,8 +308,9 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 
 ### `DELETE /management_companies/delete/{id}` 🔒 admin
 - レスポンス: `{"msg": "Management company deleted successfully"}`
-- エラー: `404`。事務所に公演、アイドル、グループ、マネージャーがある間は `409` `company_not_empty`（削除できるのは
-  空の事務所だけ）
+- エラー: `404`。事務所に公演、アイドル、グループ、マネージャーがある間は `409` `company_not_empty`。論理削除された
+  アイドルとグループ、キャンセルされた公演も数えるので、一度でもそれらがあった事務所は削除できない。事務所の無効化は
+  `plans/rbac-redesign_JP.md` のフェーズ 2 で入る
 - UI: 管理者 — 事務所一覧
 
 ---
@@ -861,8 +865,10 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - レスポンス: `/pagination` と同じ形
 - UI: フィルタ／検索を適用したグッズのカタログ
 
-### `POST /products/add_product` 🔒 manager+ — **multipart/form-data**, not JSON
+### `POST /products/add_product` 🔒 admin — **multipart/form-data**, not JSON
 （JSON ではなく **multipart/form-data**）
+作られる商品にはアルバム／グッズの詳細がないので、所有者なしでプラットフォームのものになる。マネージャーは自分の
+事務所の商品を `POST /products/add_with_detail` で作る。
 - リクエスト（フォームのフィールド）: `name`（str）、`price`（float）、`description`（str）、`quantity`（int）、
   `category_id`（uuid）、`image`（ファイル、任意、アイドルの画像と同じ制約）
 - レスポンス: `{"msg": "Product added successfully"}` — 新しい商品の `id` を得るには再取得する

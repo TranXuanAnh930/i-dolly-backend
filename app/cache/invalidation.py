@@ -42,11 +42,11 @@ def group_detail_key(id: uuid.UUID) -> str:
 
 # Manager product pages are cached per company_id; None (admin) shares the "all" entry. A page
 # without the ownerless products (what managers get) has its own ":own" entry.
-def manager_products_page_key(company_id: uuid.UUID | None, include_ownerless: bool = True) -> str:
+def manager_products_page_key(company_id: uuid.UUID | str | None, include_ownerless: bool) -> str:
     return f"products:manager_products_page:{company_id if company_id else 'all'}{'' if include_ownerless else ':own'}"
 
 
-def manager_product_form_page_key(company_id: uuid.UUID | None, include_ownerless: bool = True) -> str:
+def manager_product_form_page_key(company_id: uuid.UUID | str | None, include_ownerless: bool) -> str:
     return f"products:manager_product_form_page:{company_id if company_id else 'all'}{'' if include_ownerless else ':own'}"
 
 
@@ -139,8 +139,20 @@ class CacheInvalidation:
     @staticmethod
     @best_effort
     def delete_cached_manager_products_pages() -> None:
-        _delete_matching(manager_products_page_key("*"))
-        _delete_matching(manager_product_form_page_key("*"))
+        # "*" matches both entries of a company: with and without the ownerless products.
+        _delete_matching(manager_products_page_key("*", include_ownerless=True))
+        _delete_matching(manager_product_form_page_key("*", include_ownerless=True))
+
+    # An album/merch detail decides a product's artist, so its owning company: who sees the
+    # product on the manager pages, and which store cards, product pages and idol/group pages
+    # show it. Each step is best-effort on its own.
+    @staticmethod
+    def delete_cached_product_ownership_views() -> None:
+        CacheInvalidation.delete_cached_products()
+        CacheInvalidation.delete_cached_manager_products_pages()
+        CacheInvalidation.delete_cached_product_details()
+        CacheInvalidation.delete_cached_idol_details()
+        CacheInvalidation.delete_cached_group_details()
 
     @staticmethod
     @best_effort

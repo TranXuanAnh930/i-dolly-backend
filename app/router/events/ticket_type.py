@@ -4,11 +4,12 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.authz import Permission
+from app.authz.deps import require
 from app.cache.cache_service import CacheService
 from app.cache.rate_limit import rate_limit, user_key
 from app.db.models.events import TicketType
 from app.db.models.identity import Users
-from app.deps.auth import require_manager_or_admin
 from app.deps.db import get_db
 from app.exception.common import ServiceError
 from app.exception.db_triggers import TriggerViolationError
@@ -20,7 +21,7 @@ from app.services.events.ticket_type_service import TicketTypeService
 router = APIRouter(prefix="/ticket_types", tags=["Ticket Types"])
 
 @router.post("/add", response_model=TicketTypeRead)
-def add_new_ticket_type(data: TicketTypeCreate, current_user: Users = Depends(require_manager_or_admin), _: None = Depends(rate_limit(20, 60, user_key)), db: Session = Depends(get_db)) -> TicketType:
+def add_new_ticket_type(data: TicketTypeCreate, current_user: Users = Depends(require(Permission.event_manage)), _: None = Depends(rate_limit(20, 60, user_key)), db: Session = Depends(get_db)) -> TicketType:
     try:
         result = TicketTypeService.add_ticket_type(db, data, current_user)
     except TriggerViolationError as e:
@@ -45,7 +46,7 @@ def get_ticket_type_by_id(id: uuid.UUID, db: Session = Depends(get_db)) -> Ticke
 
 # Not used by the frontend.
 @router.put("/update/{id}", response_model=TicketTypeRead)
-def update_existing_ticket_type(id: uuid.UUID, data: TicketTypeUpdate, current_user: Users = Depends(require_manager_or_admin), _: None = Depends(rate_limit(20, 60, user_key)), db: Session = Depends(get_db)) -> TicketType:
+def update_existing_ticket_type(id: uuid.UUID, data: TicketTypeUpdate, current_user: Users = Depends(require(Permission.event_manage)), _: None = Depends(rate_limit(20, 60, user_key)), db: Session = Depends(get_db)) -> TicketType:
     try:
         result = TicketTypeService.update_ticket_type(db, id, data, current_user)
     except TriggerViolationError as e:
@@ -57,7 +58,7 @@ def update_existing_ticket_type(id: uuid.UUID, data: TicketTypeUpdate, current_u
 
 # Not used by the frontend.
 @router.delete("/delete/{id}", response_model=MessageResponse)
-def delete_existing_ticket_type(id: uuid.UUID, current_user: Users = Depends(require_manager_or_admin), _: None = Depends(rate_limit(20, 60, user_key)), db: Session = Depends(get_db)) -> MessageResponse:
+def delete_existing_ticket_type(id: uuid.UUID, current_user: Users = Depends(require(Permission.event_manage)), _: None = Depends(rate_limit(20, 60, user_key)), db: Session = Depends(get_db)) -> MessageResponse:
     try:
         result = TicketTypeService.delete_ticket_type(db, id, current_user)
     except ServiceError as e:

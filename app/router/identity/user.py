@@ -2,9 +2,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
+from app.authz import Permission
+from app.authz.deps import require
 from app.cache.rate_limit import forgot_password_limit_exceeded, ip_key, rate_limit, user_key
 from app.db.models.identity import Users
-from app.deps.auth import get_current_user, require_admin
+from app.deps.auth import get_current_user
 from app.deps.db import get_db
 from app.exception.common import ServiceError
 from app.exception.handlers import ApiHTTPException
@@ -60,7 +62,7 @@ def set_new_password(payload:SetPasswordRequest, _:None=Depends(rate_limit(5,60,
 
 # Not used by the frontend.
 @router.post("/make-admin", response_model=MessageResponse)
-def make_admin(payload:MakeAdminRequest, current_user:Users=Depends(require_admin), _:None=Depends(rate_limit(3,60,user_key)), db:Session=Depends(get_db)) -> MessageResponse:
+def make_admin(payload:MakeAdminRequest, current_user:Users=Depends(require(Permission.platform_users)), _:None=Depends(rate_limit(3,60,user_key)), db:Session=Depends(get_db)) -> MessageResponse:
     result = UserService.promote_admin(db, payload.user_id)
     if result is None:
         raise HTTPException(status_code=404, detail="user not found")
@@ -69,7 +71,7 @@ def make_admin(payload:MakeAdminRequest, current_user:Users=Depends(require_admi
     return MessageResponse(msg=f"user {payload.user_id} promoted to admin successfully")
 
 @router.post("/create-manager", response_model=UserOut)
-def create_manager(payload:ManagerCreate, current_user:Users=Depends(require_admin), _:None=Depends(rate_limit(3,60,user_key)), db:Session=Depends(get_db)) -> Users:
+def create_manager(payload:ManagerCreate, current_user:Users=Depends(require(Permission.platform_users)), _:None=Depends(rate_limit(3,60,user_key)), db:Session=Depends(get_db)) -> Users:
     try:
         return UserService.create_manager_user(db, payload)
     except ServiceError as e:

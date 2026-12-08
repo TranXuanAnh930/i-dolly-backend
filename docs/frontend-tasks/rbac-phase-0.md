@@ -13,8 +13,9 @@ English | [日本語](rbac-phase-0_JP.md)
 - **Deactivated accounts:** their requests get 401 and refresh fails, which the existing logout
   path already handles. Login answers `invalid_credentials`, as for a wrong password: nothing to do.
 - **409 `company_not_empty`** on `DELETE /management_companies/delete/{id}` (admin companies page).
-  Add a translation, e.g. "This company still has concerts, idols, groups or managers. Remove them
-  first." It used to fail with a generic 500.
+  Add a translation, e.g. "This company has concerts, idols, groups or managers, so it can't be
+  deleted." (Don't suggest removing them: soft-deleted ones still count.) It used to fail with a
+  generic 500.
 - **Ownerless products** (no album/merch detail) no longer appear on a manager's products and
   orders pages, and managers get 403 if they reach one anyway. Admin pages are unchanged: ownerless
   products are still listed with whichever company the admin picks.

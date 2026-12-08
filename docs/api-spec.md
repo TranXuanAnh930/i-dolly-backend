@@ -29,16 +29,18 @@ set it as an `httponly; secure; samesite=none` cookie named `refresh_token`, so 
 sees it and must call `/account/refresh` with credentials included (`fetch(..., {credentials:
 "include"})` / `withCredentials`) to rotate it. A request to a 🔒 endpoint with a
 missing/invalid/expired token gets `401`; a valid token but wrong role gets `403` (see role
-legend). `require_manager_or_admin` only checks *role*, not company ownership — several services
-additionally 403 when a manager acts outside their own company's resources (noted per-endpoint as
-"company-scoped").
+legend). The route gate (`require(Permission.X)`, `app/authz`) only checks that the caller holds
+the permission for *some* company — services additionally 403 when a manager acts outside their own
+company's resources (noted per-endpoint as "company-scoped").
 
-**Role legend** (from `app/deps/auth.py`, checked against `Users.role`):
+**Role legend** (`app/authz`: each route requires one permission; the matrix is in
+`plans/rbac-redesign.md` §3.4, and `tests/unit/test_route_permissions.py` lists every route's):
 - 🔓 — no auth required (public)
 - 🔒 fan — any authenticated user (`get_current_user`); no role restriction beyond being logged in
-- 🔒 manager+ — `require_manager_or_admin`: role is `admin`, or `manager` attached to a company (a
-  manager without one gets `403` `no_company`)
-- 🔒 admin — `require_admin`: role is `admin` only
+- 🔒 manager+ — a company or shared permission (`console.read`, `buyer.read`, `talent.manage`,
+  `event.manage`, `lottery.draw`, `product.manage`, `order.fulfil`, `lookup.manage`): an `admin`, or
+  a `manager` attached to a company (a manager without one gets `403` `no_company`)
+- 🔒 admin — a `platform.*` permission: `admin` only
 
 **Error shape.** Every error body is `{"detail": ..., "code": "<snake_case>"}`.
 - `detail` is a human-readable English string — except for a `422` from request validation, where
@@ -266,6 +268,7 @@ Complete a password reset using the token from the emailed link.
 - UI: "Forgot password?" flow, step 2 (the link target). On `401`, offer to send a new link
 
 ### `POST /profile/make-admin` 🔒 admin
+A promoted manager leaves their company (`company_id` becomes `null`): admins act on every company.
 - Request (`MakeAdminRequest`): `user_id` (uuid)
 - Response: `{"msg": "user <id> promoted to admin successfully"}`
 - UI: admin user-management screen
@@ -315,7 +318,8 @@ Deletes the caller's own account.
 ### `DELETE /management_companies/delete/{id}` 🔒 admin
 - Response: `{"msg": "Management company deleted successfully"}`
 - Errors: `404`; `409` `company_not_empty` while the company has concerts, idols, groups or
-  managers (only an empty company can be deleted)
+  managers. Soft-deleted idols and groups and cancelled concerts count too, so a company that ever
+  had any can't be deleted; deactivating a company comes with phase 2 of `plans/rbac-redesign.md`
 - UI: admin — company list
 
 ---
@@ -891,7 +895,9 @@ Not used by the frontend (use `GET /products/{id}/detail`).
 - Response: same shape as `/pagination`
 - UI: merch catalog with filters/search applied
 
-### `POST /products/add_product` 🔒 manager+ — **multipart/form-data**, not JSON
+### `POST /products/add_product` 🔒 admin — **multipart/form-data**, not JSON
+The product gets no album/merch detail, so it is ownerless and belongs to the platform; managers
+create their company's products with `POST /products/add_with_detail`.
 - Request (form fields): `name` (str), `price` (float), `description` (str), `quantity` (int),
   `category_id` (uuid), `image` (file, optional, same constraints as idol images)
 - Response: `{"msg": "Product added successfully"}` — refetch to get the new product's `id`

@@ -4,10 +4,10 @@ from typing import Any
 
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from app.authz import Permission, ScopeKind, authorize, scope_for
 from app.db.models.identity import Users
 from app.db.models.talent import Group, Idol, IdolColor, IdolPosition, ManagementCompany
-from app.exception.common import BadRequestError, ForbiddenError, NotFoundError
-from app.schema.identity import UserRole
+from app.exception.common import BadRequestError, NotFoundError
 from app.schema.talent import (
     IdolCreate,
     IdolDetailRead,
@@ -43,10 +43,6 @@ class IdolService:
     # _validate_refs returns a _RefIssue so callers can override its result before raising.
 
     @staticmethod
-    def _manager_scope_violation(current_user: Users, company_id: uuid.UUID) -> bool:
-        return current_user.role == UserRole.manager and current_user.company_id != company_id
-
-    @staticmethod
     def _validate_refs(db: Session, company_id: uuid.UUID, group_id: uuid.UUID | None, color_id: uuid.UUID | None) -> _RefIssue | None:
         company = db.get(ManagementCompany, company_id)
         if not company:
@@ -69,8 +65,7 @@ class IdolService:
 
     @staticmethod
     def add_idol(db: Session, idol: IdolCreate, current_user: Users) -> Idol:
-        if IdolService._manager_scope_violation(current_user, idol.company_id):
-            raise ForbiddenError("Managers can only manage idols for their own company")
+        authorize(current_user, Permission.talent_manage, idol.company_id, "Managers can only manage idols for their own company")
         error = IdolService._validate_refs(db, idol.company_id, idol.group_id, idol.color_id)
         if error == _RefIssue.company_mismatch:
             raise BadRequestError("group_id belongs to a different company than company_id")
@@ -134,13 +129,15 @@ class IdolService:
             colors=db.query(IdolColor).all(),
         )
 
-    # The cached pages hold every company's rows; managers get only their own company's.
+    # The cached pages hold every company's rows; the caller's scope picks theirs (an admin's is
+    # every company; anyone without console.read gets nothing).
 
     @staticmethod
     def scope_manager_idols_page(page: ManagerIdolsPageRead, current_user: Users) -> ManagerIdolsPageRead:
-        if current_user.role != UserRole.manager:
+        scope = scope_for(current_user, Permission.console_read)
+        if scope.kind == ScopeKind.all:
             return page
-        idols = [i for i in page.idols if i.company_id == current_user.company_id]
+        idols = [i for i in page.idols if scope.allows(i.company_id)]
         # groups only label the table's "Group" column and carry no company_id, so keep the ones
         # the manager's idols belong to.
         group_ids = {i.group_id for i in idols}
@@ -148,11 +145,12 @@ class IdolService:
 
     @staticmethod
     def scope_manager_idol_form_page(page: ManagerIdolFormPageRead, current_user: Users) -> ManagerIdolFormPageRead:
-        if current_user.role != UserRole.manager:
+        scope = scope_for(current_user, Permission.console_read)
+        if scope.kind == ScopeKind.all:
             return page
         return ManagerIdolFormPageRead(
-            idols=[i for i in page.idols if i.company_id == current_user.company_id],
-            groups=[g for g in page.groups if g.company_id == current_user.company_id],
+            idols=[i for i in page.idols if scope.allows(i.company_id)],
+            groups=[g for g in page.groups if scope.allows(g.company_id)],
             colors=page.colors,
         )
 
@@ -161,8 +159,7 @@ class IdolService:
         db_idol = db.get(Idol, id)
         if not db_idol:
             raise NotFoundError("Idol not found")
-        if IdolService._manager_scope_violation(current_user, db_idol.company_id):
-            raise ForbiddenError("Managers can only manage idols for their own company")
+        authorize(current_user, Permission.talent_manage, db_idol.company_id, "Managers can only manage idols for their own company")
         # company_id can't be changed here, so validate group/color against the existing company.
         error = IdolService._validate_refs(db, db_idol.company_id, data.group_id, data.color_id)
         # IdolUpdate resends group_id on every edit; staying in an already-joined group that has
@@ -193,8 +190,7 @@ class IdolService:
         db_idol = db.get(Idol, id)
         if not db_idol:
             raise NotFoundError("Idol not found")
-        if IdolService._manager_scope_violation(current_user, db_idol.company_id):
-            raise ForbiddenError("Managers can only manage idols for their own company")
+        authorize(current_user, Permission.talent_manage, db_idol.company_id, "Managers can only manage idols for their own company")
         db_idol.is_active = False
         db.commit()
         return db_idol
@@ -204,8 +200,7 @@ class IdolService:
         db_idol = db.get(Idol, id)
         if not db_idol:
             raise NotFoundError("Idol not found")
-        if IdolService._manager_scope_violation(current_user, db_idol.company_id):
-            raise ForbiddenError("Managers can only manage idols for their own company")
+        authorize(current_user, Permission.talent_manage, db_idol.company_id, "Managers can only manage idols for their own company")
         db_idol.is_active = True
         db.commit()
         db.refresh(db_idol)
@@ -217,8 +212,7 @@ class IdolService:
         db_idol = db.get(Idol, id)
         if not db_idol:
             raise NotFoundError("Idol not found")
-        if IdolService._manager_scope_violation(current_user, db_idol.company_id):
-            raise ForbiddenError("Managers can only manage idols for their own company")
+        authorize(current_user, Permission.talent_manage, db_idol.company_id, "Managers can only manage idols for their own company")
         db_idol.profile_image_url = image_url
         db.commit()
         db.refresh(db_idol)

@@ -2,6 +2,7 @@ import uuid
 
 from sqlalchemy.orm import Session
 
+from app.authz import Permission, authorize
 from app.db.models.events import Concert, TicketType
 from app.db.models.identity import Users
 from app.exception.common import BadRequestError, ForbiddenError, NotFoundError
@@ -19,16 +20,11 @@ class TicketTypeService:
     # Company-scoped via the parent concert's company_id.
 
     @staticmethod
-    def _manager_scope_violation(current_user: Users, company_id: uuid.UUID) -> bool:
-        return current_user.role == UserRole.manager and current_user.company_id != company_id
-
-    @staticmethod
     def add_ticket_type(db: Session, data: TicketTypeCreate, current_user: Users) -> TicketType:
         concert = db.get(Concert, data.concert_id)
         if not concert:
             raise NotFoundError("Concert not found")
-        if TicketTypeService._manager_scope_violation(current_user, concert.company_id):
-            raise ForbiddenError("Managers can only manage ticket types for their own company's concerts")
+        authorize(current_user, Permission.event_manage, concert.company_id, "Managers can only manage ticket types for their own company's concerts")
         db_tt = TicketType(**data.model_dump())
         db.add(db_tt)
         commit_or_raise(db)
@@ -49,8 +45,7 @@ class TicketTypeService:
         if not db_tt:
             raise NotFoundError("Ticket type not found")
         concert = db.get(Concert, db_tt.concert_id)
-        if TicketTypeService._manager_scope_violation(current_user, concert.company_id):
-            raise ForbiddenError("Managers can only manage ticket types for their own company's concerts")
+        authorize(current_user, Permission.event_manage, concert.company_id, "Managers can only manage ticket types for their own company's concerts")
         if data.total_quantity is not None:
             if (
                 current_user.role == UserRole.manager
@@ -77,8 +72,7 @@ class TicketTypeService:
         if not db_tt:
             raise NotFoundError("Ticket type not found")
         concert = db.get(Concert, db_tt.concert_id)
-        if TicketTypeService._manager_scope_violation(current_user, concert.company_id):
-            raise ForbiddenError("Managers can only manage ticket types for their own company's concerts")
+        authorize(current_user, Permission.event_manage, concert.company_id, "Managers can only manage ticket types for their own company's concerts")
         db.delete(db_tt)
         db.commit()
         return db_tt

@@ -2,12 +2,12 @@ import uuid
 
 from sqlalchemy.orm import Session
 
+from app.authz import Permission, authorize
 from app.db.models.analytics import FactLotteryConversion, FactSalesByConcert
 from app.db.models.events import Concert
 from app.db.models.identity import Users
-from app.exception.common import ForbiddenError, NotFoundError
+from app.exception.common import NotFoundError
 from app.schema.analytics import ConcertAnalyticsRead, LotteryFunnel, SalesByDay
-from app.schema.identity import UserRole
 
 
 def _ratio(part: int, whole: int) -> float | None:
@@ -23,8 +23,7 @@ class AnalyticsReportService:
         concert = db.get(Concert, concert_id)
         if not concert:
             raise NotFoundError("Concert not found")
-        if current_user.role == UserRole.manager and current_user.company_id != concert.company_id:
-            raise ForbiddenError("Managers can only see analytics for their own company's concerts")
+        authorize(current_user, Permission.console_read, concert.company_id, "Managers can only see analytics for their own company's concerts")
 
         rows = (
             db.query(FactSalesByConcert)

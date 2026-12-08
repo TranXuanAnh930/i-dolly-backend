@@ -79,12 +79,13 @@ class UserService:
         user = db.get(Users, user_id)
         if not user:
             return None
-        # role is what require_admin checks; is_admin is a deprecated column kept in sync until it's
+        # role is what the authz checks read; is_admin is a deprecated column kept in sync until it's
         # dropped.
         if user.role == UserRole.admin:
             return False
         user.role = UserRole.admin
         user.is_admin = True
+        user.company_id = None  # admins act on every company; a company is a manager's attribute
         db.commit()
         db.refresh(user)
         return True

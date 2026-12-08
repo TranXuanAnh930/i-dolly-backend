@@ -4,11 +4,12 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.authz import Permission
+from app.authz.deps import require
 from app.cache.cache_service import CacheService
 from app.cache.rate_limit import ip_key, rate_limit, user_key
 from app.db.models.identity import Users
 from app.db.models.talent import Group
-from app.deps.auth import require_manager_or_admin
 from app.deps.db import get_db
 from app.exception.common import ServiceError
 from app.schema.common import MessageResponse
@@ -26,7 +27,7 @@ from app.services.talent.group_service import GroupService
 router = APIRouter(prefix="/groups", tags=["Groups"])
 
 @router.post("/add", response_model=GroupRead)
-def add_new_group(group: GroupCreate, current_user: Users = Depends(require_manager_or_admin), db: Session = Depends(get_db)) -> Group:
+def add_new_group(group: GroupCreate, current_user: Users = Depends(require(Permission.talent_manage)), db: Session = Depends(get_db)) -> Group:
     try:
         result = GroupService.add_group(db, group, current_user)
     except ServiceError as e:
@@ -51,7 +52,7 @@ def get_groups_page_data(db: Session = Depends(get_db)) -> GroupsPageRead:
 
 # Managers see only their own company's groups.
 @router.get("/manager-groups-page", response_model=ManagerGroupsPageRead)
-def get_manager_groups_page_data(current_user: Users = Depends(require_manager_or_admin), _: None = Depends(rate_limit(30, 60, user_key)), db: Session = Depends(get_db)) -> ManagerGroupsPageRead:
+def get_manager_groups_page_data(current_user: Users = Depends(require(Permission.console_read)), _: None = Depends(rate_limit(30, 60, user_key)), db: Session = Depends(get_db)) -> ManagerGroupsPageRead:
     return GroupService.scope_manager_groups_page(CacheService.get_cached_manager_groups_page(db), current_user)
 
 @router.get("/{id}/detail", response_model=GroupDetailRead)
@@ -69,7 +70,7 @@ def get_group_by_id(id: uuid.UUID, db: Session = Depends(get_db)) -> Group:
     return group
 
 @router.put("/update/{id}", response_model=GroupRead)
-def update_existing_group(id: uuid.UUID, data: GroupUpdate, current_user: Users = Depends(require_manager_or_admin), db: Session = Depends(get_db)) -> Group:
+def update_existing_group(id: uuid.UUID, data: GroupUpdate, current_user: Users = Depends(require(Permission.talent_manage)), db: Session = Depends(get_db)) -> Group:
     try:
         result = GroupService.update_group(db, id, data, current_user)
     except ServiceError as e:
@@ -84,7 +85,7 @@ def update_existing_group(id: uuid.UUID, data: GroupUpdate, current_user: Users 
     return result
 
 @router.delete("/delete/{id}", response_model=MessageResponse)
-def delete_existing_group(id: uuid.UUID, current_user: Users = Depends(require_manager_or_admin), db: Session = Depends(get_db)) -> MessageResponse:
+def delete_existing_group(id: uuid.UUID, current_user: Users = Depends(require(Permission.talent_manage)), db: Session = Depends(get_db)) -> MessageResponse:
     # Soft delete; see group_service.delete_group.
     try:
         GroupService.delete_group(db, id, current_user)
@@ -100,7 +101,7 @@ def delete_existing_group(id: uuid.UUID, current_user: Users = Depends(require_m
     return MessageResponse(msg="Group deleted successfully")
 
 @router.patch("/activate/{id}", response_model=GroupRead)
-def activate_existing_group(id: uuid.UUID, current_user: Users = Depends(require_manager_or_admin), db: Session = Depends(get_db)) -> Group:
+def activate_existing_group(id: uuid.UUID, current_user: Users = Depends(require(Permission.talent_manage)), db: Session = Depends(get_db)) -> Group:
     try:
         result = GroupService.reactivate_group(db, id, current_user)
     except ServiceError as e:

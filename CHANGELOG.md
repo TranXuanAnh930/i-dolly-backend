@@ -15,6 +15,12 @@ Dates are the release commit dates (JST). Bug numbers refer to `docs/bugs.md`.
 
 ## Unreleased
 
+- **Changed — one authorization module (`app/authz`).** Every staff route declares the permission
+  it needs and services check the company in one place; no behaviour changes for any caller except
+  the next item. A test fails when a route that needs a logged-in user has no permission.
+- **Changed — `POST /products/add_product` is admin-only (#41).** It creates a product with no
+  album/merch detail, which belongs to the platform; managers create their products with
+  `POST /products/add_with_detail`, which the frontend already uses.
 - **Fixed — access holes found while planning the RBAC redesign (#39–#43).** A manager whose
   company was deleted no longer sees every company's orders and products (403 `no_company`). A
   deactivated account can't use its token, log in or refresh. Deleting a company that still has

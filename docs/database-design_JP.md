@@ -763,6 +763,10 @@ create_notification()` が加わった。これは別個の書き込みとして
 | 一般販売チケットの購入（open なキャンペーンの期間内） | ❌ | ❌ | ✅ |
 | 自分の通知の閲覧／既読化 | ✅ | ✅（例: 抽選の状況） | ✅ |
 
+**現在は `app/authz`**（`project_status_JP.md` §4 項目 74）: すべてのルートが権限を宣言し（`require(Permission.X)`）、
+サービスが `authorize` で事務所を確認する。上のロールの表は、事務所のロールが入るにつれて
+`plans/rbac-redesign_JP.md` §3.4 の権限の表になる。この節の残りは最初の版をどう作ったかで、その理由のために残している。
+
 **`require_manager_or_admin` は実装済み**（`app/deps/auth.py`、対応する `require_admin` と並んで）—
 `products.py`/`category.py`/`order.py`/`user.py` に重複していたインラインの `if not current_user.is_admin: raise
 HTTPException(...)` を置き換える。どちらも `is_admin` ではなく `current_user.role` をチェックする —

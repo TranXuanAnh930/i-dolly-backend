@@ -528,20 +528,20 @@ class TestManagerProductsPageCache:
         page_a = ManagerProductsPageRead(products=[make_product_read(id=DEFAULT_ID)])
         page_b = ManagerProductsPageRead(products=[make_product_read(id=OTHER_ID)])
 
-        def fake_get(db, company_id, include_ownerless=True):
+        def fake_get(db, company_id, *, include_ownerless):
             return page_a if company_id == DEFAULT_ID else page_b
 
         with patch.object(ProductService, "get_manager_products_page", side_effect=fake_get) as mocked:
-            result_a = CacheService.get_cached_manager_products_page(db, DEFAULT_ID)
-            result_b = CacheService.get_cached_manager_products_page(db, OTHER_ID)
+            result_a = CacheService.get_cached_manager_products_page(db, DEFAULT_ID, include_ownerless=False)
+            result_b = CacheService.get_cached_manager_products_page(db, OTHER_ID, include_ownerless=False)
             assert result_a.products[0].id == DEFAULT_ID
             assert result_b.products[0].id == OTHER_ID
             assert mocked.call_count == 2
 
             # Re-requesting either company's page now hits its own cache entry —
             # no cross-company leakage, and no extra service call.
-            CacheService.get_cached_manager_products_page(db, DEFAULT_ID)
-            CacheService.get_cached_manager_products_page(db, OTHER_ID)
+            CacheService.get_cached_manager_products_page(db, DEFAULT_ID, include_ownerless=False)
+            CacheService.get_cached_manager_products_page(db, OTHER_ID, include_ownerless=False)
             assert mocked.call_count == 2
 
     def test_a_page_without_ownerless_products_is_cached_separately(self):
@@ -555,13 +555,13 @@ class TestManagerProductsPageCache:
         with_ownerless = ManagerProductsPageRead(products=[make_product_read(id=DEFAULT_ID), make_product_read(id=OTHER_ID)])
         without = ManagerProductsPageRead(products=[make_product_read(id=DEFAULT_ID)])
 
-        def fake_get(db, company_id, include_ownerless=True):
+        def fake_get(db, company_id, *, include_ownerless):
             return with_ownerless if include_ownerless else without
 
         with patch.object(ProductService, "get_manager_products_page", side_effect=fake_get) as mocked:
-            assert len(CacheService.get_cached_manager_products_page(db, DEFAULT_ID, True).products) == 2
-            assert len(CacheService.get_cached_manager_products_page(db, DEFAULT_ID, False).products) == 1
-            assert len(CacheService.get_cached_manager_products_page(db, DEFAULT_ID, False).products) == 1
+            assert len(CacheService.get_cached_manager_products_page(db, DEFAULT_ID, include_ownerless=True).products) == 2
+            assert len(CacheService.get_cached_manager_products_page(db, DEFAULT_ID, include_ownerless=False).products) == 1
+            assert len(CacheService.get_cached_manager_products_page(db, DEFAULT_ID, include_ownerless=False).products) == 1
             assert mocked.call_count == 2
 
     def test_none_company_id_maps_to_all(self):
@@ -572,7 +572,7 @@ class TestManagerProductsPageCache:
         db = MagicMock()
         page = ManagerProductsPageRead(products=[])
         with patch.object(ProductService, "get_manager_products_page", return_value=page):
-            CacheService.get_cached_manager_products_page(db, None)
+            CacheService.get_cached_manager_products_page(db, None, include_ownerless=True)
 
         assert fake_redis.get("products:manager_products_page:all") is not None
 
@@ -582,12 +582,14 @@ class TestManagerProductsPageCache:
         fake_redis.set(f"products:manager_products_page:{DEFAULT_ID}", b"x")
         fake_redis.set("products:manager_products_page:all", b"x")
         fake_redis.set(f"products:manager_product_form_page:{DEFAULT_ID}", b"x")
+        fake_redis.set(f"products:manager_products_page:{DEFAULT_ID}:own", b"x")  # a manager's entry
 
         CacheService.delete_cached_manager_products_pages()
 
         assert fake_redis.get(f"products:manager_products_page:{DEFAULT_ID}") is None
         assert fake_redis.get("products:manager_products_page:all") is None
         assert fake_redis.get(f"products:manager_product_form_page:{DEFAULT_ID}") is None
+        assert fake_redis.get(f"products:manager_products_page:{DEFAULT_ID}:own") is None
 
     def test_get_cached_manager_product_form_page(self):
         from app.cache.cache_service import CacheService
@@ -597,6 +599,6 @@ class TestManagerProductsPageCache:
         db = MagicMock()
         page = ManagerProductFormPageRead(products=[], categories=[], idols=[], groups=[], colors=[])
         with patch.object(ProductService, "get_manager_product_form_page", return_value=page) as mocked:
-            CacheService.get_cached_manager_product_form_page(db, DEFAULT_ID)
-            CacheService.get_cached_manager_product_form_page(db, DEFAULT_ID)
+            CacheService.get_cached_manager_product_form_page(db, DEFAULT_ID, include_ownerless=False)
+            CacheService.get_cached_manager_product_form_page(db, DEFAULT_ID, include_ownerless=False)
             mocked.assert_called_once()
