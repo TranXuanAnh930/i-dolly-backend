@@ -170,11 +170,12 @@ the original migration) since `ALTER TABLE ... RENAME TO` doesn't touch constrai
   every draw; `LOTTERY_WON`/`LOTTERY_LOST` were removed from `EmailTemplate` since nothing
   references them anymore.
 - **Celery worker** (`app/celery_app.py`, `app/tasks/`): broker + result backend on the same
-  Redis instance, a separate DB index from the cache/rate-limiter. Three task modules:
+  Redis instance, a separate DB index from the cache/rate-limiter. Four task modules:
   `app.tasks.lottery.draw_lottery` (manager-triggered, §8), `app.tasks.email.send_email` (every
-  email dispatch above) and `app.tasks.maintenance.expire_unpaid_lottery_wins`, the one periodic
-  job, run by Celery Beat embedded in the worker (§4 item 69). Notification producers still fire
-  inline; other periodic jobs (payment-deadline reminders, an ETL sweep) stay open, see §5.
+  email dispatch above), and two periodic jobs run by Celery Beat embedded in the worker:
+  `app.tasks.maintenance.expire_unpaid_lottery_wins` (§4 item 69) and `app.tasks.analytics.run_etl`
+  (§4 item 71). Notification producers still fire inline; payment-deadline reminders stay open,
+  see §5.
 - **12 DB triggers / 8 trigger functions** enforcing the money/fairness invariants
   `database-design.md` §4 lists (fan-only purchasing, the anti-resale cap, concert
   ticket-capacity, the lottery entry cap, the preference-required check, the lottery
