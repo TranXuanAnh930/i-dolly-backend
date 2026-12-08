@@ -2,29 +2,18 @@ import uuid
 
 from sqlalchemy.orm import Session, joinedload
 
+from app.authz import Permission, authorize
+from app.authz.ownership import company_of_ticket_type
 from app.db.models.events import Concert, LotteryCampaign, TicketType
 from app.db.models.identity import Users
-from app.exception.common import BadRequestError, ForbiddenError, NotFoundError
+from app.exception.common import BadRequestError, NotFoundError
 from app.schema.events import LotteryCampaignCreate, LotteryCampaignUpdate
 from app.schema.events.ticket_type import SaleMethod
-from app.schema.identity import UserRole
 
 
 class LotteryCampaignService:
 
     # Company-scoped via ticket_type -> concert.company_id.
-
-    @staticmethod
-    def _manager_scope_violation(current_user: Users, company_id: uuid.UUID | None) -> bool:
-        return current_user.role == UserRole.manager and current_user.company_id != company_id
-
-    @staticmethod
-    def _company_id_for_ticket_type(db: Session, ticket_type_id: uuid.UUID) -> uuid.UUID | None:
-        tt = db.get(TicketType, ticket_type_id)
-        if not tt:
-            return None
-        concert = db.get(Concert, tt.concert_id)
-        return concert.company_id if concert else None
 
     @staticmethod
     def add_campaign(db: Session, data: LotteryCampaignCreate, current_user: Users) -> LotteryCampaign:
@@ -36,8 +25,7 @@ class LotteryCampaignService:
         concert = db.get(Concert, ticket_type.concert_id)
         if not concert:
             raise NotFoundError("Concert not found")
-        if LotteryCampaignService._manager_scope_violation(current_user, concert.company_id):
-            raise ForbiddenError("Managers can only manage lottery campaigns for their own company's concerts")
+        authorize(current_user, Permission.event_manage, concert.company_id, "Managers can only manage lottery campaigns for their own company's concerts")
         db_campaign = LotteryCampaign(**data.model_dump())
         db.add(db_campaign)
         db.commit()
@@ -63,9 +51,8 @@ class LotteryCampaignService:
         db_campaign = db.get(LotteryCampaign, id)
         if not db_campaign:
             raise NotFoundError("Lottery campaign not found")
-        company_id = LotteryCampaignService._company_id_for_ticket_type(db, db_campaign.ticket_type_id)
-        if LotteryCampaignService._manager_scope_violation(current_user, company_id):
-            raise ForbiddenError("Managers can only manage lottery campaigns for their own company's concerts")
+        company_id = company_of_ticket_type(db, db_campaign.ticket_type_id)
+        authorize(current_user, Permission.event_manage, company_id, "Managers can only manage lottery campaigns for their own company's concerts")
         db_campaign.entry_start_at = data.entry_start_at
         db_campaign.entry_end_at = data.entry_end_at
         db_campaign.payment_deadline_hours = data.payment_deadline_hours
@@ -80,9 +67,8 @@ class LotteryCampaignService:
         db_campaign = db.get(LotteryCampaign, id)
         if not db_campaign:
             raise NotFoundError("Lottery campaign not found")
-        company_id = LotteryCampaignService._company_id_for_ticket_type(db, db_campaign.ticket_type_id)
-        if LotteryCampaignService._manager_scope_violation(current_user, company_id):
-            raise ForbiddenError("Managers can only manage lottery campaigns for their own company's concerts")
+        company_id = company_of_ticket_type(db, db_campaign.ticket_type_id)
+        authorize(current_user, Permission.event_manage, company_id, "Managers can only manage lottery campaigns for their own company's concerts")
         db.delete(db_campaign)
         db.commit()
         return db_campaign

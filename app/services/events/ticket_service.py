@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session, selectinload
 
+from app.authz import Permission, authorize
 from app.cache.invalidation import CacheInvalidation
 from app.db.models.events import Concert, DirectSaleCampaign, LotteryCampaign, LotteryEntry, Ticket, TicketType
 from app.db.models.identity import Users
@@ -303,8 +304,7 @@ class TicketService:
         concert = db.get(Concert, concert_id)
         if not concert:
             raise NotFoundError("Concert not found")
-        if current_user.role == UserRole.manager and current_user.company_id != concert.company_id:
-            raise ForbiddenError("Managers can only view ticket sales for their own company's concerts")
+        authorize(current_user, Permission.console_read, concert.company_id, "Managers can only view ticket sales for their own company's concerts")
 
         query = (
             db.query(Ticket)

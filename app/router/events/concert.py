@@ -141,13 +141,10 @@ def unassign_concert_performer(id: uuid.UUID, current_user: Users = Depends(requ
 
 @router.put("/lottery-draw/{id}", response_model=MessageResponse)
 def draw_lottery_for_concert(id: uuid.UUID, current_user: Users = Depends(require_manager_or_admin), db: Session = Depends(get_db)) -> MessageResponse:
-    # Company scoping is checked here, synchronously: a rejection inside the Celery task couldn't
-    # be returned to the caller.
-    concert = ConcertService.get_concert(db, id)
-    if not concert:
-        raise HTTPException(status_code=404, detail="Concert not found")
-    if ConcertService._manager_scope_violation(current_user, concert.company_id):
-        raise HTTPException(status_code=403, detail="Managers can only manage concerts for their own company")
+    try:
+        concert = ConcertService.get_drawable_concert(db, id, current_user)
+    except ServiceError as e:
+        raise HTTPException(status_code=e.status_code, detail=str(e)) from e
 
     try:
         celery_app.send_task("app.tasks.lottery.draw_lottery", args=[str(id), str(current_user.id)],
