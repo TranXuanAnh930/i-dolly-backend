@@ -110,6 +110,132 @@ def test_a_declined_payment_writes_no_event(direct_sale):
     assert events_for([ticket["id"]]) == []
 
 
+PAYMENT_SERVICE = "app.services.marketplace.payment_service"
+CAPTURED = {"status": "COMPLETED", "purchase_units": [{"payments": {"captures": [{"id": "CAPTURE-1", "status": "COMPLETED"}]}}]}
+DECLINED = {"status": "COMPLETED", "purchase_units": [{"payments": {"captures": [{"id": "CAPTURE-1", "status": "DECLINED"}]}}]}
+
+
+def paypal_order(pg_order_id):
+    return patch(f"{PAYMENT_SERVICE}.create_order",
+                 return_value={"id": pg_order_id, "links": [{"rel": "approve", "href": "https://paypal.example/approve"}]})
+
+
+def capture(world, fan, pg_order_id, response=CAPTURED):
+    with patch(f"{PAYMENT_SERVICE}.capture_order", return_value=response), \
+         patch("app.celery_app.celery_app.send_task"):
+        return client.post(f"/payment/paypal/capture/{pg_order_id}", headers=world["seed"].headers(fan))
+
+
+def test_a_paypal_capture_writes_one_ticket_paid_event(direct_sale):
+    fan = direct_sale["seed"].user("fan")
+    pg_order_id = f"PAYPAL-{uuid.uuid4()}"
+    payload = {"ticket_type_id": str(direct_sale["tier"].id), "amount": with_tax(5000.0), "gateway": "paypal",
+               "simulate_succ": None, "idempotency_key": str(uuid.uuid4())}
+    with paypal_order(pg_order_id):
+        ticket = client.post("/tickets/checkout", json=payload, headers=direct_sale["seed"].headers(fan)).json()
+    assert events_for([ticket["id"]]) == []  # pending: nothing sold yet
+
+    assert capture(direct_sale, fan, pg_order_id).json()["status"] == "success"
+    capture(direct_sale, fan, pg_order_id)  # a second capture (e.g. the webhook) finds nothing pending
+
+    [event] = events_for([ticket["id"]])
+    assert event.event_type == "ticket.paid"
+    assert event.payload == {"user_id": str(fan.id), "concert_id": str(direct_sale["concert"].id),
+                             "ticket_type_id": str(direct_sale["tier"].id), "sale_method": "direct",
+                             "amount": with_tax(5000.0)}
+
+
+def test_a_declined_paypal_capture_writes_no_event(direct_sale):
+    fan = direct_sale["seed"].user("fan")
+    pg_order_id = f"PAYPAL-{uuid.uuid4()}"
+    payload = {"ticket_type_id": str(direct_sale["tier"].id), "amount": with_tax(5000.0), "gateway": "paypal",
+               "simulate_succ": None, "idempotency_key": str(uuid.uuid4())}
+    with paypal_order(pg_order_id):
+        ticket = client.post("/tickets/checkout", json=payload, headers=direct_sale["seed"].headers(fan)).json()
+
+    assert capture(direct_sale, fan, pg_order_id, DECLINED).json()["status"] == "failed"
+    assert events_for([ticket["id"]]) == []
+
+
+@pytest.fixture
+def lottery_win():
+    from tests.integration.events.test_won_ticket_checkout import Scenario
+    s = Scenario()
+    fan = s.fan()
+    ticket_type = s.ticket_type(sold_quantity=1)
+    yield {"scenario": s, "fan": fan, "ticket_type": ticket_type, "ticket": s.won_ticket(fan.id, ticket_type.id)}
+    s.cleanup()
+
+
+def finalize_lottery_paypal(lottery_win, past_deadline=False):
+    from app.services.marketplace.payment_service import PaymentService
+    from tests.integration.events.test_won_ticket_checkout import move_deadline_into_the_past, start_paypal_payment
+    fan, ticket = lottery_win["fan"], lottery_win["ticket"]
+    pg_order_id = f"PAYPAL-{uuid.uuid4()}"
+    start_paypal_payment(fan.id, ticket.id, pg_order_id)
+    if past_deadline:
+        move_deadline_into_the_past(ticket.id)
+    with patch(f"{PAYMENT_SERVICE}.capture_order", return_value=CAPTURED), db_session() as db:
+        return PaymentService.finalize_paypal_payment(db, pg_order_id)
+
+
+def test_a_paypal_capture_of_a_lottery_win_writes_a_lottery_ticket_paid_event(lottery_win):
+    from tests.integration.events.test_won_ticket_checkout import AMOUNT
+    assert finalize_lottery_paypal(lottery_win) is not None
+
+    [event] = events_for([lottery_win["ticket"].id])
+    assert event.event_type == "ticket.paid"
+    assert event.payload["sale_method"] == "lottery"
+    assert event.payload["amount"] == AMOUNT
+    assert event.payload["concert_id"] == str(lottery_win["ticket_type"].concert_id)
+
+
+def test_a_paypal_capture_after_the_deadline_writes_no_event(lottery_win):
+    assert finalize_lottery_paypal(lottery_win, past_deadline=True) is None
+    assert events_for([lottery_win["ticket"].id]) == []
+
+
+@pytest.fixture
+def merch(seed):
+    return {"seed": seed, "product": seed.product(seed.category().id, price=1000.0, quantity=50),
+            "fan": seed.user("fan")}
+
+
+def order_checkout(world, gateway="mock"):
+    seed, fan, product = world["seed"], world["fan"], world["product"]
+    headers = seed.headers(fan)
+    assert client.post("/cart/add_cart", json={"product_id": str(product.id), "quantity": 1}, headers=headers).status_code == 200
+    payload = {"amount": with_tax(product.price), "shipping_address_id": str(seed.address(fan.id).id),
+               "gateway": gateway, "simulate_succ": True if gateway == "mock" else None,
+               "idempotency_key": str(uuid.uuid4())}
+    with patch("app.celery_app.celery_app.send_task"):
+        res = client.post("/order/checkout", json=payload, headers=headers)
+    assert res.status_code == 200, res.json()
+    return res.json()
+
+
+def test_a_mock_order_writes_one_order_confirmed_event(merch):
+    order = order_checkout(merch)
+
+    [event] = events_for([order["id"]])
+    assert event.event_type == "order.confirmed"
+    assert event.payload == {"user_id": str(merch["fan"].id), "amount": with_tax(1000.0)}
+
+
+def test_a_paypal_order_capture_writes_one_order_confirmed_event(merch):
+    pg_order_id = f"PAYPAL-{uuid.uuid4()}"
+    with paypal_order(pg_order_id):
+        order = order_checkout(merch, gateway="paypal")
+    assert events_for([order["id"]]) == []  # pending: not confirmed yet
+
+    assert capture(merch, merch["fan"], pg_order_id).json()["status"] == "success"
+    capture(merch, merch["fan"], pg_order_id)
+
+    [event] = events_for([order["id"]])
+    assert event.event_type == "order.confirmed"
+    assert event.payload == {"user_id": str(merch["fan"].id), "amount": with_tax(1000.0)}
+
+
 def test_an_event_is_rolled_back_with_its_transaction(direct_sale):
     entry_like = type("E", (), {"id": uuid.uuid4(), "user_id": uuid.uuid4(), "campaign_id": uuid.uuid4()})()
     with db_session() as db:

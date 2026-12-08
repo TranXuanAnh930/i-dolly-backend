@@ -1554,13 +1554,17 @@ newly introduced.
     - **Read side:** `GET /analytics/concerts/{concert_id}` (manager of the concert's company or
       admin): tickets sold, revenue, per day and sale method, and the lottery funnel with win and
       payment rates. Reads only the facts; numbers lag by up to one ETL interval.
-    - **Tests:** `tests/integration/test_analytics.py` (14): an event per paid ticket with its
-      payload, none for a declined payment, none when the transaction rolls back, entry and draw
+    - **Tests:** `tests/integration/test_analytics.py` (20): exactly one event with its payload
+      from every place a sale is recorded (a mock ticket, a PayPal capture of a direct ticket and of
+      a lottery win, a mock order, a PayPal order capture; a repeated capture adds none), none for a
+      declined payment or capture, none for a capture after a lottery deadline, none when the
+      transaction rolls back, entry and draw
       events, the ETL arithmetic, Japan-day bucketing, re-runs, 4 concurrent runs over 300 events,
       a failure mid-batch leaving no partial facts, rebuild, unknown event types, the endpoint's
       scoping, the Beat entry. Claiming without the row lock double-counts and UTC days fail the
       tests. The migration round trip (item 68) covers both new migrations.
-    - Verified: 702 unit and 497 integration tests pass, ruff clean.
+    - Verified: 702 unit and 503 integration tests pass, ruff clean. Removing any one of the five
+      event writes in `PaymentService` fails a test.
     - **Not done:** history from before the outbox (no backfill from OLTP rows), refunds and
       cancellations after payment (no such events yet), merch sales per product, a dashboard.
 
