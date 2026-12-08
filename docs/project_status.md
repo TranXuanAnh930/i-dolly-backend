@@ -1617,6 +1617,41 @@ newly introduced.
       with a cap below the thread count.
     - Verified: 731 unit and 503 integration tests pass, ruff clean (with items 69–71 merged).
 
+73. **Access hotfixes: phase 0 of the RBAC redesign** (`bugs.md` #39–#43,
+    `plans/rbac-redesign.md`).
+    - **#39:** `require_manager_or_admin` refuses a manager without a company with 403 `no_company`
+      (`ApiHTTPException`), so a manager's `company_id` of `None` can no longer reach
+      `_scoped_company_id` / the orders page, where `None` meant "every company".
+    - **#42:** `_user_from_token` treats an inactive user like a missing one (401);
+      `AuthService.authenticate_user` and `verify_refresh_token` refuse one too. Login answers like a
+      wrong password.
+    - **#40:** `ManagementCompanyService.delete_company` refuses a company that still has concerts,
+      idols, groups or managers with 409 `company_not_empty`. Before, the ORM nulled the children's
+      `company_id`: a 500 for the `NOT NULL` ones, orphaned managers (#39) for the rest.
+    - **#41:** ownerless products (no album/merch detail) belong to the platform.
+      `ProductService._manager_scope_violation` treats them as no company's; the product and order
+      pages take `include_ownerless` (true for admins, false for managers; the product pages cache
+      the two separately, `:own` key suffix); a manager ships only orders with their own company's
+      products; `POST /album_details/add` and `/merch_details/add` refuse managers (the product has
+      no detail yet, so it is ownerless); `POST /products/bulk_products` is admin-only. Admins still
+      see ownerless products with whichever company they pick, so the admin UI keeps them.
+    - **#43:** `GET /tickets/{id}` is for the holder or an admin, checked in
+      `TicketService.get_ticket_for_user`; the router no longer checks roles itself.
+    - **Intended behaviour changes, tests rewritten:** a manager no longer sees or ships orders for
+      ownerless products (`test_ownerless_product_order_shippable_by_admin_only`,
+      `test_ownerless_product_orders_show_on_admin_pages_only`), no longer deletes them
+      (`test_delete_scoping`) and no longer finds them on the manager product pages.
+    - **Tests:** `tests/integration/identity/test_access_lifecycle.py` (18: the six manager pages
+      before and after the company is deleted, a write, an admin, and a deactivated account's
+      token, login and refresh), `tests/integration/talent/test_company_delete_guard.py` (5),
+      `tests/integration/marketplace/test_ownerless_products.py` (6), one more in
+      `test_permissions.py` (#43), and two unit tests (the 409 path; the separate cache entries).
+      Each fix's tests fail without it.
+    - Verified: 733 unit and 533 integration tests pass, ruff clean.
+    - **Not done (later phases):** the database backstops (`ON DELETE RESTRICT`, `CHECK`
+      constraints), company soft deactivation, an endpoint to deactivate users, and opening
+      `GET /tickets/{id}` to the ticket's company through `buyer.read`.
+
 ## 5. Deliberately deferred — next phase, not forgotten
 
 - ~~**Group/idol CRUD success-path integration coverage**~~ — **DONE**:
@@ -1688,7 +1723,9 @@ newly introduced.
   creation needs either an atomic creation flow or a `DEFERRABLE` constraint checked at commit.
   Softer alternatives: a `products.status` (`draft`/`published`) gate, or a periodic audit query
   with no DB-level enforcement. Also undecided: does this apply to every product, or should some
-  merch stay intentionally ownerless?
+  merch stay intentionally ownerless? **Partly answered by item 73:** ownerless stays legitimate
+  but belongs to the platform (admin-managed only), and managers can no longer create one. Whether
+  every product must have an owner is still open.
 
 ## 6. Suggested next steps, in order
 

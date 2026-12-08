@@ -30,8 +30,8 @@ from app.utils.resale import RESALE_CAP_QUANTITY
 class ProductService:
 
     # Company scoping for update/delete/image: a product's owner is resolved through its
-    # album_details or merch_details row. Products with neither are ownerless and any manager
-    # may manage them.
+    # album_details or merch_details row. Products with neither are ownerless: they belong to the
+    # platform, so only an admin manages them.
 
     @staticmethod
     def _resolve_product_company_id(db: Session, product_id: uuid.UUID) -> uuid.UUID | None:
@@ -60,9 +60,7 @@ class ProductService:
         if current_user.role != UserRole.manager:
             return False
         company_id = ProductService._resolve_product_company_id(db, product_id)
-        if company_id is None:
-            return False  # ownerless product - any manager may manage it
-        return current_user.company_id != company_id
+        return company_id is None or current_user.company_id != company_id
 
     # --- fan-facing reads: deactivated (soft-deleted) products are hidden. The manager pages
     # further down list them too.
@@ -430,23 +428,27 @@ class ProductService:
                 company_by_product[product.id] = None
         return company_by_product
 
-    # company_id=None (admin) returns every product; a manager's company_id returns that
-    # company's products plus ownerless ones. Deactivated products are included (is_active=False)
-    # so they can be reactivated.
+    # company_id=None (admin) returns every product; a company_id returns that company's products,
+    # plus the ownerless ones when include_ownerless (admins: ownerless products belong to the
+    # platform, so a manager's page leaves them out). Deactivated products are included
+    # (is_active=False) so they can be reactivated.
     @staticmethod
-    def get_manager_products_page(db: Session, company_id: uuid.UUID | None = None) -> ManagerProductsPageRead:
+    def _company_products(db: Session, company_id: uuid.UUID | None, include_ownerless: bool) -> list[Product]:
         products = db.query(Product).options(joinedload(Product.category)).all()
-        if company_id is not None:
-            company_by_product = ProductService.resolve_product_company_ids(db, products)
-            products = [p for p in products if company_by_product[p.id] in (None, company_id)]
+        if company_id is None:
+            return products
+        company_by_product = ProductService.resolve_product_company_ids(db, products)
+        return [p for p in products
+                if company_by_product[p.id] == company_id or (include_ownerless and company_by_product[p.id] is None)]
+
+    @staticmethod
+    def get_manager_products_page(db: Session, company_id: uuid.UUID | None = None, include_ownerless: bool = True) -> ManagerProductsPageRead:
+        products = ProductService._company_products(db, company_id, include_ownerless)
         return ManagerProductsPageRead(products=[ProductService._product_read_dict(p) for p in products])
 
     @staticmethod
-    def get_manager_product_form_page(db: Session, company_id: uuid.UUID | None = None) -> ManagerProductFormPageRead:
-        products = db.query(Product).options(joinedload(Product.category)).all()
-        if company_id is not None:
-            company_by_product = ProductService.resolve_product_company_ids(db, products)
-            products = [p for p in products if company_by_product[p.id] in (None, company_id)]
+    def get_manager_product_form_page(db: Session, company_id: uuid.UUID | None = None, include_ownerless: bool = True) -> ManagerProductFormPageRead:
+        products = ProductService._company_products(db, company_id, include_ownerless)
         categories = db.query(Category).all()
         # Every idol/group is returned so admins can pick any company; the manager form filters
         # client-side by company_id.

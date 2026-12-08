@@ -36,7 +36,8 @@ additionally 403 when a manager acts outside their own company's resources (note
 **Role legend** (from `app/deps/auth.py`, checked against `Users.role`):
 - 🔓 — no auth required (public)
 - 🔒 fan — any authenticated user (`get_current_user`); no role restriction beyond being logged in
-- 🔒 manager+ — `require_manager_or_admin`: role is `manager` or `admin`
+- 🔒 manager+ — `require_manager_or_admin`: role is `admin`, or `manager` attached to a company (a
+  manager without one gets `403` `no_company`)
 - 🔒 admin — `require_admin`: role is `admin` only
 
 **Error shape.** Every error body is `{"detail": ..., "code": "<snake_case>"}`.
@@ -48,8 +49,8 @@ additionally 403 when a manager acts outside their own company's resources (note
 
 | Code | Status | When |
 |---|---|---|
-| `not_authenticated` | 401 | Missing, invalid or expired access token, or its user no longer exists |
-| `invalid_credentials` | 401 | `POST /account/login`: wrong email or password |
+| `not_authenticated` | 401 | Missing, invalid or expired access token, or its user no longer exists or is deactivated |
+| `invalid_credentials` | 401 | `POST /account/login`: wrong email or password, or a deactivated account |
 | `too_many_login_attempts` | 429 | `POST /account/login`: 5 failed attempts for this email in 15 minutes |
 | `too_many_reset_requests` | 429 | `POST /profile/forgot-password`: more than 3 requests for this email in an hour |
 | `invalid_refresh_token` | 401 | `POST /account/refresh`: cookie missing, expired or revoked |
@@ -58,6 +59,8 @@ additionally 403 when a manager acts outside their own company's resources (note
 | `email_taken` | 400 | Register / create manager with an existing email |
 | `already_verified` | 409 | `GET /account/verify` on a verified account |
 | `forbidden` | 403 | Wrong role, or a manager acting outside their company |
+| `no_company` | 403 | 🔒 manager+ route called by a manager account that isn't attached to a company |
+| `company_not_empty` | 409 | `DELETE /management_companies/delete/{id}`: the company still has concerts, idols, groups or managers |
 | `fan_only_purchase` | 403 | A manager or admin tried to buy, add to cart or enter a lottery |
 | `not_found` | 404 | The requested resource doesn't exist (or isn't the caller's) |
 | `validation_error` | 422 | Request body/query/path failed validation |
@@ -124,8 +127,9 @@ everything the page needs in one response (e.g. `GET /products/store-page`,
 `GET /concerts/{id}/detail`). They're Redis-cached (5-minute TTL, invalidated on writes), so
 prefer them over stitching together the per-resource CRUD reads below. The `manager-*-page`
 reads are 🔒 manager+ and **company-scoped on the server**: a manager only ever receives their own
-company's rows (plus ownerless products), and only an admin can pass `company_id` to choose one.
-The frontend doesn't need to filter them by company.
+company's rows, and only an admin can pass `company_id` to choose one. Ownerless products (no
+album/merch detail) belong to the platform: only an admin sees them, listed with whichever company
+is picked. The frontend doesn't need to filter them by company.
 
 **Image uploads.** `POST /idols/add` and `POST /products/add_product` are `multipart/form-data`,
 not JSON — every other write endpoint on this list is JSON. See §3 (`Idols`) and §5 (`Products`)
@@ -310,6 +314,8 @@ Deletes the caller's own account.
 
 ### `DELETE /management_companies/delete/{id}` 🔒 admin
 - Response: `{"msg": "Management company deleted successfully"}`
+- Errors: `404`; `409` `company_not_empty` while the company has concerts, idols, groups or
+  managers (only an empty company can be deleted)
 - UI: admin — company list
 
 ---
@@ -778,6 +784,7 @@ recipient must be a fan with no live ticket for that concert.
 - UI: "My tickets" page
 
 ### `GET /tickets/{id}` 🔒 fan
+Only the ticket's holder or an admin; anyone else, managers included, gets `403`.
 - Response: `TicketRead`
 - UI: ticket detail (e.g. to show `issued_code` as a QR/barcode payload)
 
@@ -846,8 +853,8 @@ Note: `id` is a query param here, not a path segment.
 ### `GET /products/manager-products-page` 🔒 manager+ (company-scoped)
 - Request: query param `company_id` (uuid, optional, **admins only** — a manager always gets their
   own company and the param is ignored; an admin omitting it gets every product)
-- Response (`ManagerProductsPageRead`): `products` (`List[ProductRead]`) — the company's products
-  plus ownerless ones (no album/merch detail). Deactivated products are included; each row has
+- Response (`ManagerProductsPageRead`): `products` (`List[ProductRead]`) — the company's products;
+  an admin also gets the ownerless ones (no album/merch detail). Deactivated products are included; each row has
   `is_active` (bool)
 - Errors: `401` without a token, `403` for a fan
 - UI: manager — products table
@@ -930,7 +937,8 @@ Reverses the delete above — sets `is_active = true`. Carts emptied by the dele
 - Errors: `404` (no such product), `403` (another company's product)
 - UI: manager — products table, "reactivate" on a deactivated product
 
-### `POST /products/bulk_products` 🔒 manager+
+### `POST /products/bulk_products` 🔒 admin
+The products get no album/merch detail, so they are ownerless and belong to the platform.
 - Request: `List[ProductCreate]` (JSON array; each item needs `category_id` — no image support
   in bulk)
 - Response: `{"msg": "<n> bulk products added successfully"}`
@@ -947,6 +955,8 @@ company ownership.
 - Response (`AlbumDetailRead`): `product_id`, `idol_id`, `group_id`, plus base fields
 - `400` if the referenced `idol_id`/`group_id` is deactivated (`is_active=false`) — new releases
   can't be attached to an inactive artist (database-design.md §3.3/§3.4)
+- `403` for a manager: a product without a detail row is ownerless, so only an admin attaches it to
+  an idol or group (managers create owned products in one step with `POST /products/add_with_detail`)
 - UI: manager — "this is an album" toggle on the product form, revealing these fields
 
 ### `GET /album_details/all` 🔓
@@ -1006,6 +1016,7 @@ rename.)
 - Response (`MerchDetailRead`): adds `created_at`
 - `400` if the referenced `idol_id`/`group_id` is deactivated (`is_active=false`) — same rule as
   `POST /album_details/add`
+- `403` for a manager, as `POST /album_details/add`: only an admin attaches an ownerless product
 - UI: manager — attach ownership on the product form (a lightstick-specific toggle no longer makes
   sense once this covers any branded merch, not just lightsticks)
 
@@ -1115,7 +1126,7 @@ everyday fulfillment path; see `PATCH /order/{order_id}/ship` below for that.
 ### `PATCH /order/{order_id}/ship` 🔒 manager+ (company-scoped)
 The everyday "mark shipped" action — one button, no status picker. Only moves `pending`/`processing`
 → `shipped`, and only for a paid (`confirmed`) order; a manager may only ship an order containing at least one of their own company's
-products (an admin isn't scoped). Writes an `order_shipped` in-app notification to the buyer in the
+products (ownerless products count for no company; an admin isn't scoped). Writes an `order_shipped` in-app notification to the buyer in the
 same commit as the status flip.
 - Response (`Order`): the full updated order, same shape as `POST /order/checkout`'s response —
   `shippingstatus.status` is now `"shipped"` with a fresh `updated_at`
@@ -1130,7 +1141,7 @@ same commit as the status flip.
 - Request: query params `page` (default 1), `limit` (default 10, max 50), `company_id` (uuid,
   admins only — a manager always gets their own company)
 - Response (`ManagerOrdersPageRead`): paged `data` of `id`, `buyer_name`, `buyer_email`, `status`,
-  `created_at`, `items` (only this company's lines, plus ownerless products), `company_total`,
+  `created_at`, `items` (only this company's lines; an admin also gets ownerless products' lines), `company_total`,
   `shippingstatus`
 - UI: manager — orders to ship
 

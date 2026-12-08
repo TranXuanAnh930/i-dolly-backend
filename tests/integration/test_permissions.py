@@ -514,9 +514,8 @@ def test_update_product_non_price_field_editable_by_owning_manager(factory):
 
 
 def test_update_ownerless_product_price_still_locked_for_any_manager(factory):
-    # No merch_details row at all — _manager_scope_violation lets any
-    # manager through (§3.17: ownerless merch is manageable by anyone), but
-    # the price ban is a flat role check, independent of ownership.
+    # No merch_details row at all: the product belongs to the platform, so no
+    # company's manager may change it (database-design.md §3.17), price or not.
     unrelated_manager = factory.user(role="manager", company_id=factory.company().id)
     category = factory.category()
     product = factory.product(category.id, price=999.0)
@@ -1105,6 +1104,25 @@ def test_get_ticket_by_id_owner_and_admin_both_allowed(factory):
 
     assert client.get(f"/tickets/{ticket_id}", headers=factory.token(owner)).status_code == 200
     assert client.get(f"/tickets/{ticket_id}", headers=factory.token(admin)).status_code == 200
+
+
+def test_get_ticket_by_id_refuses_managers(factory):
+    # bugs.md #43: every manager used to pass, whatever the ticket's company. Managers see their
+    # company's tickets on the sales page; this route is the holder's and the admin's.
+    owner = factory.user(role="fan")
+    company = factory.company()
+    venue = factory.venue()
+    concert = factory.concert(company.id, venue.id)
+    tt = factory.ticket_type(concert.id, sale_method="direct")
+    factory.direct_sale_campaign(tt.id)
+    checkout_response = client.post("/tickets/checkout", json=_ticket_checkout_payload(tt), headers=factory.token(owner))
+    ticket_id = checkout_response.json()["id"]
+    factory.created.append(factory.db.get(Ticket, uuid.UUID(ticket_id)))
+
+    other_company_manager = factory.user(role="manager", company_id=factory.company().id)
+    own_company_manager = factory.user(role="manager", company_id=company.id)
+    assert client.get(f"/tickets/{ticket_id}", headers=factory.token(other_company_manager)).status_code == 403
+    assert client.get(f"/tickets/{ticket_id}", headers=factory.token(own_company_manager)).status_code == 403
 
 
 def test_get_concert_sales_unauthenticated(factory):

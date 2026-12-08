@@ -286,6 +286,17 @@ class TicketService:
             .first()
         )
 
+    @staticmethod
+    def get_ticket_for_user(db: Session, id: uuid.UUID, current_user: Users) -> Ticket:
+        """A ticket for its holder or an admin. Managers get no special access: their company's
+        tickets are on the sales page."""
+        ticket = TicketService.get_ticket(db, id)
+        if not ticket:
+            raise NotFoundError("Ticket not found")
+        if current_user.role != UserRole.admin and ticket.user_id != current_user.id:
+            raise ForbiddenError("You can only view your own tickets")
+        return ticket
+
     # Paginated ticket sales for one concert; managers are limited to their own company.
     @staticmethod
     def get_concert_ticket_sales(db: Session, concert_id: uuid.UUID, current_user: Users, page: int = 1, limit: int = 10) -> TicketSalesPageRead:

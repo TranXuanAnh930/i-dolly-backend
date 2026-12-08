@@ -63,7 +63,8 @@ def get_manager_orders_page_data(
 ) -> ManagerOrdersPageRead:
     # Managers always see their own company; only admins may choose company_id.
     scoped_company_id = current_user.company_id if current_user.role == UserRole.manager else company_id
-    return OrderService.get_manager_orders_page(db, scoped_company_id, page, limit)
+    # Ownerless products belong to the platform: their orders show on an admin's page only.
+    return OrderService.get_manager_orders_page(db, scoped_company_id, page, limit, include_ownerless=current_user.role != UserRole.manager)
 
 @router.get("/fetch_placed_order", response_model=List[Order])
 def fetch_placed_order_for_user(user:Users=Depends(get_current_user), _:None=Depends(rate_limit(5,60,user_key)), db:Session=Depends(get_db)) -> list[OrderModel]:

@@ -47,6 +47,10 @@ class AlbumDetailService:
             raise NotFoundError("Product not found")
         if db.get(AlbumDetail, data.product_id):
             raise BadRequestError("This product already has album details")
+        # The product has no detail row yet, so it is ownerless and belongs to the platform: a
+        # manager can't claim it by attaching their own idol or group.
+        if current_user.role == UserRole.manager:
+            raise ForbiddenError("Only an admin can attach a product without an owner to an idol or group")
         if not AlbumDetailService._artist_active_or_missing(db, data.idol_id, data.group_id):
             raise BadRequestError("Cannot attach a new release to a deactivated idol/group")
         company_id = AlbumDetailService._resolve_company_id(db, data.idol_id, data.group_id)

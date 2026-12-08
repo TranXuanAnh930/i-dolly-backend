@@ -307,33 +307,51 @@ still hold. That pass corrected line references, added the **Review** notes belo
   of a 10 s stall. Reproduce: `benchmark/run_local.sh 100 1000 50 5`.
   **FIXED** (`project_status.md` §4 item 72): admission control caps in-flight requests below the
   worker-thread count; 100/200/400 simultaneous buyers now all succeed, 0 pool timeouts.
-- [ ] **39. A manager whose company is deleted sees every company's orders and products.**
-  `users.company_id` is `ON DELETE SET NULL` and the role stays `manager`. `_scoped_company_id`
-  (`app/router/marketplace/products.py`) and its copy in `app/router/marketplace/order.py` pass the
-  manager's `None` on, and `None` there means "every company" (the admin meaning). Reproduced
-  2026-12-08 with an integration probe: company B's order and album are hidden from company A's
-  manager until company A is deleted, then both show on `/order/manager-orders-page` and
-  `/products/manager-products-page`, fan order data included. Fix: phase 0.1 of
-  `plans/rbac-redesign.md` (a manager without a company gets 403 `no_company`).
-- [ ] **40. Deleting a management company deletes paid tickets and payments.**
-  `DELETE /management_companies/delete/{id}` is a hard delete. `concerts.company_id` cascades to
-  `ticket_types` → `tickets` → `payments`, and album/merch details are set to `NULL`, turning the
-  company's products ownerless (#41). Found 2026-12-08 tracing the foreign keys for the RBAC
-  redesign. Fix: phase 0.3 (refuse a non-empty company, 409 `company_not_empty`), then
-  `concerts.company_id ON DELETE RESTRICT` and company soft deactivation (phase 2).
-- [ ] **41. Any manager can change an ownerless product.**
-  `ProductService._manager_scope_violation` returns "no violation" when a product's detail row
-  has no idol or group, so a manager of any company may update, deactivate or delete it. After
-  #40 that covers a deleted company's whole catalogue. Found 2026-12-08. Fix: phase 0.4
-  (ownerless products are platform-owned: managers read them, only admins change them).
-- [ ] **42. `users.is_active` is never checked.** No dependency or login path reads it, so a
-  deactivated account keeps working, and no endpoint deactivates anyone. Found 2026-12-08. Fix:
-  phase 0.2 (inactive users get 401 and cannot log in), deactivation itself in phase 3.
-- [ ] **43. Any manager can read any ticket.** `GET /tickets/{id}` (`app/router/events/ticket.py`)
-  lets every `admin` or `manager` through and only checks ownership for fans, so a manager of any
-  company can read another company's tickets, the holder's `user_id` included. The frontend doesn't
-  call it. Found 2026-12-08 while reviewing the RBAC plan. Fix: phase 0.5 of
-  `plans/rbac-redesign.md` (admin or the ticket's owner; later `buyer.read` on the ticket's company).
+- [x] **39. A manager whose company is deleted sees every company's orders and products.**
+  Deleting a company nulls its managers' `users.company_id` (the ORM does it, and the foreign key
+  is `ON DELETE SET NULL` anyway) and leaves their role `manager`. `_scoped_company_id`
+  (`app/router/marketplace/products.py`) and its copy in `app/router/marketplace/order.py` passed
+  the manager's `None` on, and `None` there means "every company" (the admin meaning). Reproduced
+  2026-12-08 with an integration probe: company B's order and album were hidden from company A's
+  manager until company A was deleted, then both showed on `/order/manager-orders-page` and
+  `/products/manager-products-page`, fan order data included.
+  **FIXED** (`project_status.md` §4 item 73): `require_manager_or_admin` refuses a manager without
+  a company with 403 `no_company`, so no service sees such a manager; and a company with managers
+  can no longer be deleted (#40).
+- [x] **40. Deleting a management company fails with 500, or orphans its managers.**
+  `DELETE /management_companies/delete/{id}` is an ORM delete. Its relationships have no
+  `passive_deletes`, so SQLAlchemy sets the children's `company_id` to `NULL` instead of letting the
+  database cascade: for concerts, idols and groups that violates `NOT NULL` and the request fails
+  with 500 (nothing is lost); for managers it succeeds and leaves them without a company (#39).
+  Only a delete that bypassed the ORM would reach the database cascade through concerts to
+  tickets and payments. Found 2026-12-08 tracing the foreign keys for the RBAC redesign; first
+  written up as a cascade, corrected after reproducing it.
+  **FIXED** (`project_status.md` §4 item 73): only an empty company (no concerts, idols, groups or
+  managers) is deleted; otherwise 409 `company_not_empty`. The database backstop
+  (`concerts.company_id ON DELETE RESTRICT`) and soft deactivation are phase 2 of
+  `plans/rbac-redesign.md`.
+- [x] **41. Any manager can change an ownerless product.**
+  `ProductService._manager_scope_violation` returned "no violation" when a product's detail row
+  has no idol or group, so a manager of any company could update, deactivate or delete it, and saw
+  and shipped its orders, buyer names and emails included. A manager could also claim one through
+  `POST /album_details/add` / `/merch_details/add`, which only checked the attached idol's company.
+  Ownerless products come from admins (a manager's `add_with_detail` needs their own idol or
+  group) and from `POST /products/bulk_products`, which every manager could call. Found
+  2026-12-08.
+  **FIXED** (`project_status.md` §4 item 73): ownerless products belong to the platform. Only an
+  admin changes them, attaches them to an idol or group, sees their orders or ships them;
+  manager pages leave them out; `bulk_products` is admin-only.
+- [x] **42. `users.is_active` is never checked.** No dependency or login path read it, so a
+  deactivated account kept working. Found 2026-12-08.
+  **FIXED** (`project_status.md` §4 item 73): an inactive user's token gets 401, and login and
+  refresh refuse them (login answers like a wrong password). Deactivating someone is phase 3 of
+  `plans/rbac-redesign.md`.
+- [x] **43. Any manager can read any ticket.** `GET /tickets/{id}` (`app/router/events/ticket.py`)
+  let every `admin` or `manager` through and only checked ownership for fans, so a manager of any
+  company could read another company's tickets, the holder's `user_id` included. The frontend
+  doesn't call it. Found 2026-12-08 while reviewing the RBAC plan.
+  **FIXED** (`project_status.md` §4 item 73): the holder or an admin only, checked in
+  `TicketService.get_ticket_for_user`.
 - [x] **29. `manager-*-page` reads have no auth and no server-side company scoping.**
   `GET /concerts/manager-events-page`, `/groups/manager-groups-page`,
   `/idols/manager-idols-page`, `/idols/manager-idol-form-page`,
@@ -375,7 +393,7 @@ still hold. That pass corrected line references, added the **Review** notes belo
 
 Fixed so far: #1, #2, #3, #4, #5, #6 (mitigated), #7, #9, #10, #11, #12, #13, #14 (mitigated), #15,
 #16, #17, #18, #19, #20, #21, #22, #23, #25, #26, #27, #28, #29, #31, #32, #33, #34, #35, #36
-(checkout; the capture half is in #8), #37, #38, and nine code smells.
+(checkout; the capture half is in #8), #37, #38, #39, #40, #41, #42, #43, and nine code smells.
 
 1. ~~Quick wins: #10, #15, #16, #17~~ (done).
 2. ~~New quick wins: #26 require `confirmed` before shipping; #14 remove or disable the cancel

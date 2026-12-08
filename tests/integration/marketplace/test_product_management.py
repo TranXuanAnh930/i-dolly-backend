@@ -281,7 +281,9 @@ def test_delete_scoping(world, owned_products):
 
     assert client.delete(f"/products/delete/{b_id}", headers=manager_a).status_code == 403
     assert client.delete(f"/products/delete/{a_id}", headers=manager_a).status_code == 200
-    assert client.delete(f"/products/delete/{ownerless_id}", headers=manager_a).status_code == 200
+    # Ownerless products belong to the platform (plans/rbac-redesign.md, 0.4).
+    assert client.delete(f"/products/delete/{ownerless_id}", headers=manager_a).status_code == 403
+    assert client.delete(f"/products/delete/{ownerless_id}", headers=seed.headers(world["admin"])).status_code == 200
     assert client.delete(f"/products/delete/{uuid.uuid4()}", headers=manager_a).status_code == 404
     seed.db.expire_all()
     assert seed.db.get(Product, b_id).is_active is True
@@ -305,13 +307,15 @@ def test_manager_product_pages_scoped_by_company(world, owned_products, path):
         assert res.status_code == 200
         return {p["id"] for p in res.json()["products"]} & ids
 
-    # Admins choose the company, or omit it for every product.
+    # Admins choose the company, or omit it for every product; ownerless products (the
+    # platform's) are listed with any company they pick, so they can be managed from there.
     assert page_ids("admin", world["company_a"].id) == {str(product_a.id), str(ownerless.id)}
     assert page_ids("admin", world["company_b"].id) == {str(product_b.id), str(ownerless.id)}
     assert page_ids("admin") == ids
-    # Managers always get their own company, whatever company_id they send.
-    assert page_ids("manager_a") == {str(product_a.id), str(ownerless.id)}
-    assert page_ids("manager_a", world["company_b"].id) == {str(product_a.id), str(ownerless.id)}
+    # Managers always get their own company, whatever company_id they send, and never the
+    # ownerless products (plans/rbac-redesign.md, 0.4).
+    assert page_ids("manager_a") == {str(product_a.id)}
+    assert page_ids("manager_a", world["company_b"].id) == {str(product_a.id)}
 
 
 def test_manager_product_form_page_includes_reference_data(world, owned_products):
@@ -321,7 +325,8 @@ def test_manager_product_form_page_includes_reference_data(world, owned_products
     assert res.status_code == 200
     body = res.json()
     product_ids = {p["id"] for p in body["products"]}
-    assert {str(product_a.id), str(ownerless.id)} <= product_ids
+    assert str(product_a.id) in product_ids
+    assert str(ownerless.id) not in product_ids
     assert str(owned_products[1].id) not in product_ids
     assert str(world["category"].id) in {c["id"] for c in body["categories"]}
     # The idol/group pickers only offer the manager's own company.

@@ -46,6 +46,10 @@ class MerchDetailService:
             raise NotFoundError("Product not found")
         if db.get(MerchDetail, data.product_id):
             raise BadRequestError("This product already has merch details")
+        # The product has no detail row yet, so it is ownerless and belongs to the platform: a
+        # manager can't claim it by attaching their own idol or group.
+        if current_user.role == UserRole.manager:
+            raise ForbiddenError("Only an admin can attach a product without an owner to an idol or group")
         if data.color_id is not None and not db.get(IdolColor, data.color_id):
             raise NotFoundError("Idol color not found")
         if not MerchDetailService._artist_active_or_missing(db, data.idol_id, data.group_id):

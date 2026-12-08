@@ -34,7 +34,8 @@
 **ロールの凡例**（`app/deps/auth.py` より、`Users.role` に対してチェック）:
 - 🔓 — 認証不要（公開）
 - 🔒 fan — 認証済みの任意のユーザー（`get_current_user`）。ログインしていること以外のロールの制限なし
-- 🔒 manager+ — `require_manager_or_admin`: ロールが `manager` または `admin`
+- 🔒 manager+ — `require_manager_or_admin`: ロールが `admin`、または事務所に紐付いた `manager`（事務所のない
+  マネージャーは `403` `no_company`）
 - 🔒 admin — `require_admin`: ロールが `admin` のみ
 
 **エラーの形。** すべてのエラーボディは `{"detail": ..., "code": "<snake_case>"}`。
@@ -45,8 +46,8 @@
 
 | コード | ステータス | 発生する場面 |
 |---|---|---|
-| `not_authenticated` | 401 | アクセストークンがない、不正、期限切れ、またはそのユーザーがもう存在しない |
-| `invalid_credentials` | 401 | `POST /account/login`: メールアドレスまたはパスワードが違う |
+| `not_authenticated` | 401 | アクセストークンがない、不正、期限切れ、またはそのユーザーがもう存在しないか無効化されている |
+| `invalid_credentials` | 401 | `POST /account/login`: メールアドレスまたはパスワードが違う、または無効化されたアカウント |
 | `too_many_login_attempts` | 429 | `POST /account/login`: このメールアドレスで 15 分以内に 5 回失敗した |
 | `too_many_reset_requests` | 429 | `POST /profile/forgot-password`: このメールアドレスで 1 時間に 3 回を超えて依頼した |
 | `invalid_refresh_token` | 401 | `POST /account/refresh`: Cookie がない、期限切れ、または失効済み |
@@ -55,6 +56,8 @@
 | `email_taken` | 400 | 既存のメールアドレスでの登録／マネージャーの作成 |
 | `already_verified` | 409 | 認証済みのアカウントでの `GET /account/verify` |
 | `forbidden` | 403 | ロールが違う、またはマネージャーが自分の事務所の外で操作した |
+| `no_company` | 403 | 事務所に紐付いていないマネージャーのアカウントが 🔒 manager+ のルートを呼んだ |
+| `company_not_empty` | 409 | `DELETE /management_companies/delete/{id}`: 事務所にまだ公演、アイドル、グループ、マネージャーがある |
 | `fan_only_purchase` | 403 | マネージャーまたは管理者が購入、カートへの追加、抽選への参加を試みた |
 | `not_found` | 404 | 要求されたリソースが存在しない（または呼び出し元のものではない） |
 | `validation_error` | 422 | リクエストのボディ／クエリ／パスの検証に失敗した |
@@ -120,8 +123,9 @@ PayPal の購入手続きは `status: "pending"` とともに **200** を返す�
 `/{id}/detail` のエンドポイントが 1 つある（例: `GET /products/store-page`、`GET /concerts/{id}/detail`）。これらは
 Redis でキャッシュされている（TTL 5 分、書き込み時に無効化）ので、以下のリソースごとの CRUD の読み取りをつなぎ
 合わせるよりも、これらを優先すること。`manager-*-page` の読み取りは 🔒 manager+ で、**サーバー側で事務所に
-スコープされている**: マネージャーは常に自分の事務所の行（と所有者のない商品）だけを受け取り、`company_id` を渡して
-事務所を選べるのは管理者だけである。フロントエンドがそれらを事務所でフィルタする必要はない。
+スコープされている**: マネージャーは常に自分の事務所の行だけを受け取り、`company_id` を渡して事務所を選べるのは
+管理者だけである。所有者のない商品（アルバム／グッズの詳細なし）はプラットフォームのもの: 見られるのは管理者だけで、
+選んだ事務所と一緒に表示される。フロントエンドがそれらを事務所でフィルタする必要はない。
 
 **画像のアップロード。** `POST /idols/add` と `POST /products/add_product` は JSON ではなく `multipart/form-data` で
 ある — この一覧の他のすべての書き込み系エンドポイントは JSON。正確なフォームのフィールドは §3（`Idols`）と §5
@@ -301,6 +305,8 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 
 ### `DELETE /management_companies/delete/{id}` 🔒 admin
 - レスポンス: `{"msg": "Management company deleted successfully"}`
+- エラー: `404`。事務所に公演、アイドル、グループ、マネージャーがある間は `409` `company_not_empty`（削除できるのは
+  空の事務所だけ）
 - UI: 管理者 — 事務所一覧
 
 ---
@@ -755,6 +761,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - UI:「マイチケット」ページ
 
 ### `GET /tickets/{id}` 🔒 fan
+チケットの持ち主か管理者だけ。それ以外は、マネージャーも含めて `403`。
 - レスポンス: `TicketRead`
 - UI: チケットの詳細（例: `issued_code` を QR／バーコードのペイロードとして表示する）
 
@@ -817,8 +824,8 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 ### `GET /products/manager-products-page` 🔒 manager+ (company-scoped)
 - リクエスト: クエリパラメータ `company_id`（uuid、任意、**管理者のみ** — マネージャーは常に自分の事務所のものを
   受け取り、パラメータは無視される。管理者が省略するとすべての商品を受け取る）
-- レスポンス（`ManagerProductsPageRead`）: `products`（`List[ProductRead]`）— その事務所の商品と、所有者のない商品
-  （アルバム／グッズの詳細なし）。無効化された商品も含まれ、各行に `is_active`（bool）がある
+- レスポンス（`ManagerProductsPageRead`）: `products`（`List[ProductRead]`）— その事務所の商品。管理者は所有者のない
+  商品（アルバム／グッズの詳細なし）も受け取る。無効化された商品も含まれ、各行に `is_active`（bool）がある
 - エラー: トークンなしなら `401`、ファンなら `403`
 - UI: マネージャー — 商品のテーブル
 
@@ -903,7 +910,8 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - エラー: `404`（その商品がない）、`403`（他の事務所の商品）
 - UI: マネージャー — 商品のテーブルで、無効化された商品の「再有効化」
 
-### `POST /products/bulk_products` 🔒 manager+
+### `POST /products/bulk_products` 🔒 admin
+作られる商品にはアルバム／グッズの詳細がないので、所有者なしでプラットフォームのものになる。
 - リクエスト: `List[ProductCreate]`（JSON の配列。各項目に `category_id` が必要 — 一括では画像をサポートしない）
 - レスポンス: `{"msg": "<n> bulk products added successfully"}`
 - UI: マネージャー — CSV／一括インポートのツール（作るなら）
@@ -918,6 +926,8 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - レスポンス（`AlbumDetailRead`）: `product_id`、`idol_id`、`group_id`、加えて基本のフィールド
 - 参照している `idol_id`/`group_id` が無効化されている（`is_active=false`）なら `400` — 無効なアーティストに新しい
   リリースを紐づけることはできない（database-design_JP.md §3.3/§3.4）
+- マネージャーなら `403`: 詳細の行のない商品は所有者なしなので、アイドルやグループに紐付けられるのは管理者だけ
+  （マネージャーは `POST /products/add_with_detail` で、所有者のある商品を 1 回で作る）
 - UI: マネージャー — 商品フォームの「これはアルバム」のトグルで、これらのフィールドを表示する
 
 ### `GET /album_details/all` 🔓
@@ -975,6 +985,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - レスポンス（`MerchDetailRead`）: `created_at` が加わる
 - 参照している `idol_id`/`group_id` が無効化されている（`is_active=false`）なら `400` — `POST /album_details/add` と
   同じルール
+- マネージャーなら `POST /album_details/add` と同じく `403`: 所有者のない商品を紐付けられるのは管理者だけ
 - UI: マネージャー — 商品フォームで所有者を紐づける（これがペンライトだけでなくあらゆるブランドのグッズをカバーする
   ようになった今、ペンライト固有のトグルはもう意味をなさない）
 
@@ -1080,7 +1091,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 
 ### `PATCH /order/{order_id}/ship` 🔒 manager+ (company-scoped)
 日常の「発送済みにする」操作 — ボタン 1 つで、ステータスの選択肢はない。`pending`/`processing` → `shipped` にだけ
-進め、対象は支払い済み（`confirmed`）の注文だけ。マネージャーは、自分の事務所の商品を少なくとも 1 つ含む注文しか発送できない（管理者はスコープされない）。
+進め、対象は支払い済み（`confirmed`）の注文だけ。マネージャーは、自分の事務所の商品を少なくとも 1 つ含む注文しか発送できない（所有者のない商品はどの事務所のものとも数えない。管理者はスコープされない）。
 ステータスの切り替えと同じコミットで、購入者に `order_shipped` のアプリ内通知を書き込む。
 - レスポンス（`Order`）: 更新された注文全体で、`POST /order/checkout` のレスポンスと同じ形 —
   `shippingstatus.status` は `"shipped"` になり、`updated_at` も新しくなる
@@ -1094,7 +1105,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - リクエスト: クエリパラメータ `page`（デフォルト 1）、`limit`（デフォルト 10、最大 50）、`company_id`（uuid、
   管理者のみ — マネージャーは常に自分の事務所のものを受け取る）
 - レスポンス（`ManagerOrdersPageRead`）: `id`、`buyer_name`、`buyer_email`、`status`、`created_at`、`items`（この事務所の
-  明細と、所有者のない商品のみ）、`company_total`、`shippingstatus` のページ分けされた `data`
+  明細のみ。管理者は所有者のない商品の明細も受け取る）、`company_total`、`shippingstatus` のページ分けされた `data`
 - UI: マネージャー — 発送待ちの注文
 
 ### `GET /payment/status/order/{order_id}` 🔒 fan

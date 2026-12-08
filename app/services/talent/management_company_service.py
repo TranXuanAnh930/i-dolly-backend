@@ -2,8 +2,10 @@ import uuid
 
 from sqlalchemy.orm import Session
 
-from app.db.models.talent import ManagementCompany
-from app.exception.common import NotFoundError
+from app.db.models.events import Concert
+from app.db.models.identity import Users
+from app.db.models.talent import Group, Idol, ManagementCompany
+from app.exception.common import ConflictError, NotFoundError
 from app.schema.talent import ManagementCompanyBase, ManagementCompanyCreate
 
 
@@ -42,6 +44,21 @@ class ManagementCompanyService:
         db_company = db.get(ManagementCompany, id)
         if not db_company:
             return False
+        # Only an empty company may go. Otherwise the delete would fail on concerts', idols' and
+        # groups' NOT NULL company_id, or succeed and leave its managers without a company.
+        # Products need no check of their own: a company's products belong to its idols/groups.
+        if ManagementCompanyService._has_dependents(db, id):
+            raise ConflictError(
+                "This company still has concerts, idols, groups or managers; remove them first",
+                code="company_not_empty",
+            )
         db.delete(db_company)
         db.commit()
         return True
+
+    @staticmethod
+    def _has_dependents(db: Session, id: uuid.UUID) -> bool:
+        return any(
+            db.query(db.query(model.id).filter(model.company_id == id).exists()).scalar()
+            for model in (Concert, Idol, Group, Users)
+        )
