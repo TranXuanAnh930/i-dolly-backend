@@ -264,7 +264,8 @@ docker compose up --build
 # API docs: http://localhost:8000/docs
 ```
 
-`docker compose up` は `worker` サービス（`celery -A app.celery_app worker`）も起動する。新しいテーブル／カラムは
+`docker compose up` は `worker` サービス（`/start-worker.sh`: `celery -A app.celery_app worker --beat`。
+`celery_app` の `beat_schedule` にある定期ジョブも実行する）も起動する。新しいテーブル／カラムは
 必ず Alembic のマイグレーションを通し、`Base.metadata.create_all()` は決して使わない。enum 型は、クラッシュループに
 対して安全ではない `Enum.create(bind, checkfirst=True)` ではなく、アトミックで冪等な `DO $$ BEGIN CREATE TYPE ...
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;` ブロックを使う。`GENERATED ALWAYS AS ... STORED` のカラムは

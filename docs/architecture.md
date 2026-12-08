@@ -289,7 +289,8 @@ docker compose up --build
 # API docs: http://localhost:8000/docs
 ```
 
-`docker compose up` also starts a `worker` service (`celery -A app.celery_app worker`). New
+`docker compose up` also starts a `worker` service (`/start-worker.sh`: `celery -A app.celery_app
+worker --beat`, so it also runs the periodic jobs in `celery_app`'s `beat_schedule`). New
 tables/columns always go through an Alembic migration, never `Base.metadata.create_all()`. Enum
 types use an atomic idempotent `DO $$ BEGIN CREATE TYPE ... EXCEPTION WHEN duplicate_object THEN
 NULL; END $$;` block rather than `Enum.create(bind, checkfirst=True)`, which isn't

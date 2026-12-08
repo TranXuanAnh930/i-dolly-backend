@@ -748,7 +748,8 @@ was lost (or vice versa):
 opposed to the one fired at draw time above) would need a periodic scan — a Celery Beat/cron job —
 which this phase is explicitly skipping (`docs/project_status.md` §5); the single at-draw-time
 `lottery_payment_reminder` is what "remind the fan to pay" means here for now, not a recurring
-nag. Revisit if a real deadline-proximity reminder becomes worth the scheduler infra it needs.
+nag. The scheduler now exists (Celery Beat embedded in the worker, for the expiry sweep in §5.2),
+so a deadline-proximity reminder would be one more `beat_schedule` entry; still not built.
 
 Migration `df79d71c6a2c` (table) chained onto `10f9dfa05636`, plus `a3f7c9e2b6d4` (adds the
 `password_reset` enum value) chained onto `f8a3c1d9e4b2`, have now **run against a live Postgres
