@@ -278,6 +278,31 @@
   再現: `benchmark/run_local.sh 100 1000 50 5`。
   **修正済み**（`project_status_JP.md` §4 項目 72）: 流入制御で処理中のリクエストをワーカースレッド数より少なく制限した。
   同時に 100／200／400 人が買っても全員成功し、プールのタイムアウトは 0。
+- [ ] **39. 事務所が削除されたマネージャーが、すべての事務所の注文と商品を見られる。**
+  `users.company_id` は `ON DELETE SET NULL` で、ロールは `manager` のまま残る。`_scoped_company_id`
+  （`app/router/marketplace/products.py`）と `app/router/marketplace/order.py` のその複製は、マネージャーの
+  `None` をそのまま渡し、そこでの `None` は「すべての事務所」（管理者の意味）になる。2026-12-08 に結合テストの
+  プローブで再現: 事務所 A のマネージャーには事務所 B の注文とアルバムが見えないが、事務所 A を削除すると
+  `/order/manager-orders-page` と `/products/manager-products-page` に両方が表示され、ファンの注文データも含まれる。
+  修正: `plans/rbac-redesign_JP.md` のフェーズ 0.1（事務所のないマネージャーは 403 `no_company`）。
+- [ ] **40. 事務所を削除すると、支払い済みのチケットと決済が削除される。**
+  `DELETE /management_companies/delete/{id}` は物理削除。`concerts.company_id` が `ticket_types` → `tickets` →
+  `payments` へカスケードし、アルバム／グッズの詳細は `NULL` になって、事務所の商品が所有者なしになる（#41）。
+  2026-12-08 に RBAC の再設計のため外部キーを追っていて発見。修正: フェーズ 0.3（空でない事務所は拒否、409
+  `company_not_empty`）、その後 `concerts.company_id ON DELETE RESTRICT` と事務所の論理的な無効化（フェーズ 2）。
+- [ ] **41. 所有者のない商品を、どのマネージャーでも変更できる。**
+  `ProductService._manager_scope_violation` は、商品の詳細行にアイドルもグループもないと「違反なし」を返すので、
+  どの事務所のマネージャーでも更新、無効化、削除ができる。#40 の後では、削除された事務所のカタログ全体が
+  対象になる。2026-12-08 に発見。修正: フェーズ 0.4（所有者のない商品はプラットフォームのもの: マネージャーは
+  読めるが、変更できるのは管理者だけ）。
+- [ ] **42. `users.is_active` がどこでも確認されていない。** 依存関係もログインもこれを読まないので、無効化された
+  アカウントも動き続け、誰かを無効化するエンドポイントもない。2026-12-08 に発見。修正: フェーズ 0.2（無効な
+  ユーザーは 401、ログイン不可）、無効化そのものはフェーズ 3。
+- [ ] **43. どのマネージャーでも、どのチケットでも読める。** `GET /tickets/{id}`（`app/router/events/ticket.py`）は
+  `admin` と `manager` をすべて通し、所有者の確認はファンにしかしないので、どの事務所のマネージャーでも他の事務所の
+  チケットを、持ち主の `user_id` も含めて読める。フロントエンドは呼んでいない。2026-12-08 に RBAC のプランを
+  レビューしていて発見。修正: `plans/rbac-redesign_JP.md` のフェーズ 0.5（管理者かチケットの持ち主。後でチケットの
+  事務所に対する `buyer.read`）。
 - [x] **29. `manager-*-page` の読み取りに認証もサーバー側の事務所スコープもない。**
   `GET /concerts/manager-events-page`、`/groups/manager-groups-page`、`/idols/manager-idols-page`、
   `/idols/manager-idol-form-page`、`/products/manager-products-page`、`/products/manager-product-form-page` は認証の
