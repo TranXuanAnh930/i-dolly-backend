@@ -150,6 +150,7 @@ scheduler process.
 | `PAYPAL_WEBHOOK_ID` | the webhook's id from the PayPal dashboard | used to verify `POST /payment/paypal/webhook` signatures |
 | `CORS_ORIGINS` | your frontend's real origin(s), comma-separated | e.g. `https://your-frontend.vercel.app` |
 | `LOG_LEVEL` | omit (`INFO`) | the app's own log level; `DEBUG`, `INFO`, `WARNING` or `ERROR`. Set it on the worker too if you change it |
+| `MAX_CONCURRENT_REQUESTS` | omit (`32`) | requests worked on at once; keep it below FastAPI's 40 worker threads or a burst can stall the API (`docs/bugs.md` #38). `REQUEST_QUEUE_TIMEOUT_SECONDS` (`10`) is how long the rest wait before a 503 `server_busy` |
 | `TRUSTED_PROXY_HOPS` | the measured number of proxy hops (see below) | default `0` ignores `X-Forwarded-For`, which behind Render puts every visitor in one rate-limit bucket |
 | `STORAGE_BACKEND` | `s3` | per the chosen option in §3 |
 | `S3_BUCKET_NAME` / `S3_REGION` / `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | from §3 | |

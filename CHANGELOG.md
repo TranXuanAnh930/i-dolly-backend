@@ -15,6 +15,9 @@ Dates are the release commit dates (JST). Bug numbers refer to `docs/bugs.md`.
 
 ## Unreleased
 
+- **Fixed — a burst of requests no longer stalls the API (#38).** At most
+  `MAX_CONCURRENT_REQUESTS` (32) requests are worked on at once; the rest queue, and after 10 s get
+  503 `server_busy`. 400 simultaneous buyers now all succeed instead of the API freezing with 500s.
 - **Added — the load-test tool (`benchmark/`) is finished:** rate-limit, cached-read and
   checkout-contention scenarios with pass/fail checks, a seed/check script, and `run_local.sh`
   against a throwaway stack. It found #38: about 50 simultaneous authenticated requests stall the

@@ -44,6 +44,11 @@ class Settings(BaseSettings):
     # entry the client wrote; too low puts every visitor in the proxy's bucket. Measure it per host
     # (docs/deployment.md).
     TRUSTED_PROXY_HOPS: int = 0
+    # Requests worked on at once (app/middleware/concurrency_limit.py). Must stay below FastAPI's
+    # worker-thread count (40) or a burst can deadlock the threads against the DB pool (bugs.md #38).
+    MAX_CONCURRENT_REQUESTS: int = 32
+    # How long a request may wait for a slot before it gets 503 server_busy.
+    REQUEST_QUEUE_TIMEOUT_SECONDS: float = 10.0
 
     # Comma-separated origins allowed by CORS, e.g. "https://app.example.com,https://staging.example.com".
     CORS_ORIGINS: str = "http://localhost:8080"

@@ -62,6 +62,7 @@ additionally 403 when a manager acts outside their own company's resources (note
 | `not_found` | 404 | The requested resource doesn't exist (or isn't the caller's) |
 | `validation_error` | 422 | Request body/query/path failed validation |
 | `rate_limited` | 429 | Too many requests; `detail` says how many seconds to wait |
+| `server_busy` | 503 | Any route: the server queued the request for 10 s without a free slot (a traffic spike). Retry after `Retry-After` seconds |
 | `method_not_allowed` | 405 | Wrong HTTP method |
 | `internal_error` | 500 | Unexpected server error (logged server-side); safe to retry reads |
 | `invalid_image` | 400 | Image upload rejected: unsupported type, over 5 MB, or storage misconfigured |
