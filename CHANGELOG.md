@@ -15,6 +15,11 @@ Dates are the release commit dates (JST). Bug numbers refer to `docs/bugs.md`.
 
 ## Unreleased
 
+- **Added — unpaid lottery wins expire on a schedule.** Every `LOTTERY_SWEEP_INTERVAL_SECONDS`
+  (default 5 minutes) the worker expires wins past their payment deadline and gives the seat back,
+  instead of only when the fan came back. The worker now runs Celery Beat embedded (`--beat`);
+  keep it at one instance.
+- **Fixed — a late PayPal capture on a lottery win no longer leaves the payment `pending` (#37).**
 - **Fixed — three old migrations' downgrades left their enum types behind**, so downgrading past
   them and upgrading again failed (`e063e15e6210`, `cc69b18aa506`, `a8b378fe0c4f`). Upgrades are
   unchanged.

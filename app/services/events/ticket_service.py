@@ -41,6 +41,7 @@ from app.schema.events.ticket_type import SaleMethod
 from app.schema.identity import UserRole
 from app.schema.marketplace import PaymentGateway, PaymentStatus
 from app.schema.shared import NotificationType
+from app.services.events.lottery_expiry_service import LotteryExpiryService
 from app.services.marketplace.payment_service import PaymentService
 from app.services.shared.notification_service import NotificationService
 from app.utils.email_dispatch import dispatch_email
@@ -212,10 +213,10 @@ class TicketService:
         if ticket_type.sale_method == SaleMethod.direct or ticket.status != TicketStatus.pending_payment:
             raise TicketNotPayableError("This ticket isn't a payable lottery win")
 
-        if ticket.payment_deadline_at and ticket.payment_deadline_at < datetime.now(timezone.utc):
-            # Past the deadline: expire the ticket and release its seat.
-            ticket.status = TicketStatus.expired
-            ticket_type.sold_quantity -= 1
+        if LotteryExpiryService.is_past_deadline(ticket):
+            # Past the deadline: expire the ticket and release its seat. A pending PayPal payment
+            # from an earlier attempt is ended by the scheduled sweep.
+            LotteryExpiryService.expire_win(ticket, ticket_type)
             commit_or_raise(db)
             CacheInvalidation.delete_cached_concert_detail(ticket_type.concert_id)
             raise TicketNotPayableError("The payment deadline for this ticket has passed", code="payment_deadline_passed")
