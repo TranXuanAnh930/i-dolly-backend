@@ -2,9 +2,10 @@
 
 English | [日本語](rbac-redesign_JP.md)
 
-**Status:** proposed, v2 (2026-12-08). Nothing below is built yet. v2 records the product
-decisions (§2.1) and the fixes from reviewing v1 against the code (§9). Phase 0 fixes five bugs
-found while surveying (`bugs.md` #39–#43) and can ship on its own, before the redesign.
+**Status:** v3 (2026-12-08). Phase 0 is built on `fix/rbac-phase-0` (`project_status.md` §4 item
+73); nothing else is built yet. v2 recorded the product decisions (§2.1) and the fixes from reviewing v1 against the code; v3
+adds what a second review found while starting phase 0 (§9, items 14–16). Phase 0 fixes five bugs
+found while surveying (`bugs.md` #39–#43) and ships on its own, before the redesign.
 
 Covers both repositories: this backend and `i-dolly-frontend` (Vue 3 + Pinia).
 
@@ -17,7 +18,8 @@ Three roles live in one column, `users.role` (`fan` / `manager` / `admin`), plus
 ### 1.1 Verified problems
 
 Each was checked against `develop` at `81a1172`: #39 by running it against Postgres, the others by
-reading the code and the foreign keys.
+reading the code and the foreign keys. Building phase 0 then corrected #40 (item 2), which v1–v3
+had described as a cascade.
 
 1. **A manager whose company is deleted sees every company's orders and products** (`bugs.md`
    #39). `users.company_id` is `ON DELETE SET NULL`, the role stays `manager`, and
@@ -25,12 +27,12 @@ reading the code and the foreign keys.
    `app/router/marketplace/order.py` turn a manager's `None` into the admin meaning of `None`,
    "every company". A probe test showed company B's order and album hidden from company A's manager
    before company A was deleted and visible afterwards, fan order data included.
-2. **Deleting a company deletes paid tickets and payments** (#40). `concerts.company_id` cascades,
-   then `ticket_types` → `tickets` → `payments`. Album/merch details are set to `NULL`, so the
-   company's products become ownerless.
+2. **Deleting a company fails with 500, or orphans its managers** (#40). The ORM delete nulls the
+   children's `company_id` instead of letting the database cascade: a 500 for concerts, idols and
+   groups (`NOT NULL`), orphaned managers for the rest (#39). The foreign keys would cascade
+   through concerts to tickets and payments, but only for a delete that bypasses the ORM.
 3. **Any manager can change an ownerless product** (#41). `ProductService._manager_scope_violation`
-   returns "no violation" when a product has no owning company. After #40 that covers a deleted
-   company's whole catalogue.
+   returns "no violation" when a product has no owning company.
 4. **`users.is_active` is never checked** (#42), and nothing deactivates anyone.
 5. **Any manager can read any ticket** (#43). `GET /tickets/{id}` lets every `admin` or `manager`
    through without a company check (`app/router/events/ticket.py`). The frontend doesn't call it,
@@ -104,9 +106,9 @@ Admins have no company: they act on any company, choosing it explicitly.
 
 ### 3.2 Schema: two columns on `users`, not a new table
 
-One company per user makes a memberships table pure overhead: an extra join on every request
-(the auth path already holds a pooled connection too long, `bugs.md` #38), a backfill, and a later
-migration to drop `users.company_id`. Instead:
+One company per user makes a memberships table pure overhead: an extra query or join on every
+request (the auth path is where the pool ran out under load, `bugs.md` #38), a backfill, and a
+later migration to drop `users.company_id`. Instead:
 
 - `users.company_role company_role_enum NULL` (new).
 - `users.company_id` stays, its foreign key becomes `ON DELETE RESTRICT`: a company with members
@@ -286,8 +288,8 @@ edit. Read by `platform.users` (everything) and `audit.read` (own company).
 |---|---|---|
 | 0.1 | `require_manager_or_admin` rejects a manager with `company_id is None` (403 `no_company`), so `_scoped_company_id` and the `order.py` copy never see a manager's `None` | the §1.1 probe as an integration test: a deleted company's manager gets 403 on every manager page |
 | 0.2 | `_user_from_token` returns `None` for an inactive user; login and refresh refuse one | inactive user: 401 on `/profile/me`, login and refresh refused |
-| 0.3 | `ManagementCompanyService.delete_company` refuses a company with concerts, products or managers (409 `company_not_empty`) | delete with a paid ticket under it → 409, ticket and payment still there |
-| 0.4 | ownerless products become platform-owned: managers may still list them, but only admins change them, see their orders or ship them; `bulk_products` becomes admin-only | manager update/delete/activate → 403; the two ownerless-order tests (§1.2 item 8) are rewritten to the new rule, as an intended change |
+| 0.3 | `ManagementCompanyService.delete_company` refuses a company with concerts, idols, groups or managers (409 `company_not_empty`); its products belong to its idols and groups, so they need no check of their own | delete with a paid ticket under it → 409, ticket and payment still there |
+| 0.4 | ownerless products become platform-owned: only admins change them, attach an album/merch detail to them, see their orders or ship them; the manager console pages leave them out (the public store still lists them); `bulk_products` becomes admin-only | manager update/delete/activate/image/detail-attach → 403; ownerless products absent from the manager pages; the two ownerless-order tests (§1.2 item 8) rewritten to the new rule, as an intended change |
 | 0.5 | `GET /tickets/{id}`: admin or the ticket's owner only (the frontend doesn't use it; phase 1 opens it to `buyer.read` on the ticket's company) | another company's manager → 403 |
 
 Docs: #39–#43 fixed in `bugs.md`, one `project_status.md` §4 item, `database-design.md` §4 for the
@@ -443,11 +445,8 @@ phase passes CI (migrations plus the full suite against Postgres) before merging
 
 ## 8. Open questions
 
-The four from v1 are answered in §2.1. Two smaller ones remain:
-
-1. May an owner invite another `owner`, or only `editor` / `viewer` (admins can always name
-   owners)? This plan allows it.
-2. Invitation lifetime: 7 days is a guess.
+None. The four from v1 are answered in §2.1; the two from v2 were answered on 2026-12-08: an owner
+may invite another `owner`, and invitations last 7 days.
 
 ## 9. Review of v1 (what changed and why)
 
@@ -468,11 +467,14 @@ Reviewing v1 against the code turned up the following; each is fixed in the sect
 | 11 | `sales.read` was held by exactly the same roles as `console.read` | Merged |
 | 12 | Merging the two consoles was in the critical path although no RBAC goal needs it | Optional, last (F5) |
 | 13 | "Owner creates staff accounts directly" is replaced by decision 4 | Invitations (§3.7, phase 3, F2) |
+| 14 | (v3) `POST /album_details/add` and `/merch_details/add` check only the attached idol's company, not who owns the product, so a manager could claim an ownerless product by attaching their own idol | Attaching a detail requires being allowed to change the product (phase 0.4) |
+| 15 | (v3) Phase 0.4 kept ownerless products in the manager pages, where every edit button would answer 403 | The manager pages leave them out (phase 0.4) |
+| 16 | (v3) The ship rule counts an ownerless product as every company's, so any manager could ship such an order | Only the product's own company, or an admin (phase 0.4) |
 
 ## Related
 
-- `bugs.md` #39–#43 (phase 0), #20 (hashed tokens, reused for invitations), #38 (why the auth path
-  should stay one query).
+- `bugs.md` #39–#43 (phase 0), #20 (hashed tokens, reused for invitations), #38 (the auth path
+  under load; why it should stay one query).
 - `database-design.md` §4 (current role table), §4.1 (fan-only purchasing), §10 (the
   `domain_events` pattern the audit log follows).
 - `architecture.md` §2 (router/service split, exceptions), §4 (migration conventions).
