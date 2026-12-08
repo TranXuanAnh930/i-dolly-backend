@@ -305,6 +305,28 @@ still hold. That pass corrected line references, added the **Review** notes belo
   auth and handler in one thread (async route + one `run_in_threadpool` block), plus admission
   control (`uvicorn --limit-concurrency` below threads + pool) so a spike gets a fast 503 instead
   of a 10 s stall. Reproduce: `benchmark/run_local.sh 100 1000 50 5`.
+- [ ] **39. A manager whose company is deleted sees every company's orders and products.**
+  `users.company_id` is `ON DELETE SET NULL` and the role stays `manager`. `_scoped_company_id`
+  (`app/router/marketplace/products.py`) and its copy in `app/router/marketplace/order.py` pass the
+  manager's `None` on, and `None` there means "every company" (the admin meaning). Reproduced
+  2026-12-08 with an integration probe: company B's order and album are hidden from company A's
+  manager until company A is deleted, then both show on `/order/manager-orders-page` and
+  `/products/manager-products-page`, fan order data included. Fix: phase 0.1 of
+  `plans/rbac-redesign.md` (a manager without a company gets 403 `no_company`).
+- [ ] **40. Deleting a management company deletes paid tickets and payments.**
+  `DELETE /management_companies/delete/{id}` is a hard delete. `concerts.company_id` cascades to
+  `ticket_types` → `tickets` → `payments`, and album/merch details are set to `NULL`, turning the
+  company's products ownerless (#41). Found 2026-12-08 tracing the foreign keys for the RBAC
+  redesign. Fix: phase 0.3 (refuse a non-empty company, 409 `company_not_empty`), then
+  `concerts.company_id ON DELETE RESTRICT` and company soft deactivation (phase 2).
+- [ ] **41. Any manager can change an ownerless product.**
+  `ProductService._manager_scope_violation` returns "no violation" when a product's detail row
+  has no idol or group, so a manager of any company may update, deactivate or delete it. After
+  #40 that covers a deleted company's whole catalogue. Found 2026-12-08. Fix: phase 0.4
+  (ownerless products are platform-owned: managers read them, only admins change them).
+- [ ] **42. `users.is_active` is never checked.** No dependency or login path reads it, so a
+  deactivated account keeps working, and no endpoint deactivates anyone. Found 2026-12-08. Fix:
+  phase 0.2 (inactive users get 401 and cannot log in), deactivation itself in phase 3.
 - [x] **29. `manager-*-page` reads have no auth and no server-side company scoping.**
   `GET /concerts/manager-events-page`, `/groups/manager-groups-page`,
   `/idols/manager-idols-page`, `/idols/manager-idol-form-page`,
