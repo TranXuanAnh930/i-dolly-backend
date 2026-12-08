@@ -278,6 +278,12 @@ The `FOR UPDATE` locking in checkout and the lottery draw is what keeps that saf
   `MAX_CONCURRENT_REQUESTS`, below FastAPI's worker-thread count: the sync dependencies keep a
   pooled connection across thread hops, and more requests than threads in flight can deadlock the
   threads against the pool (`docs/bugs.md` #38). The rest queue, then get 503 `server_busy`.
+- **Analytics pipeline (`app/services/analytics/`)** — services record business events into the
+  `domain_events` outbox in the same transaction as the change (`DomainEvents.*`); the worker's
+  `app.tasks.analytics.run_etl` applies them exactly once to the `analytics.fact_*` tables
+  (`AnalyticsEtl`); `GET /analytics/concerts/{id}` reads only the facts. New code that should be
+  counted adds an event where the change commits, never a job that scans OLTP tables.
+  (`docs/project_status.md` §4 item 71.)
 
 ## 4. Running locally
 
@@ -287,7 +293,8 @@ docker compose up --build
 # API docs: http://localhost:8000/docs
 ```
 
-`docker compose up` also starts a `worker` service (`celery -A app.celery_app worker`). New
+`docker compose up` also starts a `worker` service (`/start-worker.sh`: `celery -A app.celery_app
+worker --beat`, so it also runs the periodic jobs in `celery_app`'s `beat_schedule`). New
 tables/columns always go through an Alembic migration, never `Base.metadata.create_all()`. Enum
 types use an atomic idempotent `DO $$ BEGIN CREATE TYPE ... EXCEPTION WHEN duplicate_object THEN
 NULL; END $$;` block rather than `Enum.create(bind, checkfirst=True)`, which isn't

@@ -1286,3 +1286,15 @@ form. Nothing is saved. Logged-in users are rate-limited per account, guests per
 - Can take several seconds. Show a loading state and let the user skip straight to submitting.
 - UI: contact page, between typing the question and the submit button. Label the answer as
   AI-generated.
+
+## 9. Analytics (manager/admin)
+
+### `GET /analytics/concerts/{concert_id}` 🔒 manager (own company) / admin
+Sales and lottery funnel for one concert, read from the analytics facts. Numbers lag real
+purchases by up to one ETL interval (60 s by default).
+- Response (`ConcertAnalyticsRead`): `concert_id`, `tickets_sold`, `revenue` (yen, tax included),
+  `by_day` (`[{day, sale_method, tickets_sold, revenue}]`, days in Japan time), `lottery`
+  (`{entries, wins, losses, paid_wins, win_rate, payment_rate}`; the rates are `null` until there
+  is something to divide by)
+- Errors: `403` (a fan, or a manager of another company), `404` (unknown concert), `429` (30/min)
+- UI: manager event page, sales/analytics tab

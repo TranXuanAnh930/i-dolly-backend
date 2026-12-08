@@ -279,7 +279,7 @@ still hold. That pass corrected line references, added the **Review** notes belo
   `httpx.HTTPError` escape. **FIXED for order creation** (`project_status.md` §4 item 61): it is a
   502 `payment_gateway_unavailable`, with nothing created. The capture and webhook half is folded
   into #8, since what to answer there depends on reconciliation. Found 2026-11-17.
-- [ ] **37. A lottery win paid through PayPal past its deadline leaves the payment `pending`.**
+- [x] **37. A lottery win paid through PayPal past its deadline leaves the payment `pending`.**
   `finalize_paypal_payment` expires the ticket and releases its seat when the capture arrives
   after `payment_deadline_at`, but returns without touching the payment, which stays `pending`
   (`is_paid = false`) for an expired ticket forever. No money moves (nothing is captured), so
@@ -287,6 +287,8 @@ still hold. That pass corrected line references, added the **Review** notes belo
   for a ticket that is gone. Fix: end the payment as `cancelled` (or `failed`) in the same commit,
   like `_fail_uncapturable_payment`. Found 2026-12-08 while adding
   `test_a_paypal_capture_after_the_deadline_expires_the_ticket_without_capturing`.
+  **FIXED** (`project_status.md` §4 item 69): the late capture ends the payment as `cancelled`,
+  and the scheduled sweep cancels any pending payment left on an expired ticket.
 - [x] **38. ~50 simultaneous authenticated requests stall the whole API for 10 s or more.**
   Found with `benchmark/` (2026-12-08): up to 40 fans buying one tier at once, every purchase
   answers in under 300 ms; at 100, 80 answer 500 after 10 or 20 s and the rest time out, and for
@@ -346,7 +348,7 @@ still hold. That pass corrected line references, added the **Review** notes belo
 
 Fixed so far: #1, #2, #3, #4, #5, #6 (mitigated), #7, #9, #10, #11, #12, #13, #14 (mitigated), #15,
 #16, #17, #18, #19, #20, #21, #22, #23, #25, #26, #27, #28, #29, #31, #32, #33, #34, #35, #36
-(checkout; the capture half is in #8), #38, and nine code smells.
+(checkout; the capture half is in #8), #37, #38, and nine code smells.
 
 1. ~~Quick wins: #10, #15, #16, #17~~ (done).
 2. ~~New quick wins: #26 require `confirmed` before shipping; #14 remove or disable the cancel

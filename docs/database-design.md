@@ -748,7 +748,8 @@ was lost (or vice versa):
 opposed to the one fired at draw time above) would need a periodic scan — a Celery Beat/cron job —
 which this phase is explicitly skipping (`docs/project_status.md` §5); the single at-draw-time
 `lottery_payment_reminder` is what "remind the fan to pay" means here for now, not a recurring
-nag. Revisit if a real deadline-proximity reminder becomes worth the scheduler infra it needs.
+nag. The scheduler now exists (Celery Beat embedded in the worker, for the expiry sweep in §5.2),
+so a deadline-proximity reminder would be one more `beat_schedule` entry; still not built.
 
 Migration `df79d71c6a2c` (table) chained onto `10f9dfa05636`, plus `a3f7c9e2b6d4` (adds the
 `password_reset` enum value) chained onto `f8a3c1d9e4b2`, have now **run against a live Postgres
@@ -1024,7 +1025,7 @@ sequenceDiagram
     Fan->>API: Pay for the won ticket (before payment_deadline_at) — the FIRST money that changes hands in this whole flow
     API->>DB: Create Payment row (existing Payment model/gateway logic, reused), tickets.status=paid, issued_code generated
 
-    Note over Job: Sweep job for expired unpaid tickets
+    Note over Job: Sweep job for expired unpaid tickets (app.tasks.maintenance, project_status.md §4 item 69)
     Job->>DB: tickets.status=expired, ticket_types.sold_quantity -= 1 (slot released — optionally re-drawn from the lost pool)
 ```
 
@@ -1356,3 +1357,20 @@ corresponding service functions; both raise `NotFoundError`/`ForbiddenError`
 **Verification**: same static-analysis substitute as §8 — `py_compile` across `app/`, `main.py`,
 and `alembic/` passes clean; the AST-based FK/relationship and import-resolution checks found no
 issues.
+
+## 10. Analytics schema (outbox → facts)
+
+`domain_events` (public schema) is the outbox: `id` (identity, processing order), `event_type`,
+`aggregate_id`, `payload` (JSONB, everything the facts need), `occurred_at`, `processed_at` (set by
+the ETL in the same transaction that applies the event; partial index on the unprocessed rows).
+The `analytics` schema holds pre-aggregated counters, written only by the ETL and keyed by the
+dimensions reports group by; days are Asia/Tokyo:
+
+| Table | Key | Measures |
+|---|---|---|
+| `fact_sales_by_concert` | concert_id, day, sale_method | tickets_sold, revenue |
+| `fact_lottery_conversion` | concert_id | entries, wins, losses, paid_wins |
+| `fact_fan_activity` | user_id, day | tickets_bought, lottery_entries, orders, spend |
+
+No foreign keys into the OLTP tables: facts must survive OLTP deletes and are rebuilt from the
+outbox (`AnalyticsEtl.rebuild`), not joined to live rows. See `project_status.md` §4 item 71.

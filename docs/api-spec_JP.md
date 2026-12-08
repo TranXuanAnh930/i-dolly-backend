@@ -1238,3 +1238,14 @@ WebSocket／SSE のレイヤーは存在しない — これはショートポ�
   `answerable: false` と同じように扱うこと。
 - 数秒かかることがある。読み込み中の状態を表示し、ユーザーがそのまま送信に進めるようにすること。
 - UI: お問い合わせページで、質問の入力と送信ボタンの間。回答が AI によって生成されたものであることを表示すること。
+
+## 9. 分析（マネージャー／管理者）
+
+### `GET /analytics/concerts/{concert_id}` 🔒 manager（自分の事務所）/ admin
+1 つの公演の売上と抽選のファネルを、分析のファクトから読む。数字は実際の購入から最大で ETL の 1 間隔（デフォルト 60 秒）
+遅れる。
+- レスポンス（`ConcertAnalyticsRead`）: `concert_id`、`tickets_sold`、`revenue`（円、税込み）、`by_day`
+  （`[{day, sale_method, tickets_sold, revenue}]`、日付は日本時間）、`lottery`
+  （`{entries, wins, losses, paid_wins, win_rate, payment_rate}`。率は割るものができるまで `null`）
+- エラー: `403`（ファン、または他の事務所のマネージャー）、`404`（未知の公演）、`429`（毎分 30）
+- UI: マネージャーのイベントページ、売上／分析のタブ

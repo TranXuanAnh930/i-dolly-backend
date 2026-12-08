@@ -170,11 +170,12 @@ the original migration) since `ALTER TABLE ... RENAME TO` doesn't touch constrai
   every draw; `LOTTERY_WON`/`LOTTERY_LOST` were removed from `EmailTemplate` since nothing
   references them anymore.
 - **Celery worker** (`app/celery_app.py`, `app/tasks/`): broker + result backend on the same
-  Redis instance, a separate DB index from the cache/rate-limiter. Two task modules:
-  `app.tasks.lottery.draw_lottery` (manager-triggered, §8) and `app.tasks.email.send_email` (every
-  email dispatch above). No Celery Beat / scheduler is used or planned for this phase — every
-  producer fires inline; a periodic job (payment-deadline reminders, an ETL sweep) stays open, see
-  §5.
+  Redis instance, a separate DB index from the cache/rate-limiter. Four task modules:
+  `app.tasks.lottery.draw_lottery` (manager-triggered, §8), `app.tasks.email.send_email` (every
+  email dispatch above), and two periodic jobs run by Celery Beat embedded in the worker:
+  `app.tasks.maintenance.expire_unpaid_lottery_wins` (§4 item 69) and `app.tasks.analytics.run_etl`
+  (§4 item 71). Notification producers still fire inline; payment-deadline reminders stay open,
+  see §5.
 - **12 DB triggers / 8 trigger functions** enforcing the money/fairness invariants
   `database-design.md` §4 lists (fan-only purchasing, the anti-resale cap, concert
   ticket-capacity, the lottery entry cap, the preference-required check, the lottery
@@ -1506,6 +1507,35 @@ newly introduced.
       now drop them; upgrades are unchanged.
     - Verified: 702 unit and 468 integration tests pass, ruff clean.
 
+69. **Expired unpaid lottery wins give their seat back on a schedule** (`bugs.md` #37 too).
+    - A lottery winner who never paid kept the seat forever: it was only released when the fan
+      came back after `payment_deadline_at` (`checkout_won_ticket`) or a PayPal capture arrived
+      late (`finalize_paypal_payment`).
+    - `LotteryExpiryService` (`app/services/events/lottery_expiry_service.py`): `expire_win` is
+      the one place a win is expired (ticket `expired`, `sold_quantity - 1`), now used by both lazy
+      paths and by `sweep`. The sweep picks overdue `pending_payment` lottery tickets, then for
+      each one locks in the order every payment path uses (payment -> ticket -> ticket_type) with
+      `SKIP LOCKED`, re-checks the ticket under the lock, expires it, cancels its pending payments
+      and commits, one ticket per transaction. A ticket whose payment another transaction holds
+      (a capture in progress) is skipped and picked up on the next run. A second pass cancels
+      pending payments left on already-expired tickets (the mock-gateway late path doesn't end
+      them). Concert caches are cleared best-effort afterwards.
+    - `bugs.md` #37: a late PayPal capture now also ends its payment as `cancelled`.
+    - Scheduling: `app.tasks.maintenance.expire_unpaid_lottery_wins`, in `celery_app`'s
+      `beat_schedule` every `LOTTERY_SWEEP_INTERVAL_SECONDS` (default 300). The worker runs Beat
+      embedded (`celery worker --beat`, `Dockerfile`'s `/start-worker.sh`), so no new service is
+      needed. Run only one worker with `--beat`; a second scheduler would only run the sweep twice,
+      which is harmless.
+    - **Tests:** `tests/integration/events/test_lottery_expiry_sweep.py` (15): expiry and seat
+      release, running twice, wins not due / without a deadline / paid / direct-sale left alone,
+      the lazy check after the sweep, pending PayPal payments cancelled, leftovers from the late
+      mock path, a ticket whose payment is locked skipped then expired, the re-check under the
+      lock (expired or paid meanwhile), a race of sweeps and late payments, the task and the Beat
+      entry. Removing the #37 fix, `SKIP LOCKED` or the re-check each fails a test.
+    - Verified: 702 unit and 483 integration tests pass, ruff clean.
+    - **Not done:** re-drawing a released seat from the lost entries (`database-design.md` §5.2,
+      "optionally"); the abandoned direct-sale PayPal checkout sweep from the roadmap.
+
 70. **The load-test tool is finished, and found a stall under load** (`bugs.md` #38).
     - `benchmark/bench.py` (scaffolded with TODOs since items 45–46) now has its scenarios:
       `rate_limit` (one fresh client IP must get exactly the 30/min budget), `cached_reads` (events
@@ -1528,6 +1558,39 @@ newly introduced.
     - Verified: 723 unit tests pass, ruff clean; the scenarios ran end to end with
       `run_local.sh 40 25 50 10` (all checks passed) and `run_local.sh 200 25 50 15` (contention
       fails as described in #38).
+
+71. **Analytics pipeline: an outbox, an exactly-once ETL and fact tables** (the ETL goal in §5).
+    - **Outbox:** `domain_events` (migration `b7d1f5a9c3e2`) gets one row per business event, added
+      to the same session as the change by `app/services/analytics/domain_events.py`, so it
+      commits with it or not at all: `ticket.paid` (the four payment-success paths in
+      `PaymentService`), `order.confirmed`, `lottery.entry_created` (`_stage_entry`) and
+      `lottery.entry_decided` (the draw). Payloads carry what the facts need, so the ETL never reads
+      OLTP rows that may have changed since.
+    - **Facts:** schema `analytics` (migration `c9e3a7b1d5f4`) with `fact_sales_by_concert`
+      (concert, Japan day, sale method → tickets, revenue), `fact_lottery_conversion` (concert →
+      entries, wins, losses, paid wins) and `fact_fan_activity` (fan, Japan day → tickets, entries,
+      orders, spend). No foreign keys to OLTP tables: facts are rebuilt from the outbox.
+    - **ETL:** `AnalyticsEtl.run` claims a batch of unprocessed events (`FOR UPDATE SKIP LOCKED`),
+      UPSERTs each one's contribution, and marks them processed in the same transaction, so an
+      event counts exactly once even with concurrent runs or a crash halfway. `rebuild` truncates
+      the facts and replays the whole outbox. `app.tasks.analytics.run_etl` runs every
+      `ANALYTICS_ETL_INTERVAL_SECONDS` (60) on the worker's embedded Beat (item 69).
+    - **Read side:** `GET /analytics/concerts/{concert_id}` (manager of the concert's company or
+      admin): tickets sold, revenue, per day and sale method, and the lottery funnel with win and
+      payment rates. Reads only the facts; numbers lag by up to one ETL interval.
+    - **Tests:** `tests/integration/test_analytics.py` (20): exactly one event with its payload
+      from every place a sale is recorded (a mock ticket, a PayPal capture of a direct ticket and of
+      a lottery win, a mock order, a PayPal order capture; a repeated capture adds none), none for a
+      declined payment or capture, none for a capture after a lottery deadline, none when the
+      transaction rolls back, entry and draw
+      events, the ETL arithmetic, Japan-day bucketing, re-runs, 4 concurrent runs over 300 events,
+      a failure mid-batch leaving no partial facts, rebuild, unknown event types, the endpoint's
+      scoping, the Beat entry. Claiming without the row lock double-counts and UTC days fail the
+      tests. The migration round trip (item 68) covers both new migrations.
+    - Verified: 702 unit and 503 integration tests pass, ruff clean. Removing any one of the five
+      event writes in `PaymentService` fails a test.
+    - **Not done:** history from before the outbox (no backfill from OLTP rows), refunds and
+      cancellations after payment (no such events yet), merch sales per product, a dashboard.
 
 72. **A burst of requests no longer stalls the API** (`bugs.md` #38).
     - Every route and dependency is synchronous, so FastAPI runs each as a separate hop on its 40
@@ -1552,7 +1615,7 @@ newly introduced.
       served, a long wait gets 503 with its code and `Retry-After`, exempt paths skip the queue, a
       failing request gives its slot back, non-HTTP traffic passes through, and the app is wired
       with a cap below the thread count.
-    - Verified: 731 unit and 468 integration tests pass, ruff clean.
+    - Verified: 731 unit and 503 integration tests pass, ruff clean (with items 69–71 merged).
 
 ## 5. Deliberately deferred — next phase, not forgotten
 
@@ -1589,7 +1652,7 @@ newly introduced.
   inserts its own tickets and doesn't go through it.
 - ~~**The draw job's actual runtime**~~ — **DONE**: manager-triggered, not a Celery Beat
   schedule. The trigger endpoint enqueues a Celery task that runs the draw (§8).
-- **No sweep job for expired unpaid lottery-won tickets** — designed in `database-design.md`
+- ~~**No sweep job for expired unpaid lottery-won tickets**~~ — **DONE** (§4 item 69). Designed in `database-design.md`
   §5.2's sequence diagram, not built; the one place this is even lazily discovered today
   (`PaymentService.finalize_paypal_payment`) only covers one narrow path to it. Full writeup,
   including why it's explicitly out of scope for the new checkout/lottery-draw concurrency tests:
@@ -1597,8 +1660,8 @@ newly introduced.
 - **UI messaging** for "you can't apply to this lottery because you haven't ranked that tier yet"
   — the application is correctly rejected server-side; there's no client-facing nudge designed.
 - **`idols.real_name`** — deliberately left unmodeled.
-- **ETL / data pipeline** — the project brief's other major goal alongside architecture, not
-  started. Natural source events (ticket purchases, lottery entries + draw outcomes, payment
+- ~~**ETL / data pipeline**~~ — **DONE** as designed below (§4 item 71). The project brief's other major goal alongside architecture, not
+  started at the time. Natural source events (ticket purchases, lottery entries + draw outcomes, payment
   webhooks, shipment status changes) should probably feed an outbox/event table
   (`domain_events`: type, payload, occurred_at, processed flag) written in the same transaction
   as the business write, rather than a future job scraping OLTP tables or polling `updated_at`.
@@ -1815,7 +1878,7 @@ has the full context — that same test-writing pass is what caught a real overs
 checkout). Still open: a full multi-fan draw (more than the 3 candidates per tier that race test
 seeds) hasn't been exercised against a live Postgres.
 
-**Known limitation — no sweep job for expired unpaid tickets** (`database-design.md` §5.2's
+**Known limitation — no sweep job for expired unpaid tickets** (resolved: §4 item 69) (`database-design.md` §5.2's
 sequence diagram, "Sweep job for expired unpaid tickets"): a fan who wins the lottery but never
 pays before `tickets.payment_deadline_at` should have that slot released
 (`tickets.status='expired'`, `ticket_types.sold_quantity -= 1`, optionally re-drawn from the lost
