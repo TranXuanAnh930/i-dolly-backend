@@ -25,6 +25,10 @@ Dates are the release commit dates (JST). Bug numbers refer to `docs/bugs.md`.
   instead of only when the fan came back. The worker now runs Celery Beat embedded (`--beat`);
   keep it at one instance.
 - **Fixed — a late PayPal capture on a lottery win no longer leaves the payment `pending` (#37).**
+- **Added — the load-test tool (`benchmark/`) is finished:** rate-limit, cached-read and
+  checkout-contention scenarios with pass/fail checks, a seed/check script, and `run_local.sh`
+  against a throwaway stack. It found #38: about 50 simultaneous authenticated requests stall the
+  API for 10 s or more (not fixed yet).
 - **Fixed — three old migrations' downgrades left their enum types behind**, so downgrading past
   them and upgrading again failed (`e063e15e6210`, `cc69b18aa506`, `a8b378fe0c4f`). Upgrades are
   unchanged.

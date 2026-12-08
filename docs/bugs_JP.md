@@ -263,6 +263,19 @@
   ときに発見。
   **修正済み**（`project_status_JP.md` §4 項目 69）: 遅れたキャプチャは決済を `cancelled` で終わらせ、定期的なスイープが
   期限切れのチケットに残った pending の決済をキャンセルする。
+- [ ] **38. 約 50 件の認証済みリクエストが同時に来ると、API 全体が 10 秒以上止まる。** `benchmark/` で発見
+  （2026-12-08）: 1 つの券種を同時に買うファンが 40 人までなら、すべての購入が 300 ms 未満で応答する。100 人では 80 件が
+  10 秒または 20 秒後に 500 を返し、残りはタイムアウトし、その間は他のリクエストもすべて待たされる。停止中、プールの
+  接続はすべて `idle in transaction` で、最後の文は認証の依存関係の `SELECT users`。リクエストは FastAPI のワーカー
+  スレッドの 1 つで認証し（`get_current_user` / `get_db`、同期）、セッションはその接続を保ったままにし、同期のルート
+  ハンドラーは 2 つ目のワーカースレッドを必要とする。処理中のリクエストがスレッド（40）+ プールの接続（5 + 5 の
+  オーバーフロー）に達すると、すべてのスレッドが、スレッドを待つリクエストが持つ接続を待つ。`pool_timeout`（10 秒）が
+  `QueuePool limit ... reached` を出すまで何も進まない -> 500。プールを 50 にしても閾値が動くだけだった（100 件中 40 件が
+  失敗）。データは正しい: 売り過ぎはなく、データベースは整合している。選択肢: ハンドラーの前に認証の依存関係の
+  トランザクションを終える（ユーザーを読み込んでから `commit()` して接続をプールに返す。`expire_on_commit` に注意）、
+  または認証とハンドラーを 1 つのスレッドで実行する（async のルート + 1 つの `run_in_threadpool`）。加えて流入制御
+  （スレッド + プールより小さい `uvicorn --limit-concurrency`）で、急増時に 10 秒の停止ではなく速い 503 を返す。
+  再現: `benchmark/run_local.sh 100 1000 50 5`。
 - [x] **29. `manager-*-page` の読み取りに認証もサーバー側の事務所スコープもない。**
   `GET /concerts/manager-events-page`、`/groups/manager-groups-page`、`/idols/manager-idols-page`、
   `/idols/manager-idol-form-page`、`/products/manager-products-page`、`/products/manager-product-form-page` は認証の
