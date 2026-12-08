@@ -1,7 +1,9 @@
+import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import anyio
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -11,6 +13,7 @@ from app.config.log_config import configure_logging
 from app.config.settings import settings
 from app.db.session import session as SessionLocal
 from app.exception.handlers import UnhandledErrorMiddleware, register_exception_handlers
+from app.middleware.concurrency_limit import ConcurrencyLimitMiddleware
 from app.router.analytics.analytics import router as analytics_router
 from app.router.events.concert import router as concert_router
 from app.router.events.direct_sale_campaign import router as direct_sale_campaign_router
@@ -41,10 +44,15 @@ from app.router.talent.position import router as position_router
 from app.services.identity.auth_service import AuthService
 
 configure_logging()
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    threads = anyio.to_thread.current_default_thread_limiter().total_tokens
+    if settings.MAX_CONCURRENT_REQUESTS >= threads:
+        logger.warning("MAX_CONCURRENT_REQUESTS=%d is not below the %d worker threads: a burst can stall the API "
+                       "(docs/bugs.md #38)", settings.MAX_CONCURRENT_REQUESTS, threads)
     # Startup: delete expired and revoked refresh tokens.
     db = SessionLocal()
     try:
@@ -58,6 +66,14 @@ register_exception_handlers(app)
 
 origins = [origin.strip() for origin in settings.CORS_ORIGINS.split(",") if origin.strip()]
 
+# Innermost: caps in-flight requests below the worker-thread count (docs/bugs.md #38). The health
+# check is exempt so a busy-but-healthy instance isn't restarted by the platform.
+app.add_middleware(
+    ConcurrencyLimitMiddleware,
+    limit=settings.MAX_CONCURRENT_REQUESTS,
+    queue_timeout=settings.REQUEST_QUEUE_TIMEOUT_SECONDS,
+    exempt_paths=frozenset({"/"}),
+)
 # Added before CORSMiddleware so CORS wraps it and unexpected 500s still carry CORS headers.
 app.add_middleware(UnhandledErrorMiddleware)
 app.add_middleware(

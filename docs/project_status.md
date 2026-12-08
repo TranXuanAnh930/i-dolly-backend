@@ -1592,6 +1592,31 @@ newly introduced.
     - **Not done:** history from before the outbox (no backfill from OLTP rows), refunds and
       cancellations after payment (no such events yet), merch sales per product, a dashboard.
 
+72. **A burst of requests no longer stalls the API** (`bugs.md` #38).
+    - Every route and dependency is synchronous, so FastAPI runs each as a separate hop on its 40
+      worker threads, and a request's session keeps its pooled connection across those hops. Once
+      threads + pool connections requests were in flight, every thread waited for a connection held
+      by a request waiting for a thread, until `pool_timeout` failed them with 500 after 10 s.
+    - `app/middleware/concurrency_limit.py` (`ConcurrencyLimitMiddleware`, innermost, so CORS and
+      the 500 handler still wrap it) caps in-flight requests at `MAX_CONCURRENT_REQUESTS` (32,
+      below the 40 threads). With fewer requests in flight than threads, a request holding a
+      connection always finds a free thread, so the deadlock can't form. The rest wait in an
+      `asyncio.Semaphore` holding no thread or connection; after `REQUEST_QUEUE_TIMEOUT_SECONDS`
+      (10) they get a fast 503 `server_busy` with `Retry-After: 1`. `/` (the health check) is
+      exempt. Startup warns if the cap isn't below the thread count.
+    - Measured with `benchmark/` (same machine as item 70): 100, 200 and 400 simultaneous buyers all
+      succeed (p99 0.67 s, 1.13 s, 1.90 s), 0 pool timeouts, 0 `server_busy`; before, 100 buyers
+      gave 80 × 500. With the cap switched off (`MAX_CONCURRENT_REQUESTS=1000`) the stall returns
+      exactly (80 × 500, 80 pool timeouts). Cached reads are unchanged (658 req/s, p99 308 ms), and
+      200 fans for 25 seats → exactly 25 bought, 175 `sold_out`.
+    - Not done, not needed at these numbers: ending the auth dependency's transaction before the
+      handler runs, so idle connections don't wait for threads at all.
+    - **Tests:** `tests/unit/test_concurrency_limit.py` (8): the cap holds and everyone queued is
+      served, a long wait gets 503 with its code and `Retry-After`, exempt paths skip the queue, a
+      failing request gives its slot back, non-HTTP traffic passes through, and the app is wired
+      with a cap below the thread count.
+    - Verified: 731 unit and 503 integration tests pass, ruff clean (with items 69–71 merged).
+
 ## 5. Deliberately deferred — next phase, not forgotten
 
 - ~~**Group/idol CRUD success-path integration coverage**~~ — **DONE**:

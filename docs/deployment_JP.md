@@ -141,6 +141,7 @@ Supabase、キャッシュ／レートリミッターは Render 自身の Redis 
 | `PAYPAL_WEBHOOK_ID` | PayPal のダッシュボードにある Webhook の ID | `POST /payment/paypal/webhook` の署名検証に使う |
 | `CORS_ORIGINS` | フロントエンドの実際のオリジン（カンマ区切り） | 例: `https://your-frontend.vercel.app` |
 | `LOG_LEVEL` | 省略（`INFO`） | アプリ自身のログレベル。`DEBUG`、`INFO`、`WARNING`、`ERROR` のいずれか。変える場合はワーカーにも設定する |
+| `MAX_CONCURRENT_REQUESTS` | 省略（`32`） | 同時に処理するリクエストの数。FastAPI の 40 個のワーカースレッドより少なく保つこと。そうしないと集中時に API が止まる（`docs/bugs_JP.md` #38）。`REQUEST_QUEUE_TIMEOUT_SECONDS`（`10`）は、残りが 503 `server_busy` を受け取るまで待つ時間 |
 | `TRUSTED_PROXY_HOPS` | 計測したプロキシのホップ数（下記を参照） | デフォルトの `0` は `X-Forwarded-For` を無視する。Render の背後では、すべての訪問者が 1 つのレート制限バケットに入る |
 | `STORAGE_BACKEND` | `s3` | §3 で選択したとおり |
 | `S3_BUCKET_NAME` / `S3_REGION` / `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | §3 から | |

@@ -15,6 +15,9 @@ Dates are the release commit dates (JST). Bug numbers refer to `docs/bugs.md`.
 
 ## Unreleased
 
+- **Fixed — a burst of requests no longer stalls the API (#38).** At most
+  `MAX_CONCURRENT_REQUESTS` (32) requests are worked on at once; the rest queue, and after 10 s get
+  503 `server_busy`. 400 simultaneous buyers now all succeed instead of the API freezing with 500s.
 - **Added — analytics pipeline.** Paid tickets and orders, lottery entries and draw outcomes are
   recorded in a `domain_events` outbox in the same transaction, applied exactly once by a worker
   ETL (every 60 s) to fact tables in a new `analytics` schema, and served by

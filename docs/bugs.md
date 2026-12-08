@@ -289,7 +289,7 @@ still hold. That pass corrected line references, added the **Review** notes belo
   `test_a_paypal_capture_after_the_deadline_expires_the_ticket_without_capturing`.
   **FIXED** (`project_status.md` §4 item 69): the late capture ends the payment as `cancelled`,
   and the scheduled sweep cancels any pending payment left on an expired ticket.
-- [ ] **38. ~50 simultaneous authenticated requests stall the whole API for 10 s or more.**
+- [x] **38. ~50 simultaneous authenticated requests stall the whole API for 10 s or more.**
   Found with `benchmark/` (2026-12-08): up to 40 fans buying one tier at once, every purchase
   answers in under 300 ms; at 100, 80 answer 500 after 10 or 20 s and the rest time out, and for
   those seconds every other request waits too. During the stall all pool connections are
@@ -305,6 +305,8 @@ still hold. That pass corrected line references, added the **Review** notes belo
   auth and handler in one thread (async route + one `run_in_threadpool` block), plus admission
   control (`uvicorn --limit-concurrency` below threads + pool) so a spike gets a fast 503 instead
   of a 10 s stall. Reproduce: `benchmark/run_local.sh 100 1000 50 5`.
+  **FIXED** (`project_status.md` §4 item 72): admission control caps in-flight requests below the
+  worker-thread count; 100/200/400 simultaneous buyers now all succeed, 0 pool timeouts.
 - [x] **29. `manager-*-page` reads have no auth and no server-side company scoping.**
   `GET /concerts/manager-events-page`, `/groups/manager-groups-page`,
   `/idols/manager-idols-page`, `/idols/manager-idol-form-page`,
@@ -346,7 +348,7 @@ still hold. That pass corrected line references, added the **Review** notes belo
 
 Fixed so far: #1, #2, #3, #4, #5, #6 (mitigated), #7, #9, #10, #11, #12, #13, #14 (mitigated), #15,
 #16, #17, #18, #19, #20, #21, #22, #23, #25, #26, #27, #28, #29, #31, #32, #33, #34, #35, #36
-(checkout; the capture half is in #8), #37, and nine code smells.
+(checkout; the capture half is in #8), #37, #38, and nine code smells.
 
 1. ~~Quick wins: #10, #15, #16, #17~~ (done).
 2. ~~New quick wins: #26 require `confirmed` before shipping; #14 remove or disable the cancel

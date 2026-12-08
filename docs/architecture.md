@@ -274,6 +274,10 @@ The `FOR UPDATE` locking in checkout and the lottery draw is what keeps that saf
   `LocalStorageBackend`/`S3StorageBackend`, selected by `settings.STORAGE_BACKEND` via
   `get_storage()`. Every upload call site goes through `get_storage()`, never a backend directly.
 - Domain exceptions (§2) are caught centrally in the router that raises them.
+- **Admission control (`app/middleware/concurrency_limit.py`)** — caps in-flight requests at
+  `MAX_CONCURRENT_REQUESTS`, below FastAPI's worker-thread count: the sync dependencies keep a
+  pooled connection across thread hops, and more requests than threads in flight can deadlock the
+  threads against the pool (`docs/bugs.md` #38). The rest queue, then get 503 `server_busy`.
 - **Analytics pipeline (`app/services/analytics/`)** — services record business events into the
   `domain_events` outbox in the same transaction as the change (`DomainEvents.*`); the worker's
   `app.tasks.analytics.run_etl` applies them exactly once to the `analytics.fact_*` tables
