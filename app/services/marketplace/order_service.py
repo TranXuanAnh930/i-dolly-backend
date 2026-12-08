@@ -314,7 +314,7 @@ class OrderService:
         )
 
     @staticmethod
-    def get_manager_orders_page(db: Session, company_id: uuid.UUID | None, page: int = 1, limit: int = 10, include_ownerless: bool = True) -> ManagerOrdersPageRead:
+    def get_manager_orders_page(db: Session, company_id: uuid.UUID | None, page: int = 1, limit: int = 10, *, include_ownerless: bool) -> ManagerOrdersPageRead:
         relevant = OrderService._company_products_query(db, company_id, include_ownerless)
         visible = db.query(Order.id).filter(
             Order.id.in_(db.query(OrderItem.order_id).filter(OrderItem.product_id.in_(relevant.with_entities(Product.id).scalar_subquery())))

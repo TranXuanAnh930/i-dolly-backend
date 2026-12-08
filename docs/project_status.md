@@ -1682,7 +1682,18 @@ newly introduced.
     - **Tests:** `tests/unit/test_authz.py` (122: the matrix as a table, scopes, the no-company,
       ownerless and shared-lookup rules, the lazy lookup, the gate's refusals),
       `test_route_permissions.py` (3), one integration test for `add_product`.
-    - Verified: 858 unit and 534 integration tests pass, ruff clean.
+    - **Review of phases 0–1, fixed on this branch:** `POST /profile/make-admin` clears the
+      promoted user's `company_id`, and the company delete guard counts managers only, so a former
+      manager promoted to admin no longer blocks it forever; the guard locks the company row
+      (`Session.get(..., with_for_update=True)`), so a manager or talent added concurrently makes
+      it wait and refuse instead of being orphaned; its 409 no longer asks for an impossible
+      cleanup. Album/merch detail writes clear every cache that depends on who owns a product
+      (`CacheInvalidation.delete_cached_product_ownership_views`). `include_ownerless` is a
+      required keyword everywhere, so no caller gets ownerless products by default. An inactive
+      user holds no permission and isn't an admin (`Principal.active`), so the Celery draw refuses
+      a user deactivated after queueing, and a user deleted since is refused before the draw.
+      History left the authz comments. Each fix has a test that fails without it.
+    - Verified: 862 unit and 538 integration tests pass, ruff clean.
     - **Not done (later phases):** `users.company_role` and the `owner` / `viewer` roles (phase 2),
       invitations and team management (phase 3), the audit log (phase 4), permissions in
       `/profile/me` and the 403 body (phase 5). Until phase 2 every manager is an editor.

@@ -404,12 +404,12 @@ class ProductService:
                 if company_by_product[p.id] == company_id or (include_ownerless and company_by_product[p.id] is None)]
 
     @staticmethod
-    def get_manager_products_page(db: Session, company_id: uuid.UUID | None = None, include_ownerless: bool = True) -> ManagerProductsPageRead:
+    def get_manager_products_page(db: Session, company_id: uuid.UUID | None, *, include_ownerless: bool) -> ManagerProductsPageRead:
         products = ProductService._company_products(db, company_id, include_ownerless)
         return ManagerProductsPageRead(products=[ProductService._product_read_dict(p) for p in products])
 
     @staticmethod
-    def get_manager_product_form_page(db: Session, company_id: uuid.UUID | None = None, include_ownerless: bool = True) -> ManagerProductFormPageRead:
+    def get_manager_product_form_page(db: Session, company_id: uuid.UUID | None, *, include_ownerless: bool) -> ManagerProductFormPageRead:
         products = ProductService._company_products(db, company_id, include_ownerless)
         categories = db.query(Category).all()
         # Every idol/group is returned so admins can pick any company; the manager form filters

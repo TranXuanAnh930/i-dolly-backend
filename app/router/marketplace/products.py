@@ -61,12 +61,12 @@ def _page_scope(current_user: Users, company_id: uuid.UUID | None) -> CompanySco
 @router.get("/manager-products-page", response_model=ManagerProductsPageRead)
 def get_manager_products_page_data(company_id: uuid.UUID | None = None, current_user: Users = Depends(require(Permission.console_read)), _: None = Depends(rate_limit(30, 60, user_key)), db: Session = Depends(get_db)) -> ManagerProductsPageRead:
     scope = _page_scope(current_user, company_id)
-    return CacheService.get_cached_manager_products_page(db, scope.company_id, scope.include_ownerless)
+    return CacheService.get_cached_manager_products_page(db, scope.company_id, include_ownerless=scope.include_ownerless)
 
 @router.get("/manager-product-form-page", response_model=ManagerProductFormPageRead)
 def get_manager_product_form_page_data(company_id: uuid.UUID | None = None, current_user: Users = Depends(require(Permission.console_read)), _: None = Depends(rate_limit(30, 60, user_key)), db: Session = Depends(get_db)) -> ManagerProductFormPageRead:
     scope = _page_scope(current_user, company_id)
-    page = CacheService.get_cached_manager_product_form_page(db, scope.company_id, scope.include_ownerless)
+    page = CacheService.get_cached_manager_product_form_page(db, scope.company_id, include_ownerless=scope.include_ownerless)
     return ProductService.scope_manager_product_form_page(page, current_user)
 
 @router.get("/{id}/sales", response_model=ProductSalesPageRead)

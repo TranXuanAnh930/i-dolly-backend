@@ -1,12 +1,15 @@
+import threading
 import uuid
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.db.models.events import Ticket
+from app.db.models.identity import Users
 from app.db.models.marketplace import Payment
 from app.db.models.talent import ManagementCompany
 from main import app
+from tests.integration._concurrency import db_session
 
 # ───────────────────────────────────────────────────────────────
 # bugs.md #40: deleting a company with concerts, idols or groups answered 500 (the ORM tried to
@@ -78,3 +81,46 @@ def test_an_empty_company_is_deleted(seed, admin_headers):
 
     assert delete(company.id, admin_headers).status_code == 200
     assert not still_there(seed, company.id)
+
+
+def test_promoting_a_manager_clears_their_company_and_frees_it_for_deletion(seed, admin_headers):
+    company = seed.company()
+    manager = seed.user("manager", company_id=company.id)
+
+    assert client.post("/profile/make-admin", json={"user_id": str(manager.id)}, headers=admin_headers).status_code == 200
+    seed.db.expire_all()
+    promoted = seed.db.get(Users, manager.id)
+    assert (promoted.role.value, promoted.company_id) == ("admin", None)
+
+    assert delete(company.id, admin_headers).status_code == 200
+
+
+def test_an_admin_still_carrying_a_company_does_not_block_its_deletion(seed, admin_headers):
+    # Admins promoted before make-admin cleared the company still have one.
+    company = seed.company()
+    seed.user("admin", company_id=company.id)
+
+    assert delete(company.id, admin_headers).status_code == 200
+
+
+def test_a_manager_added_while_the_delete_runs_is_seen(seed, admin_headers):
+    # The delete locks the company row before checking it, so a manager inserted by a concurrent
+    # transaction makes it wait, then refuse, instead of deleting the company under the manager.
+    company = seed.company()
+    outcome = {}
+    worker = threading.Thread(target=lambda: outcome.update(res=delete(company.id, admin_headers)))
+    with db_session() as other:
+        manager = Users(name="late", email=f"late-{uuid.uuid4()}@example.com", hashed_password="x",
+                        role="manager", company_id=company.id, is_verified=True)
+        other.add(manager)
+        other.flush()  # the foreign key check holds a lock on the company row until commit
+        worker.start()
+        worker.join(timeout=1.0)
+        assert worker.is_alive(), "the delete should wait for the uncommitted manager"
+        other.commit()
+        seed.track(Users, manager.id)
+    worker.join(timeout=10)
+
+    assert outcome["res"].status_code == 409
+    assert outcome["res"].json()["code"] == "company_not_empty"
+    assert still_there(seed, company.id)

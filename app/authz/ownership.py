@@ -1,7 +1,5 @@
 """Which company a resource belongs to. None means it has none: an ownerless product, or a row
-that's gone. Callers that must tell "missing" from "ownerless" look the row up first.
-
-Each resolver does the same lookups, in the same order, as the service helper it replaced."""
+that's gone. Callers that must tell "missing" from "ownerless" look the row up first."""
 import uuid
 
 from sqlalchemy.orm import Session

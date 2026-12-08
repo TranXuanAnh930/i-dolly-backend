@@ -262,6 +262,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - UI:「パスワードをお忘れですか？」のフロー、ステップ 2（リンクの遷移先）。`401` のときは新しいリンクの送信を促す
 
 ### `POST /profile/make-admin` 🔒 admin
+昇格したマネージャーは事務所を離れる（`company_id` は `null` になる）: 管理者はすべての事務所に対して操作する。
 - リクエスト（`MakeAdminRequest`）: `user_id`（uuid）
 - レスポンス: `{"msg": "user <id> promoted to admin successfully"}`
 - UI: 管理者のユーザー管理画面
@@ -307,8 +308,9 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 
 ### `DELETE /management_companies/delete/{id}` 🔒 admin
 - レスポンス: `{"msg": "Management company deleted successfully"}`
-- エラー: `404`。事務所に公演、アイドル、グループ、マネージャーがある間は `409` `company_not_empty`（削除できるのは
-  空の事務所だけ）
+- エラー: `404`。事務所に公演、アイドル、グループ、マネージャーがある間は `409` `company_not_empty`。論理削除された
+  アイドルとグループ、キャンセルされた公演も数えるので、一度でもそれらがあった事務所は削除できない。事務所の無効化は
+  `plans/rbac-redesign_JP.md` のフェーズ 2 で入る
 - UI: 管理者 — 事務所一覧
 
 ---

@@ -268,6 +268,7 @@ Complete a password reset using the token from the emailed link.
 - UI: "Forgot password?" flow, step 2 (the link target). On `401`, offer to send a new link
 
 ### `POST /profile/make-admin` 🔒 admin
+A promoted manager leaves their company (`company_id` becomes `null`): admins act on every company.
 - Request (`MakeAdminRequest`): `user_id` (uuid)
 - Response: `{"msg": "user <id> promoted to admin successfully"}`
 - UI: admin user-management screen
@@ -317,7 +318,8 @@ Deletes the caller's own account.
 ### `DELETE /management_companies/delete/{id}` 🔒 admin
 - Response: `{"msg": "Management company deleted successfully"}`
 - Errors: `404`; `409` `company_not_empty` while the company has concerts, idols, groups or
-  managers (only an empty company can be deleted)
+  managers. Soft-deleted idols and groups and cancelled concerts count too, so a company that ever
+  had any can't be deleted; deactivating a company comes with phase 2 of `plans/rbac-redesign.md`
 - UI: admin — company list
 
 ---

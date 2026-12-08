@@ -85,6 +85,7 @@ class UserService:
             return False
         user.role = UserRole.admin
         user.is_admin = True
+        user.company_id = None  # admins act on every company; a company is a manager's attribute
         db.commit()
         db.refresh(user)
         return True

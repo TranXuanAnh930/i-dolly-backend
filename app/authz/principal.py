@@ -17,10 +17,11 @@ class Principal:
     company_id: uuid.UUID | None
     company_role: CompanyRole | None
     permissions: frozenset[Permission]
+    active: bool = True
 
     @property
     def is_admin(self) -> bool:
-        return self.role == UserRole.admin
+        return self.role == UserRole.admin and self.active
 
     def has(self, permission: Permission) -> bool:
         return permission in self.permissions
@@ -28,6 +29,10 @@ class Principal:
     @classmethod
     def from_user(cls, user: Users) -> "Principal":
         role = UserRole(user.role)
+        if not user.is_active:
+            # Requests never get here (get_current_user refuses them), but the Celery tasks load
+            # the user themselves.
+            return cls(user.id, role, None, None, frozenset(), active=False)
         if role == UserRole.admin:
             return cls(user.id, role, None, None, ADMIN_PERMISSIONS)
         if role == UserRole.manager and user.company_id is not None:

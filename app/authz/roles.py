@@ -12,8 +12,8 @@ _EDITOR = frozenset({
     Permission.lookup_manage,
 })
 
-# The role → permission matrix (plans/rbac-redesign.md §3.4). An editor holds what every manager
-# could do before company roles existed.
+# The role → permission matrix (plans/rbac-redesign.md §3.4). Owners add team management and
+# the audit log to an editor's; viewers only read, and never see a buyer.
 ROLE_PERMISSIONS: dict[CompanyRole, frozenset[Permission]] = {
     CompanyRole.owner: _EDITOR | {Permission.members_manage, Permission.audit_read},
     CompanyRole.editor: _EDITOR,

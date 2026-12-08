@@ -11,8 +11,8 @@ class ScopeKind(str, Enum):
 
 @dataclass(frozen=True)
 class CompanyScope:
-    """Which companies a list may show. Replaces company_id=None, which meant "every company" for
-    an admin and "no company" for a manager without one (bugs.md #39)."""
+    """Which companies a list may show: every company, one, or none. "None" is its own kind, so
+    a caller without a company can never be read as "every company"."""
 
     kind: ScopeKind
     company_id: uuid.UUID | None = None

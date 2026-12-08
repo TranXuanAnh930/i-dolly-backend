@@ -19,8 +19,8 @@ COMPANY = uuid.uuid4()
 OTHER = uuid.uuid4()
 
 
-def user(role, company_id=None):
-    return SimpleNamespace(id=uuid.uuid4(), role=role, company_id=company_id)
+def user(role, company_id=None, is_active=True):
+    return SimpleNamespace(id=uuid.uuid4(), role=role, company_id=company_id, is_active=is_active)
 
 
 def staff(company_role: CompanyRole, company_id=COMPANY) -> Principal:
@@ -84,6 +84,17 @@ def test_roles_given_as_strings_or_enums_mean_the_same():
     assert Principal.from_user(user(UserRole.admin)).is_admin
     assert Principal.from_user(user("admin")).is_admin
     assert not Principal.from_user(user("manager", COMPANY)).is_admin
+
+
+@pytest.mark.parametrize("role, company_id", [("admin", None), ("manager", COMPANY)])
+def test_a_deactivated_user_holds_nothing(role, company_id):
+    # The Celery draw task loads its user itself, so this is where deactivation counts there.
+    principal = Principal.from_user(user(role, company_id, is_active=False))
+    assert principal.permissions == frozenset()
+    assert not principal.is_admin  # not even an admin's early pass
+    with pytest.raises(ForbiddenError):
+        authorize(principal, P.lottery_draw, company_id)
+    assert scope_for(principal, P.console_read) == CompanyScope.nothing()
 
 
 def test_an_admin_never_carries_a_company():
