@@ -1,0 +1,41 @@
+import uuid
+from dataclasses import dataclass
+
+from app.authz.permissions import Permission
+from app.authz.roles import ADMIN_PERMISSIONS, ROLE_PERMISSIONS
+from app.db.models.identity import Users
+from app.schema.identity import CompanyRole, UserRole
+
+
+@dataclass(frozen=True)
+class Principal:
+    """Who is acting and what they may do. Built from a user row, so the Celery tasks build one
+    the same way the request path does."""
+
+    user_id: uuid.UUID
+    role: UserRole
+    company_id: uuid.UUID | None
+    company_role: CompanyRole | None
+    permissions: frozenset[Permission]
+
+    @property
+    def is_admin(self) -> bool:
+        return self.role == UserRole.admin
+
+    def has(self, permission: Permission) -> bool:
+        return permission in self.permissions
+
+    @classmethod
+    def from_user(cls, user: Users) -> "Principal":
+        role = UserRole(user.role)
+        if role == UserRole.admin:
+            return cls(user.id, role, None, None, ADMIN_PERMISSIONS)
+        if role == UserRole.manager and user.company_id is not None:
+            # Every manager with a company is an editor until company roles are stored (phase 2).
+            company_role = CompanyRole.editor
+            return cls(user.id, role, user.company_id, company_role, ROLE_PERMISSIONS[company_role])
+        return cls(user.id, role, None, None, frozenset())
+
+
+def as_principal(actor: "Principal | Users") -> Principal:
+    return actor if isinstance(actor, Principal) else Principal.from_user(actor)

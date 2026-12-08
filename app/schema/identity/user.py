@@ -10,6 +10,14 @@ class UserRole(str, Enum):
     manager = "manager"
     fan = "fan"
 
+
+class CompanyRole(str, Enum):
+    """What a manager may do inside their company (plans/rbac-redesign.md §3.1). Not stored yet:
+    every manager with a company acts as an editor until the column lands (phase 2)."""
+    owner = "owner"
+    editor = "editor"
+    viewer = "viewer"
+
 class User(BaseModel):
     name : str = Field(..., min_length=1, max_length=100)
     email : EmailStr

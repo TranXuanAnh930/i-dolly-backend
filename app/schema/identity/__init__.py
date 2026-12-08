@@ -10,6 +10,7 @@ from .user import (
     User,
     UserCreate,
     UserOut,
+    CompanyRole,
     UserRole,
 )
 
@@ -20,6 +21,7 @@ __all__ = [
     "UserCreate",
     "UserOut",
     "UserRole",
+    "CompanyRole",
     "ChangePasswordRequest",
     "ForgotPasswordRequest",
     "SetPasswordRequest",
