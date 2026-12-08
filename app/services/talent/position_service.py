@@ -2,18 +2,14 @@ import uuid
 
 from sqlalchemy.orm import Session
 
+from app.authz import Permission, authorize
 from app.db.models.identity import Users
 from app.db.models.talent import Idol, IdolPosition, Position
-from app.exception.common import BadRequestError, ForbiddenError, NotFoundError
-from app.schema.identity import UserRole
+from app.exception.common import BadRequestError, NotFoundError
 from app.schema.talent import IdolPositionAssign, PositionBase, PositionCreate
 
 
 class PositionService:
-
-    @staticmethod
-    def _manager_scope_violation(current_user: Users, company_id: uuid.UUID) -> bool:
-        return current_user.role == UserRole.manager and current_user.company_id != company_id
 
     @staticmethod
     def add_position(db: Session, position: PositionCreate) -> Position:
@@ -55,8 +51,7 @@ class PositionService:
         position = db.get(Position, data.position_id)
         if not idol or not position:
             raise NotFoundError("Idol or position not found")
-        if PositionService._manager_scope_violation(current_user, idol.company_id):
-            raise ForbiddenError("Managers can only manage positions for idols in their own company")
+        authorize(current_user, Permission.talent_manage, idol.company_id, "Managers can only manage positions for idols in their own company")
         existing = db.get(IdolPosition, (data.idol_id, data.position_id))
         if existing:
             raise BadRequestError("Idol already has this position — use PUT to change is_primary")
@@ -83,8 +78,7 @@ class PositionService:
         link = db.get(IdolPosition, (idol_id, position_id))
         if not link:
             raise NotFoundError("This idol/position assignment doesn't exist")
-        if PositionService._manager_scope_violation(current_user, link.idol.company_id):
-            raise ForbiddenError("Managers can only manage positions for idols in their own company")
+        authorize(current_user, Permission.talent_manage, link.idol.company_id, "Managers can only manage positions for idols in their own company")
         link.is_primary = is_primary
         db.commit()
         db.refresh(link)
@@ -95,8 +89,7 @@ class PositionService:
         link = db.get(IdolPosition, (idol_id, position_id))
         if not link:
             raise NotFoundError("This idol/position assignment doesn't exist")
-        if PositionService._manager_scope_violation(current_user, link.idol.company_id):
-            raise ForbiddenError("Managers can only manage positions for idols in their own company")
+        authorize(current_user, Permission.talent_manage, link.idol.company_id, "Managers can only manage positions for idols in their own company")
         db.delete(link)
         db.commit()
         return link
