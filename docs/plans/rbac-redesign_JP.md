@@ -1,9 +1,10 @@
-# 再設計プラン: 認可（ロール、事務所への所属、権限）
+# 再設計プラン: 認可（ロール、事務所のロール、権限、招待）
 
 [English](rbac-redesign.md) | 日本語
 
-**ステータス:** 提案（2026-12-08）。以下はまだ何も作っていない。フェーズ 0 は、現在の設計を調べていて見つけた
-4 つのバグ（`bugs_JP.md` #39〜#42）を直すもので、再設計より先に単独でリリースできる。
+**ステータス:** 提案、v2（2026-12-08）。以下はまだ何も作っていない。v2 では、プロダクトの決定（§2.1）と、v1 を
+コードと照らし合わせたレビューによる修正（§9）を反映した。フェーズ 0 は調査中に見つけた 5 つのバグ
+（`bugs_JP.md` #39〜#43）を直すもので、再設計より先に単独でリリースできる。
 
 このバックエンドと `i-dolly-frontend`（Vue 3 + Pinia）の両方のリポジトリが対象。
 
@@ -15,272 +16,346 @@
 
 ### 1.1 確認済みの問題
 
-いずれも現在の `develop`（`81a1172`）で確認した。1 つ目は Postgres に対して実際に動かして、残りの 3 つは
-コードと外部キーを読んで確認した。
+いずれも `develop` の `81a1172` で確認した。#39 は Postgres に対して実際に動かして、残りはコードと外部キーを
+読んで確認した。
 
 1. **事務所が削除されたマネージャーが、すべての事務所の注文と商品を見られる**（`bugs_JP.md` #39）。
    `users.company_id` は `ON DELETE SET NULL` で、ロールは `manager` のまま残る。`_scoped_company_id`
    （`app/router/marketplace/products.py`）と `app/router/marketplace/order.py` のその複製は、マネージャーの
-   `None` を管理者の意味の `None`、つまり「すべての事務所」にしてしまう。プローブのテストで確認: 事務所が
-   削除される前は、事務所 A のマネージャーには事務所 B の注文とアルバムが見えないが、削除後は両方が見え、
-   ファンの注文データも含まれる。
+   `None` を管理者の意味の `None`、つまり「すべての事務所」にしてしまう。プローブのテストでは、事務所 A が
+   削除される前は事務所 A のマネージャーに事務所 B の注文とアルバムが見えず、削除後は見え、ファンの注文データも
+   含まれていた。
 2. **事務所を削除すると、支払い済みのチケットと決済が削除される**（#40）。`concerts.company_id` がカスケードし、
-   `ticket_types` → `tickets` → `payments` と続く。アルバム／グッズの詳細行は `NULL` になり、事務所の商品は
-   「所有者なし」になる。
-3. **所有者のない商品を、どのマネージャーでも編集できる**（#41）。`ProductService._manager_scope_violation` は、
-   商品を所有する事務所がないと「違反なし」を返す。#40 と合わせると、削除された事務所のカタログが
-   プラットフォーム上のすべてのマネージャーに開かれる。
-4. **`users.is_active` がどこでも確認されていない**（#42）。無効化されたアカウントでもログインでき、すべての
-   依存関係を通る。誰かを無効化するエンドポイントもない。
+   `ticket_types` → `tickets` → `payments` と続く。アルバム／グッズの詳細は `NULL` になり、事務所の商品は
+   所有者なしになる。
+3. **所有者のない商品を、どのマネージャーでも変更できる**（#41）。`ProductService._manager_scope_violation` は、
+   商品を所有する事務所がないと「違反なし」を返す。#40 の後では、削除された事務所のカタログ全体が対象になる。
+4. **`users.is_active` がどこでも確認されていない**（#42）。誰かを無効化する手段もない。
+5. **どのマネージャーでも、どのチケットでも読める**（#43）。`GET /tickets/{id}` は `admin` と `manager` を
+   事務所の確認なしにすべて通す（`app/router/events/ticket.py`）。フロントエンドは呼んでいないが、ルートは
+   生きている。
 
 ### 1.2 設計上の問題
 
-5. **ロールが粗すぎる。** マネージャーは自分の事務所の中ですべてができるか、何もできないかのどちらか。
-   オーナーとスタッフの区別も、売上の数字だけが必要な人のための読み取り専用のアクセスもなく、事務所が
-   自分のチームを管理することもできない: マネージャーのアカウントを作れるのは管理者だけ。
-6. **スコープの確認がコピーされている。** 12 個のサービスがそれぞれ自分の `_manager_scope_violation` を持ち、
-   3 つのルーター（`products.py`、`order.py`、`events/ticket.py`）が自分でロールを確認していて、ルーターと
-   サービスの分担（`architecture_JP.md` §2）を崩している。`None` がある場所では「事務所なし」、別の場所では
-   「すべての事務所」を意味する。#39 はそこから直接生じている。
-7. **アカウント管理がない。** `POST /profile/make-admin` は昇格はできるが降格はできず、昇格したマネージャーは
-   `company_id` を持ったままになる。ユーザーの一覧も、無効化も、ロールの変更も、事務所の付け替えもなく、
-   そのような変更のときにリフレッシュトークンが残ったままになる。
-8. **監査の記録がない。** 「この価格を誰が変えたか」「この抽選を誰が実行したか」「この人を誰が管理者に
-   したか」に誰も答えられない。
-9. **フロントエンド。** 約 10 個のファイルでロールの文字列（`'manager'`、`'admin'`）を直接比較している。
-   `/admin/*` と `/manager/*` は並行する 2 つのページツリー: 8 組、管理者側で約 3,200 行。管理者版は
-   マネージャーのページに事務所の選択を足したもので、その後両者は離れていった（組の間で約 1,800 行の差分）。
-   API は権限のデータを送らないので、UI はユーザーに何ができるかを知ることができず、ロールから推測する
-   しかない。
+6. **ロールが粗すぎる。** マネージャーは自分の事務所の中ですべてができるか、何もできないかのどちらか:
+   オーナーとスタッフの区別も、読み取り専用のアクセスもなく、事務所に人を加えられるのは管理者だけ。
+7. **スコープの確認がコピーされていて、一部はフェイルオープン。** 12 個のサービスがそれぞれ
+   `_manager_scope_violation` を持ち、3 つのルーター（`products.py`、`order.py`、`events/ticket.py`）が
+   ルーターとサービスの分担（`architecture_JP.md` §2）に反して自分でロールを確認し、5 つの
+   `scope_manager_*_page` 関数は `manager` 以外のロールにはページを絞らずに返す。`None` がある場所では
+   「事務所なし」、別の場所では「すべての事務所」を意味し、#39 はそこから生じている。
+8. **所有者のない商品は、設計上すべての事務所で共有されている。** どのマネージャーでも、所有する事務所のない
+   商品の注文を見て発送できる（`test_ownerless_product_order_shippable_by_any_manager` と
+   `test_manager_sees_ownerless_product_orders` で固定されている）。その注文の行には購入者の名前とメールが
+   含まれる。すべてのマネージャーに開かれ、フロントエンドは使っていない `POST /products/bulk_products` が、
+   まさにそういう商品を作る。
+9. **アカウント管理がない。** `POST /profile/make-admin` は昇格はできるが降格はできず、昇格したマネージャーは
+   `company_id` を持ったままになる。ユーザーの一覧も、無効化も、ロールの変更もなく、そうした変更のときに
+   リフレッシュトークンが残る。
+10. **監査の記録がない。** 誰が価格を変えたか、抽選を実行したか、誰かを管理者にしたかがわからない。
+11. **フロントエンド。** 約 10 個のファイルでロールの文字列を直接比較している。`/admin/*` と `/manager/*` は
+    並行する 2 つのページツリー（8 組、管理者側で約 3,200 行。管理者版はマネージャーのページに事務所の選択を
+    足したものとして始まり、今では組の間で約 1,800 行違う）。API は権限のデータを送らないので、UI はロールから
+    推測している。
 
-## 2. 目標と目標外
+## 2. 目標、決定、目標外
 
 **目標:** 「このユーザーは、この事務所のリソースに X をしてよいか」に答える場所を 1 つにすること。事務所内の
-ロール。監査の記録付きのアカウントとチームの管理。API と同じ答えで UI を動かすこと。すべてのスタッフ用
+ロール。監査の記録付きの、メール招待によるチーム管理。API と同じ答えで UI を動かすこと。すべてのスタッフ用
 ルートが権限の確認で守られていることを証明できること。
 
-**このプランの目標外**（それぞれ検討したうえで意図的に外した、`CLAUDE.md` §7）:
+### 2.1 決定（2026-12-08）
+
+| 質問 | 決定 | このプランへの影響 |
+|---|---|---|
+| アカウントの種類 `manager` を `staff` に改名するか | **`manager` のまま** | enum の改名もフロントエンドの文字列の変更もなし |
+| `viewer` は購入者を見てよいか | **いいえ** | viewer が持たない別の権限 `buyer.read`（§3.3）。フィールドのマスクはしない |
+| 1 ユーザー複数事務所にするか | **手間の少ない方: 1 ユーザー 1 事務所** | 所属のテーブルの代わりに `users.company_role` のカラム（§3.2） |
+| 人はどうやって事務所に加わるか | **メールでの招待** | `company_invitations` と受諾の流れ（§3.7）。事務所の最初のオーナーも管理者が同じ方法で招待する |
+
+### 2.2 目標外
+
+それぞれ検討したうえで意図的に外した（`CLAUDE.md` §7）:
 
 - **実行時に編集できるロール**（ロール／権限のテーブルと編集 UI）。ロールはそれを強制するコードと一緒に
-  変わる。コードに置けば差分でレビューでき、表としてテストでき、ここでは誰も必要としない編集画面を作らずに
-  済む。
-- **Postgres の行レベルセキュリティ。** 強力だが、ルールをこのコードベースの他の部分が使うサービス層の外へ
-  移し、コネクションプールを複雑にする（リクエストごとのテナントの `SET`）。別の利用者がデータベースを
-  直接読むようになったときにだけ見直す。
-- **UI での 1 ユーザー複数事務所。** スキーマは許す（§3.2）が、v1 は 1 つに制限する。
-- **メールでの招待。** v1 では、今管理者がマネージャーを作るのと同じように、オーナーがスタッフのアカウントを
-  直接作る。招待の流れ（トークン、受諾ページ）は後でよい。
-- **SSO と二要素認証。**
+  変わる。コードに置けば差分でレビューでき、表としてテストできる。
+- **Postgres の行レベルセキュリティ。** ルールをこのコードベースの他の部分が使うサービス層の外へ移し、
+  プールされた接続にリクエストごとのテナントの `SET` が要る。
+- **1 ユーザー複数事務所**（上の決定）。マネージャーを事務所間で移すことも対象外: 外してから招待し直す。
+- **すでにアカウントのあるメールへの招待。** v1 の招待は新しいマネージャーのアカウントだけを作る（§3.7）。
+- **SSO、二要素認証。**
+- **管理者とマネージャーのコンソールの統合**は任意で最後（F5）。RBAC の目標には必要ない。
 
 ## 3. 目標のモデル
 
 ### 3.1 2 つの軸: アカウントの種類と事務所のロール
 
 - **アカウントの種類**、`users.role`、値は変えない: `fan`、`manager`、`admin`。誰が購入できるかは引き続き
-  これで決まる（ファン限定のトリガー、`database-design_JP.md` §4.1 は手を入れずに動き続ける）。`manager` は
-  単に「どこかの事務所のスタッフのアカウント」を意味するようになり、何ができるかは所属で決まる。
-- **事務所のロール**、新しい `company_memberships` の行に持つ: `owner`、`editor`、`viewer`。
+  これで決まる（ファン限定のトリガー、`database-design_JP.md` §4.1 には手を入れない）。
+- **事務所のロール**、新しい `users.company_role`: `owner`、`editor`、`viewer`。`company_id` のある `manager`
+  にだけ設定する。
 
-管理者は所属を持たない: どの事務所にも、明示的に選んで操作する。
+管理者は事務所を持たない: どの事務所にも、明示的に選んで操作する。
 
-### 3.2 `company_memberships`（新しいテーブル）
+### 3.2 スキーマ: 新しいテーブルではなく `users` の 2 つのカラム
 
-| カラム | メモ |
-|---|---|
-| `id` | UUID の主キー |
-| `user_id` | `users` への外部キー、`ON DELETE CASCADE` |
-| `company_id` | `management_companies` への外部キー、`ON DELETE CASCADE`: 事務所がなくなると所属が終わり、その後はすべてが拒否される（#39 の逆） |
-| `role` | `company_role_enum`: `owner` / `editor` / `viewer` |
-| `created_at`、`created_by` | `created_by` は `users` への外部キー、`ON DELETE SET NULL` |
+1 ユーザー 1 事務所なら、所属のテーブルは負担でしかない: リクエストごとの追加の結合（認証の処理はすでに
+プールの接続を長く持ちすぎている、`bugs_JP.md` #38）、移行、そして後で `users.company_id` を消す
+マイグレーション。代わりに:
 
-`(user_id, company_id)` に一意制約、さらに v1 の「1 ユーザー 1 事務所」のために `user_id` だけの一意インデックス。
-後で複数事務所にするとき、バックエンドで必要なのはこの 2 つ目のインデックスを消すことだけ。
+- `users.company_role company_role_enum NULL`（新規）。
+- `users.company_id` は残し、外部キーを `ON DELETE RESTRICT` にする: メンバーのいる事務所は削除できないので、
+  事務所の削除で #39 の状態になることはもうない。
+- 2 つの `CHECK` 制約で、不正な組み合わせを表現できなくする:
+  - `(company_id IS NULL) = (company_role IS NULL)`
+  - `company_role IS NULL OR role = 'manager'`（昇格した管理者が事務所を持ち続けることはできない）
 
-このコードベースの他の部分と同じくサービス層で守るルール: 所属を持てるのは `manager` のアカウントだけ。
-メンバーのいる事務所には少なくとも 1 人の `owner` がいる。
+  スキーマで最初の `CHECK` 制約になる。1 行だけの確認は最も安いガードで、サービス層のルールを好むこの
+  コードベースの方針（`database-design_JP.md` §4.1）はテーブルをまたぐ不変条件についてのもので、これは
+  当てはまらない。
+
+どちらのカラムも空の `manager`（今の孤立したマネージャー）は制約では許され、認可（§3.5）で拒否される。
+いつか 1 ユーザー複数事務所が必要になれば、この 2 つのカラムから移行した所属のテーブルにすればよい。
 
 ### 3.3 コードで定義する権限
 
-1 つの enum、`app/authz/permissions.py`:
+`app/authz/permissions.py` の 1 つの enum。**事務所**の権限はリソースの事務所に対して確認する。**共有**の
+権限は、すべての事務所が使う参照用のテーブル（`database-design_JP.md` §3.5、§3.6、§3.18）で、事務所を
+持たない。**プラットフォーム**の権限は管理者だけ。
 
-| 権限 | 対象となる今のルート |
-|---|---|
-| `console.read` | `manager-*-page` の読み取り、抽選の応募／結果、公演と商品の売上ページ |
-| `talent.manage` | アイドル、グループ、アイドルのポジション、アイドル／グループの画像、カラー／ポジションの作成と更新 |
-| `event.manage` | 公演、出演者、券種、抽選と直販のキャンペーン |
-| `lottery.draw` | `PUT /concerts/lottery-draw/{id}` |
-| `product.manage` | 商品、アルバム／グッズの詳細、ジャンルの作成とアルバムとジャンルの紐付け、商品の画像 |
-| `order.read` | `GET /order/manager-orders-page` |
-| `order.fulfil` | `PATCH /order/{id}/ship` |
-| `sales.read` | 売上ページ、`GET /analytics/concerts/{id}` |
-| `members.manage` | 新しい所属のエンドポイント（§4、フェーズ 3） |
-| `audit.read` | 事務所の監査ログ |
-| `platform.companies` | 事務所の CRUD |
-| `platform.users` | ユーザーの一覧、アカウントの種類、無効化、どの事務所の所属でも |
-| `platform.catalog` | カテゴリー、会場。ジャンル、カラー、ポジションの削除。所有者のない商品 |
-| `platform.tickets` | 管理者のチケット CRUD（`/tickets/add` など） |
-| `platform.orders` | `PATCH /order/update_shipping_status/{id}` |
+| 権限 | 種類 | 対象となる今のルート |
+|---|---|---|
+| `console.read` | 事務所 | `manager-*-page` の読み取り、`/tickets/concert/{id}/sales`、`/products/{id}/sales`、`/analytics/concerts/{id}`: カタログと集計で、購入者のデータはなし |
+| `buyer.read` | 事務所 | `/order/manager-orders-page`、`/lottery_entries/campaign/{id}`、`/lottery_entries/concert/{id}/results`、スタッフによる `/tickets/{id}` の読み取り: 購入者が誰かがわかるものすべて |
+| `talent.manage` | 事務所 | アイドル、グループ、アイドルのポジション、アイドル／グループの画像 |
+| `event.manage` | 事務所 | 公演、出演者、券種、抽選と直販のキャンペーン |
+| `lottery.draw` | 事務所 | `PUT /concerts/lottery-draw/{id}` |
+| `product.manage` | 事務所 | 商品（`add_with_detail`、更新、画像、有効化、削除）、アルバム／グッズの詳細、アルバムとジャンルの紐付け |
+| `order.fulfil` | 事務所 | `PATCH /order/{id}/ship` |
+| `members.manage` | 事務所 | 招待とチームの変更（§4、フェーズ 3） |
+| `audit.read` | 事務所 | 事務所の監査ログ |
+| `lookup.manage` | 共有 | アイドルのカラー、ポジション、ジャンルの作成と更新（今はどのマネージャーでも） |
+| `platform.companies` | プラットフォーム | 事務所の CRUD |
+| `platform.users` | プラットフォーム | ユーザーの一覧、アカウントの種類、無効化、どの事務所のチームと招待でも |
+| `platform.catalog` | プラットフォーム | カテゴリー、会場。カラー、ポジション、ジャンルの削除。所有者のない商品とその注文。`bulk_products` |
+| `platform.tickets` | プラットフォーム | 管理者のチケット CRUD（`/tickets/add` など） |
+| `platform.orders` | プラットフォーム | `PATCH /order/update_shipping_status/{id}` |
 
 ### 3.4 ロール → 権限の表
 
 | 権限 | admin | owner | editor | viewer | fan |
 |---|---|---|---|---|---|
 | `console.read` | ✅ どの事務所でも | ✅ | ✅ | ✅ | ❌ |
-| `talent.manage` | ✅ | ✅ | ✅ | ❌ | ❌ |
-| `event.manage` | ✅ | ✅ | ✅ | ❌ | ❌ |
-| `lottery.draw` | ✅ | ✅ | ✅ | ❌ | ❌ |
-| `product.manage` | ✅ | ✅ | ✅ | ❌ | ❌ |
-| `order.read` | ✅ | ✅ | ✅ | ✅ | ❌ |
-| `order.fulfil` | ✅ | ✅ | ✅ | ❌ | ❌ |
-| `sales.read` | ✅ | ✅ | ✅ | ✅ | ❌ |
+| `buyer.read` | ✅ | ✅ | ✅ | ❌ | ❌ |
+| `talent.manage`、`event.manage`、`lottery.draw`、`product.manage`、`order.fulfil` | ✅ | ✅ | ✅ | ❌ | ❌ |
+| `lookup.manage` | ✅ | ✅ | ✅ | ❌ | ❌ |
 | `members.manage` | ✅ | ✅ | ❌ | ❌ | ❌ |
 | `audit.read` | ✅ すべて | ✅ 自分の事務所 | ❌ | ❌ | ❌ |
 | `platform.*` | ✅ | ❌ | ❌ | ❌ | ❌ |
 
-`editor` は今のマネージャーができることそのものなので、移行（§4、M2）で誰のアクセスも変わらない。`owner` は
-チームの管理と監査ログを加える。ファン側の操作（カート、チェックアウト、抽選への応募）は、この表ではなく
-アカウントの種類で決まり続ける。
+`editor` は今のマネージャーができることから、所有者のない商品と `bulk_products`（フェーズ 0.4）を除いた
+ものなので、移行（§4、M2）で自分の事務所へのアクセスが変わる人はいない。`owner` は招待、チームの変更、
+監査ログを加える。`viewer` はコンソールと売上の数字を見るが、購入者は見ない。ファン側の操作（カート、
+チェックアウト、抽選への応募）はアカウントの種類で決まり続ける。
 
 ### 3.5 認可のモジュールを 1 つに: `app/authz/`
 
 | ファイル | 中身 |
 |---|---|
-| `permissions.py` | `Permission` の enum |
-| `roles.py` | `ROLE_PERMISSIONS: dict[CompanyRole, frozenset[Permission]]`、管理者用の `PLATFORM_PERMISSIONS` |
-| `principal.py` | `Principal(user, is_admin, company_id, company_role, permissions)`、リクエストごとに 1 回作る |
+| `permissions.py` | `Permission` の enum。各メンバーに事務所／共有／プラットフォームの印 |
+| `roles.py` | `ROLE_PERMISSIONS: dict[CompanyRole, frozenset[Permission]]`、`ADMIN_PERMISSIONS` |
+| `principal.py` | `Principal(user_id, is_admin, company_id, company_role, permissions)`。`Principal.from_user(user)` で `Users` の行から作る: FastAPI を import しないので、Celery の抽選のタスクでも作れる |
 | `scope.py` | `CompanyScope`: `AllCompanies`、`OnlyCompany(id)`、`NoCompany`。素の `None` は使わない |
-| `ownership.py` | リソースの種類ごとに 1 つの解決関数: `company_of_concert`、`company_of_ticket_type`、`company_of_product` など（今は各サービスに `_company_id_for_*` / `_resolve_*` として散らばっている） |
-| `checks.py` | `ForbiddenError` を投げる `authorize(principal, permission, company_id)` と、`scope_for(principal, permission, requested_company_id) -> CompanyScope` |
-| `deps.py` | FastAPI 側: `get_principal` と、ルートの大まかな入口のための `require(permission)` |
+| `ownership.py` | リソースの種類ごとに 1 つの解決関数（`company_of_concert`、`company_of_ticket_type`、`company_of_product` など）。サービスに散らばった `_company_id_for_*` / `_resolve_*` を置き換える |
+| `checks.py` | `authorize(principal, permission, company_id)` と `authorize_shared(principal, permission)`、どちらも `ForbiddenError` を投げる。`scope_for(principal, permission, requested_company_id) -> CompanyScope` |
+| `deps.py` | FastAPI 側: `get_principal` と、ルートの入口のための `require(permission)` |
 
 `checks.py` が 1 か所で表すルール:
 
-- 管理者はすべての確認を通る。事務所で絞る読み取りでは、`company_id` を渡さない限り `AllCompanies` になる。
-- 所属のない `manager` のアカウントは `NoCompany` になり、事務所の確認にすべて失敗し、`no_company` という
-  コードの 403 になる（#39 を構造的に直す）。
-- 所有する事務所のないリソース（`company_id is None`）はプラットフォームのもの: 変更できるのは
-  `platform.catalog` だけ（#41 を直す）。
-- `get_principal` は無効なユーザーを 401 で拒否する（#42 を直す）。
+- 管理者はすべての確認を通る。事務所で絞る一覧では、`company_id` を渡さない限り `AllCompanies` になる。
+- 事務所のないプリンシパルは `NoCompany` になり、事務所の確認にすべて `no_company` という 403 で失敗する
+  （#39 を構造的に直す）。
+- 事務所を解決できない事務所のリソース（`company_of_product` が `None` を返す）はプラットフォームのもの:
+  購入者のデータを読んだり変更したりできるのは `platform.catalog` だけ（#41 と、§1.2 の項目 8 の共有の設計）。
+- `authorize_shared` はプリンシパルがその権限を持っているかだけを問う。参照用のテーブルのためのもので、
+  「事務所なしはプラットフォームのもの」のルールはそれらには決して適用しない。
+- `get_principal` は無効なユーザーを 401 で拒否する（#42）。
+- ページの絞り込みは既定で拒否: 5 つの `scope_manager_*_page` 関数を `CompanyScope` に対する 1 つの絞り込みに
+  するので、新しいロールは表が何かを許すまで何も見えない。
 
-ルーターは安い最初の入口として `Depends(require(Permission.X))` を残す。サービスは `Principal` を受け取り、
-何かに触れる前に `authorize(principal, Permission.X, ownership.company_of_...(db, id))` を呼ぶ。サービスは
-引き続き `ForbiddenError`（`app/exception/common.py`）を投げるので、ルーター側の `ServiceError` の変換は
-そのまま。
+ルーターは安い最初の入口として `Depends(require(Permission.X))`（「どこかで X を持つ」）を残す。サービスは
+`Principal` を受け取り、何かに触れる前にリソースの事務所で `authorize(...)` を呼び、引き続き `ForbiddenError`
+（`app/exception/common.py`）を投げるので、ルーター側の `ServiceError` の変換はそのまま。Celery の抽選の
+タスクは実行時に `lottery.draw` を確認し直す。リクエストがタスクを積んでから、ユーザーのロールが変わって
+いるかもしれないから。
+
+マネージャーのページのキャッシュ: アイドル、グループ、公演のページはすべての事務所の分を 1 回キャッシュし、
+後で絞り込んでいて、これは `CompanyScope` でもそのまま動く。商品のページは事務所ごとにキャッシュするので、
+キャッシュのキーはスコープから作る（`all` か事務所の ID）。`NoCompany` はキャッシュに触れる前に拒否する。
 
 ### 3.6 ライフサイクル
 
-- **アカウント:** 無効化は `is_active = false` にして、そのユーザーのリフレッシュトークンを失効させる。
-  アカウントの種類や所属を変えたときも失効させる。アクセストークンの失効は要らない: プリンシパルは
-  リクエストのたびにデータベースから読むので、変更は次のリクエストから効く。
-- **事務所:** `management_companies.is_active`（論理的な無効化で、商品やアイドルがすでにそうしているように、
-  事務所とその内容を隠す）。物理削除は空の事務所だけ: 公演も商品もメンバーもないこと。そうでなければ 409
-  `company_not_empty`。`concerts.company_id` をデータベースの安全網として `ON DELETE RESTRICT` にする。
-  守るものがお金であり、それがこのコードベースがそもそもデータベースのガードを使う理由だから
-  （`database-design_JP.md` §4.1）。
+- **アカウント:** 無効化は `is_active = false` にして、そのユーザーのリフレッシュトークンを失効させる（パス
+  ワードの変更がすでに行っているのと同じ `revoked = true` の更新）。アカウントの種類や事務所のロールを
+  変えたときも失効させる。アクセストークンは何も要らない: ユーザーはリクエストのたびにデータベースから読む
+  ので、変更は次のリクエストから効く。
+- **事務所:** 論理的な無効化のための `management_companies.is_active`。物理削除は空の事務所（公演、商品、
+  メンバーがない）だけで、そうでなければ 409 `company_not_empty`。`concerts.company_id` はデータベースの
+  安全網として `ON DELETE RESTRICT` にする。守るものがお金だから（`database-design_JP.md` §4.1）。
+- **最後のオーナー:** メンバーのいる事務所には常に `owner` が 1 人いる。最後のオーナーのロールの変更、削除、
+  無効化、降格、自分での削除（`DELETE /profile/delete`）は 409 `last_owner` で拒否する。いずれもオーナーを
+  数える前に事務所の行をロックする（`SELECT … FOR UPDATE`）ので、2 人のオーナーが同時に互いを降格しても、
+  両方が成功することはない。
 
-### 3.7 監査ログ: `audit_events`（新しいテーブル）
+### 3.7 招待: `company_invitations`（新しいテーブル）
 
-`id`、`occurred_at`、`actor_id`、`action`（例: `membership.created`、`user.deactivated`、
-`ticket_type.price_changed`、`lottery.drawn`、`order.status_overridden`）、`company_id`（null 可）、
-`target_type`、`target_id`、`changes`（JSONB: 変わったフィールドだけの変更前／変更後）。
+| カラム | メモ |
+|---|---|
+| `id` | UUID の主キー |
+| `company_id` | `management_companies` への外部キー、`ON DELETE CASCADE` |
+| `email` | 小文字にそろえる |
+| `company_role` | 新しいアカウントが得るロール |
+| `token_hash` | ランダムなトークンの SHA-256。リフレッシュトークンと同じ（`bugs_JP.md` #20）。トークンそのものはメールの中にしかない |
+| `invited_by` | `users` への外部キー、`ON DELETE SET NULL` |
+| `expires_at` | 送信の 7 日後 |
+| `accepted_at`、`revoked_at` | 設定されるのは多くても一方だけ |
 
-`domain_events`（`database-design_JP.md` §10）と同じく、変更と同じトランザクションで書くので、変更が
-コミットされたときに限り存在する。記録するのは認可に関わる操作だけで、すべての編集ではない。読み取り:
-`platform.users` はすべて、`audit.read` は自分の事務所を見る。
+`accepted_at` も `revoked_at` も設定されていない行に対する `(company_id, email)` の部分一意インデックス:
+1 つの事務所で 1 人につき保留中の招待は 1 つ。再送は古い招待を失効させ、新しいトークンを出す。
 
-### 3.8 API がフロントエンドに伝えること
+流れ:
+
+1. オーナー（`members.manage`）か管理者（`platform.users`）が、メールとロールを指定して招待する。メールに
+   すでにアカウントがあるかどうかでレスポンスは変わらない。`reset_password_process` と同じルールで、登録済みの
+   メールを調べるのに使えないようにする。
+2. メール（新しい `EmailTemplate`、コミット後に `dispatch_email` で送る）は
+   `{FRONTEND_BASE_URL}/invite/accept?token=…` へリンクする。
+3. 受諾のページは `GET /invitations/preview?token=…`（事務所名、ロール、メール）を読み、トークン、名前、
+   パスワードを `POST /invitations/accept` に送る。1 つのトランザクションの中で、招待の行をロックし
+   （`FOR UPDATE`）、確認し（保留中で期限内）、受諾済みにして、事務所とロール付きの `manager` のアカウントを
+   作る。メールアドレスはリンクで確認できたので、確認済みにする。2 回目の受諾、期限切れや失効したトークンは
+   いずれも 400 `invitation_invalid`。
+4. その時点でメールにアカウントがあれば、受諾は 409 `email_in_use` で失敗する: v1 は既存のアカウントを
+   変換しない（ファンのアカウントには購入履歴があり、マネージャーのアカウントはそれを持てない、
+   `database-design_JP.md` §4.1）。
+
+公開の 2 つのエンドポイントは IP ごとにレート制限する。`POST /profile/create-manager`（管理者がマネージャーの
+パスワードを決める）は招待が入ったら廃止する。
+
+### 3.8 監査ログ: `audit_events`（新しいテーブル）
+
+`id`、`occurred_at`、`actor_id`、`action`（例: `invitation.sent`、`invitation.accepted`、
+`member.role_changed`、`user.deactivated`、`ticket_type.price_changed`、`lottery.drawn`、
+`order.status_overridden`）、`company_id`（null 可）、`target_type`、`target_id`、`changes`（JSONB、変わった
+フィールドだけの変更前／変更後）。
+
+`domain_events`（`database-design_JP.md` §10）と同じく変更と同じトランザクションで書くので、変更がコミット
+されたときに限り存在する。記録するのは認可に関わる操作だけで、すべての編集ではない。`platform.users`
+（すべて）と `audit.read`（自分の事務所）が読む。
+
+### 3.9 API がフロントエンドに伝えること
 
 `GET /profile/me` に追加:
 
 ```json
 {
-  "membership": {"company_id": "…", "company_name": "…", "role": "editor"},
-  "permissions": ["console.read", "talent.manage", "…"]
+  "company": {"id": "…", "name": "…", "role": "editor"},
+  "permissions": ["console.read", "buyer.read", "talent.manage", "…"]
 }
 ```
 
-移行の間（§7）、レスポンスには `role` と `company_id` も残す。403 の本文には `code`（`forbidden`、
-`no_company`、`fan_only_purchase`）と、`forbidden` の場合は足りない `permission` を入れ、UI が拒否の理由を
-説明できるようにする。
+`role` と `company_id` はレスポンスに残す。403 の本文には `code`（`forbidden`、`no_company`、
+`fan_only_purchase`）と、`forbidden` の場合は足りない `permission` を入れる。
 
 ## 4. バックエンドのプラン
 
-### フェーズ 0: 緊急の修正（小さな PR 1 つ、再設計とは独立）
+### フェーズ 0: 緊急の修正（小さな PR 1 つ、再設計の前に）
 
 | ステップ | 変更 | テスト |
 |---|---|---|
-| 0.1 | `require_manager_or_admin` が `company_id is None` のマネージャーを拒否する（403 `no_company`）。これで `_scoped_company_id` と `order.py` の複製がマネージャーの `None` を受け取ることはなくなる | §1.1 のプローブを結合テストに: 削除された事務所のマネージャーは、どのマネージャーのページでも 403 |
-| 0.2 | `_user_from_token` が無効なユーザーに `None` を返す。ログインが無効なユーザーを拒否する | 無効なユーザー: `/profile/me` で 401、ログインは拒否 |
+| 0.1 | `require_manager_or_admin` が `company_id is None` のマネージャーを拒否する（403 `no_company`）。これで `_scoped_company_id` と `order.py` の複製がマネージャーの `None` を受け取ることはない | §1.1 のプローブを結合テストに: 削除された事務所のマネージャーは、どのマネージャーのページでも 403 |
+| 0.2 | `_user_from_token` が無効なユーザーに `None` を返す。ログインとリフレッシュも拒否する | 無効なユーザー: `/profile/me` で 401、ログインとリフレッシュは拒否 |
 | 0.3 | `ManagementCompanyService.delete_company` が公演、商品、マネージャーのある事務所を拒否する（409 `company_not_empty`） | 支払い済みのチケットがある事務所の削除 → 409、チケットと決済は残る |
-| 0.4 | 所有者のない商品: マネージャーは読めるが変更できない | 所有者のない商品へのマネージャーの更新／削除／有効化 → 403 |
+| 0.4 | 所有者のない商品をプラットフォームのものにする: マネージャーは一覧で見られるが、変更、注文の閲覧、発送は管理者だけ。`bulk_products` は管理者だけ | マネージャーの更新／削除／有効化 → 403。所有者のない注文の 2 つのテスト（§1.2 の項目 8）は、意図した変更として新しいルールに書き直す |
+| 0.5 | `GET /tickets/{id}`: 管理者かチケットの持ち主だけ（フロントエンドは使っていない。フェーズ 1 でチケットの事務所に対する `buyer.read` に開く） | 他の事務所のマネージャー → 403 |
 
-ドキュメント: `bugs_JP.md` で #39〜#42 を修正済みにし、`project_status_JP.md` §4 に項目を追加する。
+ドキュメント: `bugs_JP.md` で #39〜#43 を修正済みに、`project_status_JP.md` §4 に 1 項目、所有者なしの
+ルールについて `database-design_JP.md` §4。
 
 ### フェーズ 1: 振る舞いを変えずに `app/authz` を入れる
 
-1. モジュール（§3.5）を追加する。`Principal` は**今の**カラム（`users.role`、`users.company_id`）から作り、
-   今のマネージャーを `editor` に対応させる。
-2. ユニットテスト: 表全体（§3.4）をパラメーター化した表として、あらゆる種類のプリンシパルでの `scope_for`、
-   所有者なしと事務所なしのルール。
-3. 1 つの PR で 1 つのドメインを移し、そのドメインの `_manager_scope_violation` を消していく:
+1. モジュール（§3.5）を追加する。`Principal.from_user` は今の（事務所のある）マネージャーを `editor` に
+   対応させる。
+2. ユニットテスト: 表（§3.4）をパラメーター化した表として。あらゆる種類のプリンシパルでの `scope_for`。
+   事務所なし、所有者なし、共有の参照のルール。
+3. 1 つの PR で 1 つのドメインを移し、その `_manager_scope_violation` と `scope_manager_*_page` を消す:
    talent → events → marketplace → analytics。`products.py`、`order.py`、`events/ticket.py` のロールの確認を
    サービスへ移す。
 4. `require_admin` / `require_manager_or_admin` をルートごとに `require(Permission.X)` に置き換え、その後
    古い 2 つの依存関係を消す。
-5. **ルートの網羅テスト:** `app.routes` をたどり、`get_current_user` に依存するルートはすべて `require(...)` にも
-   依存するか、ユーザー自身のデータのルートの短く明示的な許可リスト（`/profile/me`、カート、自分の注文など）に
-   載っていなければならない。こうすれば、権限のない新しいエンドポイントは、誰かが覚えていることに頼らず、
+5. **ルートの網羅テスト:** `app.routes` をたどり、`get_current_user` に依存するルートはすべて `require(...)`
+   （依存関係に付けた目印の属性で見分ける）にも依存するか、ユーザー自身のルートの短く明示的な許可リスト
+   （`/profile/me`、カート、自分の注文など）に載っていなければならない。権限のない新しいエンドポイントは
    CI で失敗する。
 
-`tests/integration/test_permissions.py` の既存の 69 件のテストは、最後まで変更なしで通らなければならない:
-それがフェーズ 1 が振る舞いを変えないことの証明になる。
+`tests/integration/test_permissions.py`（69 件）はフェーズ 1 を通して変更なしで通らなければならない: それが
+振る舞いを変えないことの証明になる。
 
-### フェーズ 2: 所属
+### フェーズ 2: 事務所のロール
 
-マイグレーションは 1 つにつき 1 つの関心事（`architecture_JP.md` §4）、enum は冪等な
-`DO $$ … EXCEPTION WHEN duplicate_object …` のブロックで作る:
+マイグレーションは 1 つにつき 1 つの関心事（`architecture_JP.md` §4）。enum は冪等な
+`DO $$ … EXCEPTION WHEN duplicate_object …` のブロックで作る。
 
 | # | マイグレーション | メモ |
 |---|---|---|
-| M1 | `company_role_enum` と `company_memberships` を作る | インデックスは §3.2 のとおり |
-| M2 | 移行: `company_id` のある `manager` ごとに `editor` の所属を 1 つ | 事務所のないマネージャーには作らないので、0.1 の後と同じく拒否されたまま |
-| M3 | `management_companies.is_active` | デフォルトは `true` |
-| M4 | `concerts.company_id` → `ON DELETE RESTRICT` | 外部キーを消して付け直す |
-| M5 | `users.company_id` を消す | コードが読まなくなった後の**別のリリース**で |
-| M6 | `users.is_admin` を消す | すでに非推奨で、その時点では何も読んでいないはず |
+| M1 | `company_role_enum`、`users.company_role`（null 可） | |
+| M2 | データ: 事務所のあるすべてのマネージャーを `company_role = 'editor'` に。マネージャー以外（昇格した管理者）の `company_id` を消す | 孤立したマネージャーはどちらのカラムも空のままで、拒否されたまま |
+| M3 | 2 つの `CHECK` 制約（§3.2） | 既存の行が満たすよう M2 の後に |
+| M4 | `users.company_id` の外部キー → `ON DELETE RESTRICT` | 消して付け直す |
+| M5 | `management_companies.is_active` | デフォルトは `true` |
+| M6 | `concerts.company_id` の外部キー → `ON DELETE RESTRICT` | 消して付け直す |
+| M7 | `users.is_admin` を消す | 何も書かなくなってからの**後のリリース**で（今も `promote_admin` が書いている） |
 
-コード: `get_principal` が `users.company_id` の代わりに所属を読む（M2 の後にデプロイ）。
-`UserService.create_manager_user` はユーザーと `owner` の所属を 1 つのトランザクションで作る: 事務所の最初の
-アカウントがオーナーになる。
+コード: `Principal.from_user` は `company_role` を読む。管理者への昇格では事務所のカラムを消す。
 
-### フェーズ 3: アカウントとチームの管理 API
+**リリース時の手順:** M2 で全員が `editor` になるので、まだどの事務所にもオーナーがおらず、誰も招待できない。
+デプロイ後、管理者が事務所ごとに 1 人のオーナーを決める（`PATCH /admin/users/{id}`、フェーズ 3）。
+
+### フェーズ 3: 招待、アカウント、チーム
 
 | ルート | 権限 | メモ |
 |---|---|---|
+| `POST /companies/me/invitations` | `members.manage` | メール + ロール（`owner`、`editor`、`viewer`） |
+| `GET /companies/me/invitations` | `members.manage` | 保留中のもの |
+| `POST /companies/me/invitations/{id}/resend` | `members.manage` | 新しいトークン、古いものは失効 |
+| `DELETE /companies/me/invitations/{id}` | `members.manage` | 失効させる |
+| `GET /companies/me/members` | `members.manage` | チーム |
+| `PATCH /companies/me/members/{user_id}` | `members.manage` | 事務所のロールを変える。最後のオーナーのルール |
+| `DELETE /companies/me/members/{user_id}` | `members.manage` | アカウントを無効化し、リフレッシュトークンを失効させる。最後のオーナーのルール |
+| `GET /invitations/preview?token=` | 公開、IP で制限 | 受諾のページのため |
+| `POST /invitations/accept` | 公開、IP で制限 | §3.7 |
 | `GET /admin/users?q=&role=&company_id=&page=` | `platform.users` | ページ付きの検索 |
-| `PATCH /admin/users/{id}` | `platform.users` | `role` と `is_active`。`fan` への降格で所属を消す。リフレッシュトークンを失効させる。管理者は自分を降格も無効化もできない |
-| `POST /admin/companies/{id}/members` | `platform.users` | 既存のマネージャーのアカウントを追加する |
-| `GET /companies/me/members` | `members.manage` | オーナーのチーム |
-| `POST /companies/me/members` | `members.manage` | オーナー自身の事務所にスタッフのアカウントを作る（`company_id` のない `ManagerCreate`） |
-| `PATCH /companies/me/members/{membership_id}` | `members.manage` | ロールを変える。最後のオーナーを外すことは拒否する（409 `last_owner`） |
-| `DELETE /companies/me/members/{membership_id}` | `members.manage` | 同じ最後のオーナーのルール。アカウントはすぐにアクセスを失う |
+| `PATCH /admin/users/{id}` | `platform.users` | `is_active`、`company_role`、管理者への昇格／ファンへの降格。リフレッシュトークンを失効させる。管理者は自分を降格も無効化もできない。最後のオーナーのルール |
+| `POST /admin/companies/{id}/invitations`（+ 一覧、再送、失効） | `platform.users` | 新しい事務所が最初のオーナーを得る方法 |
 
-`POST /profile/make-admin` と `POST /profile/create-manager` は、1 リリースの間だけ薄い別名として残し、その後
-消す。
+メンバーの削除はアカウントをファンにするのではなく無効化する: スタッフのアカウントとして作られ、メールは
+使用済みで、残しておけば監査ログが実在のユーザーを指し続けられる。`POST /profile/make-admin` と
+`POST /profile/create-manager` は 1 リリースの間だけ薄い別名として残し、その後消す。
 
 ### フェーズ 4: 監査ログ
 
-M7 で `audit_events` を作る。`app/services/shared/audit.py` の `record(db, principal, action, target, changes,
-company_id)` は呼び出し元のセッションに追加し、単独ではコミットしない。呼び出し元: フェーズ 3 の
-エンドポイント、事務所の変更、券種の価格の変更、抽選、配送ステータスの上書き、管理者のチケット CRUD。
-読み取り: `GET /admin/audit`（`platform.users`）と `GET /companies/me/audit`（`audit.read`）、ページ付きで、
-操作と対象で絞り込める。
+M8 で `audit_events` を作る。`app/services/shared/audit.py` の `record(db, principal, action, target, changes,
+company_id)` は呼び出し元のセッションに追加し、単独ではコミットしない。フェーズ 3 のエンドポイント、事務所の
+変更、券種の価格の変更、抽選、配送ステータスの上書き、管理者のチケット CRUD から呼ぶ。読み取り:
+`GET /admin/audit`（`platform.users`）と `GET /companies/me/audit`（`audit.read`）、ページ付きで、操作と
+対象で絞り込める。
 
 ### フェーズ 5: 契約とドキュメント
 
-- `/profile/me` に `membership` と `permissions`、§3.8 の 403 の本文の形。
+- `/profile/me` に `company` と `permissions`、§3.9 の 403 の本文。
 - `api-spec_JP.md`: 変わったすべてのルートの認証の行に権限を書く。
-- `database-design_JP.md` §4: ロールの表を §3.4 の表に置き換える。§3.1: 所属のテーブル。
+- `database-design_JP.md` §3.1（新しいカラムと制約）、§4（§3.4 の表がロールの表を置き換える）、招待と監査
+  ログの節。
 - `architecture_JP.md`: `app/authz` のモジュールと、新しいエンドポイントが権限を宣言する方法。
 - `project_status_JP.md`: フェーズが入るたびに 1 項目。
 
@@ -288,45 +363,49 @@ company_id)` は呼び出し元のセッションに追加し、単独ではコ�
 
 ### F0: フェーズ 0 に合わせる
 
-- 403 `no_company` のとき: 空のコンソールではなく「アカウントが事務所に紐付いていません」のページを出す。
-  無効化されたアカウントの 401 のとき: 既存のログアウトの流れ。
+- 403 `no_company`: 空のコンソールではなく「アカウントが事務所に紐付いていません」のページ。無効化された
+  アカウントの 401: 既存のログアウトの流れ。
 
 ### F1: ロールの文字列ではなく権限で（フェーズ 5 の `/me` が必要）
 
-- `src/store/auth/user.js`: `membership` と `permissions` を持ち、ゲッター `can(permission)`、`isStaff`、
-  `companyId`。
-- `src/router/routes.js`: `meta.roles` の代わりに `meta.permission: 'event.manage'`。
-  `src/router/middlewares.js`（`checkAccessMiddleware`）がそれを確認する。`excludeRoles` はアカウントの種類の
-  話なので、ファン向けのページのために残す。
+- `src/store/auth/user.js`: `company` と `permissions` を持ち、ゲッター `can(permission)`、`isStaff`。
+- `src/router/routes.js`: `meta.roles` の代わりに `meta.permission`。`src/router/middlewares.js` の
+  `checkAccessMiddleware` がそれを確認する。`excludeRoles` はファン向けのページのために残す（アカウントの
+  種類の話）。
 - `src/layout/Header.vue`、`src/components/UiHeaderDropdownMenu.vue`、`src/pages/auth/Login.vue`、
   `src/pages/account/AccountSettingsPage.vue`、`src/services/auth/auth.service.js`、`src/utils/fanOnly.js` の
-  ロールの直接比較を `can(...)` / `isStaff` に置き換える。カート、注文、チケット、抽選の応募のストアにある
-  ファン限定の確認は、アカウントの種類のまま。
-- ボタンと行の操作は `can(...)` で出し分ける: viewer は編集ボタンのないコンソールを見る。
-- Vitest: ロールごとのフィクスチャーに対する `can()` と、ルートのガード。
+  ロールの比較を `can(...)` / `isStaff` に置き換える。カート、注文、チケット、抽選の応募のストアにある
+  ファン限定の確認はアカウントの種類のまま。
+- 編集ボタンと行の操作は `can(...)` で出し分ける。viewer のメニューには注文と抽選結果がなく（`buyer.read` が
+  ない）、公演のコンソールに着地する。
+- Vitest: ロールごとの `can()`、ルートのガード。
 
-### F2: 2 つのコンソールを 1 つに
+### F2: 招待とチーム
 
-- `CompanyContext`（小さなストア）付きの新しい `/console/*` のルート: 管理者にとっては、今すべての
-  `Admin*Page` の上にある事務所の選択。スタッフにとっては、所属に固定される。
-- 組を 1 つずつ統合する。マネージャーのページを土台にし（振る舞いをより多く持っている: マネージャーの公演と
-  商品のフォームは約 2 倍の長さ）、管理者には事務所の選択を加える: アイドル、グループ、公演、商品とそれらの
-  フォーム、続いて注文、売上と抽選結果のページ。
-- 1 リリースの間 `/manager/*` と `/admin/*` を `/console/*` へリダイレクトし、その後 `src/pages/admin` の
-  複製を消す。
+- **事務所 › メンバー**（オーナー）: ロールの変更と削除ができるチーム、再送と失効ができる保留中の招待、招待の
+  フォーム。`last_owner` の拒否を表示する。
+- **受諾のページ** `/invite/accept?token=`（公開のルート）: プレビューから事務所、ロール、メール、続いて名前と
+  パスワード。`invitation_invalid` と `email_in_use` を扱う。
+- 管理者: 事務所の最初のオーナーの招待フォームが `src/pages/admin/AdminManagerAccountFormPage.vue` を
+  置き換える。
 
-### F3: 新しいページ
+### F3: 管理者のユーザー画面と監査ログ
 
-- **管理者 › ユーザー:** 検索、アカウントの種類、無効化／再有効化、事務所への所属。
-- **事務所 › メンバー**（オーナー）: 一覧、スタッフのアカウントの作成、ロールの変更、削除。最後のオーナーの
-  拒否を表示する。
-- **監査ログ:** フィルター付きの表。管理者はすべての事務所、オーナーは自分の事務所を見る。
+- **管理者 › ユーザー:** 検索、無効化／再有効化、事務所のロール、昇格／降格。
+- **監査ログ:** 絞り込みのできる表。管理者はすべての事務所、オーナーは自分の事務所を見る。
 
 ### F4: エンドツーエンドのテスト
 
 Playwright で、ロールごとに 1 つのプロジェクト（fan、viewer、editor、owner、admin）: どのメニュー項目が
-出るか、どのルートがリダイレクトされるか、viewer が保存しようとすると UI で隠されるだけでなく API に
-拒否されること。
+出るか、どのルートがリダイレクトされるか、viewer の保存が隠されるだけでなく API に拒否されること、招待の
+一巡（招待 → 受諾 → 新しいメンバーとしてログイン）。
+
+### F5（任意、最後）: 2 つのコンソールを 1 つに
+
+`CompanyContext`（管理者の事務所の選択、またはスタッフの固定の事務所）付きの `/console/*`。マネージャーの
+ページを土台に（振る舞いをより多く持っている: マネージャーの公演と商品のフォームは約 2 倍の長さ）組を
+ページごとに統合し、その後リダイレクトして `src/pages/admin` を消す。フロントエンドで最大の項目で、RBAC の
+目標にはどれも必要ない: 重複をなくすだけ。
 
 ## 6. 順序、規模、依存関係
 
@@ -334,36 +413,55 @@ Playwright で、ロールごとに 1 つのプロジェクト（fan、viewer、
 |---|---|---|---|
 | 0 緊急の修正 | — | S | はい、最初に |
 | 1 認可のモジュール | — | M（ドメインごとに 1 PR） | はい、振る舞いは変わらない |
-| 2 所属 | 1 | M | はい |
-| 3 管理 API | 2 | M | はい |
+| 2 事務所のロール | 1 | S | はい |
+| 3 招待、アカウント、チーム | 2 | M | はい |
 | 4 監査ログ | 1（3 の後がよい） | S〜M | はい |
 | 5 契約とドキュメント | 2 | S | 3 と一緒に |
 | F0 | 0 | S | はい |
 | F1 | 5 | M | はい |
-| F2 | F1 | L | ページごとに |
-| F3 | 3、4、F1 | M | はい |
+| F2 | 3、F1 | M | はい |
+| F3 | 3、4、F1 | S〜M | はい |
 | F4 | F1〜F3 | M | F3 と一緒に |
+| F5（任意） | F1 | L | ページごとに |
 
 ## 7. リリースの進め方
 
-バックエンドが先で、フロントエンドはその後。F1 がリリースされるまで `/profile/me` に `role` と `company_id` を
-残すので、更新されていないフロントエンドも動き続ける。M5（`users.company_id` の削除）は、何も読まなくなる
-まで待ち、M2 より後のリリースにする。どのフェーズもマージ前に CI（マイグレーションと Postgres に対する全
-テスト）を通す。
+バックエンドが先で、フロントエンドはその後: `/profile/me` に `role` と `company_id` を残すので、古い
+フロントエンドも動き続ける。フェーズ 2 の後、管理者が事務所ごとに 1 人のオーナーを決める（§4、フェーズ 2）。
+どのフェーズもマージ前に CI（マイグレーションと Postgres に対する全テスト）を通す。
 
 ## 8. 未解決の質問
 
-1. アカウントの種類の値を `manager` のままにするか、`staff` に変えるか（`ALTER TYPE … RENAME VALUE` と、
-   フロントエンドのすべての文字列）。このプランは `manager` のままにする: 変更が少なく、意味は事務所のロールが
-   担うようになる。
-2. `viewer` は注文ページで購入者の情報（名前、配送先住所）を見てよいか、それとも注文の明細と合計だけか。
-3. 1 ユーザー複数事務所は v1 でか、後でか。後でなら、インデックスの削除（§3.2）と `CompanyContext` の事務所の
-   切り替えだけで済む。
-4. オーナーがスタッフのパスワードを直接決める代わりに、メールでの招待にするか。
+v1 の 4 つは §2.1 で答えが出た。小さなものが 2 つ残る:
+
+1. オーナーは別の `owner` を招待できるか、それとも `editor` / `viewer` だけか（管理者はいつでもオーナーを
+   決められる）。このプランは許す。
+2. 招待の有効期限: 7 日は仮の値。
+
+## 9. v1 のレビュー（何を、なぜ変えたか）
+
+v1 をコードと照らし合わせたレビューで以下が見つかった。いずれも上の節で直した。
+
+| # | v1 での指摘 | 修正 |
+|---|---|---|
+| 1 | **矛盾:** カラー、ポジション、ジャンルが事務所の権限の下にあり、「事務所なしはプラットフォームだけ」のルールでマネージャーが締め出されるところだった | 共有の権限と `authorize_shared`（§3.3、§3.5） |
+| 2 | **フェーズ 0.4 が 2 つのものを黙って壊すところだった:** `bulk_products` が作る所有者のない商品をマネージャーが編集できなくなること、そしてどのマネージャーでも所有者のない注文を見て発送できるのは今は意図された仕様で、2 つのテストで固定されていること | `bulk_products` は管理者だけ。テストは意図した変更として書き直す（フェーズ 0.4） |
+| 3 | **見落としていた漏えい:** `GET /tickets/{id}` でどのマネージャーでもどのチケットでも読める | `bugs_JP.md` #43、フェーズ 0.5 |
+| 4 | 5 つの `scope_manager_*_page` 関数が `manager` 以外のロールにフェイルオープンで、v1 は挙げていなかった | 既定で拒否するページの絞り込み（§3.5） |
+| 5 | 最後のオーナーのルールに並行処理の考えがなかった: 2 人のオーナーが同時に互いを降格すると誰もいなくなる | 事務所の行のロック（§3.6） |
+| 6 | 移行で全員が editor になり、どの事務所も誰も招待できなくなる。v1 は誰がオーナーを決めるかを書いていなかった | リリース時の手順（フェーズ 2） |
+| 7 | Celery の抽選のタスクは FastAPI の外でユーザーを作る。v1 のプリンシパルは FastAPI の依存関係の中にあった | `Principal.from_user`、タスクの実行時に確認し直す（§3.5） |
+| 8 | 商品のページは事務所ごとにキャッシュされる。v1 はキーがどうなるかを書いていなかった | `CompanyScope` からキーを作る（§3.5） |
+| 9 | 1 ユーザー 1 事務所なら、所属のテーブルはリクエストごとの結合、移行、削除のマイグレーションを増やすだけ | 2 つのカラムと 2 つの `CHECK` 制約（§3.2） |
+| 10 | `order.read` で viewer に購入者の名前とメールが見えていた。決定 2 に反する | `buyer.read`（§3.3） |
+| 11 | `sales.read` を持つロールが `console.read` とまったく同じだった | 統合 |
+| 12 | 2 つのコンソールの統合がクリティカルパスにあったが、どの RBAC の目標にも必要ない | 任意、最後（F5） |
+| 13 | 「オーナーがスタッフのアカウントを直接作る」は決定 4 で置き換え | 招待（§3.7、フェーズ 3、F2） |
 
 ## 関連
 
-- `bugs_JP.md` #39〜#42（フェーズ 0）。
+- `bugs_JP.md` #39〜#43（フェーズ 0）、#20（招待に再利用するハッシュ化したトークン）、#38（認証の処理を 1 回の
+  クエリに保つべき理由）。
 - `database-design_JP.md` §4（今のロールの表）、§4.1（ファン限定の購入）、§10（監査ログが倣う
   `domain_events` のパターン）。
 - `architecture_JP.md` §2（ルーターとサービスの分担、例外）、§4（マイグレーションの慣習）。

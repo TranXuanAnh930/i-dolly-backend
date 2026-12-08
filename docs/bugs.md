@@ -327,6 +327,11 @@ still hold. That pass corrected line references, added the **Review** notes belo
 - [ ] **42. `users.is_active` is never checked.** No dependency or login path reads it, so a
   deactivated account keeps working, and no endpoint deactivates anyone. Found 2026-12-08. Fix:
   phase 0.2 (inactive users get 401 and cannot log in), deactivation itself in phase 3.
+- [ ] **43. Any manager can read any ticket.** `GET /tickets/{id}` (`app/router/events/ticket.py`)
+  lets every `admin` or `manager` through and only checks ownership for fans, so a manager of any
+  company can read another company's tickets, the holder's `user_id` included. The frontend doesn't
+  call it. Found 2026-12-08 while reviewing the RBAC plan. Fix: phase 0.5 of
+  `plans/rbac-redesign.md` (admin or the ticket's owner; later `buyer.read` on the ticket's company).
 - [x] **29. `manager-*-page` reads have no auth and no server-side company scoping.**
   `GET /concerts/manager-events-page`, `/groups/manager-groups-page`,
   `/idols/manager-idols-page`, `/idols/manager-idol-form-page`,

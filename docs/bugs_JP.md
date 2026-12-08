@@ -296,6 +296,11 @@
 - [ ] **42. `users.is_active` がどこでも確認されていない。** 依存関係もログインもこれを読まないので、無効化された
   アカウントも動き続け、誰かを無効化するエンドポイントもない。2026-12-08 に発見。修正: フェーズ 0.2（無効な
   ユーザーは 401、ログイン不可）、無効化そのものはフェーズ 3。
+- [ ] **43. どのマネージャーでも、どのチケットでも読める。** `GET /tickets/{id}`（`app/router/events/ticket.py`）は
+  `admin` と `manager` をすべて通し、所有者の確認はファンにしかしないので、どの事務所のマネージャーでも他の事務所の
+  チケットを、持ち主の `user_id` も含めて読める。フロントエンドは呼んでいない。2026-12-08 に RBAC のプランを
+  レビューしていて発見。修正: `plans/rbac-redesign_JP.md` のフェーズ 0.5（管理者かチケットの持ち主。後でチケットの
+  事務所に対する `buyer.read`）。
 - [x] **29. `manager-*-page` の読み取りに認証もサーバー側の事務所スコープもない。**
   `GET /concerts/manager-events-page`、`/groups/manager-groups-page`、`/idols/manager-idols-page`、
   `/idols/manager-idol-form-page`、`/products/manager-products-page`、`/products/manager-product-form-page` は認証の
