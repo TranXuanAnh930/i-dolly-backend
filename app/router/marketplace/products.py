@@ -91,6 +91,7 @@ def search_existing_product(id:uuid.UUID, _:None=Depends(rate_limit(10,60,ip_key
     return db_product
 
 # multipart/form-data (product fields plus an optional image file).
+# Admin-only: the product gets no album/merch detail, so it belongs to the platform.
 @router.post("/add_product", response_model=MessageResponse)
 def add_new_product(
     name: str = Form(...),
@@ -99,7 +100,7 @@ def add_new_product(
     quantity: int = Form(...),
     category_id: uuid.UUID = Form(...),
     image: UploadFile | None = File(None),
-    current_user:Users=Depends(require(Permission.product_manage)),
+    current_user:Users=Depends(require(Permission.platform_catalog)),
     db:Session=Depends(get_db),
 ) -> MessageResponse:
     image_url = None

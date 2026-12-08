@@ -891,7 +891,9 @@ Not used by the frontend (use `GET /products/{id}/detail`).
 - Response: same shape as `/pagination`
 - UI: merch catalog with filters/search applied
 
-### `POST /products/add_product` 🔒 manager+ — **multipart/form-data**, not JSON
+### `POST /products/add_product` 🔒 admin — **multipart/form-data**, not JSON
+The product gets no album/merch detail, so it is ownerless and belongs to the platform; managers
+create their company's products with `POST /products/add_with_detail`.
 - Request (form fields): `name` (str), `price` (float), `description` (str), `quantity` (int),
   `category_id` (uuid), `image` (file, optional, same constraints as idol images)
 - Response: `{"msg": "Product added successfully"}` — refetch to get the new product's `id`

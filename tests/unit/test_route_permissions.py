@@ -16,7 +16,7 @@ GATED = {
     ("GET", "/products/manager-products-page"): P.console_read,
     ("GET", "/products/manager-product-form-page"): P.console_read,
     ("GET", "/products/{id}/sales"): P.console_read,
-    ("POST", "/products/add_product"): P.product_manage,
+    ("POST", "/products/add_product"): P.platform_catalog,
     ("POST", "/products/add_with_detail"): P.product_manage,
     ("PUT", "/products/update/{id}"): P.product_manage,
     ("POST", "/products/{id}/image"): P.product_manage,

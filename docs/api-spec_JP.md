@@ -861,8 +861,10 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - レスポンス: `/pagination` と同じ形
 - UI: フィルタ／検索を適用したグッズのカタログ
 
-### `POST /products/add_product` 🔒 manager+ — **multipart/form-data**, not JSON
+### `POST /products/add_product` 🔒 admin — **multipart/form-data**, not JSON
 （JSON ではなく **multipart/form-data**）
+作られる商品にはアルバム／グッズの詳細がないので、所有者なしでプラットフォームのものになる。マネージャーは自分の
+事務所の商品を `POST /products/add_with_detail` で作る。
 - リクエスト（フォームのフィールド）: `name`（str）、`price`（float）、`description`（str）、`quantity`（int）、
   `category_id`（uuid）、`image`（ファイル、任意、アイドルの画像と同じ制約）
 - レスポンス: `{"msg": "Product added successfully"}` — 新しい商品の `id` を得るには再取得する
