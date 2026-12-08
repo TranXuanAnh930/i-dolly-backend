@@ -7,10 +7,10 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from app.authz import CompanyScope, Permission, ScopeKind, scope_for
+from app.authz.deps import require
 from app.cache.cache_service import CacheService
 from app.cache.rate_limit import ip_key, rate_limit, user_key
 from app.db.models.identity import Users
-from app.deps.auth import require_admin, require_manager_or_admin
 from app.deps.db import get_db
 from app.exception.common import ServiceError
 from app.exception.handlers import request_validation_error
@@ -59,12 +59,12 @@ def _page_scope(current_user: Users, company_id: uuid.UUID | None) -> CompanySco
     return scope
 
 @router.get("/manager-products-page", response_model=ManagerProductsPageRead)
-def get_manager_products_page_data(company_id: uuid.UUID | None = None, current_user: Users = Depends(require_manager_or_admin), _: None = Depends(rate_limit(30, 60, user_key)), db: Session = Depends(get_db)) -> ManagerProductsPageRead:
+def get_manager_products_page_data(company_id: uuid.UUID | None = None, current_user: Users = Depends(require(Permission.console_read)), _: None = Depends(rate_limit(30, 60, user_key)), db: Session = Depends(get_db)) -> ManagerProductsPageRead:
     scope = _page_scope(current_user, company_id)
     return CacheService.get_cached_manager_products_page(db, scope.company_id, scope.include_ownerless)
 
 @router.get("/manager-product-form-page", response_model=ManagerProductFormPageRead)
-def get_manager_product_form_page_data(company_id: uuid.UUID | None = None, current_user: Users = Depends(require_manager_or_admin), _: None = Depends(rate_limit(30, 60, user_key)), db: Session = Depends(get_db)) -> ManagerProductFormPageRead:
+def get_manager_product_form_page_data(company_id: uuid.UUID | None = None, current_user: Users = Depends(require(Permission.console_read)), _: None = Depends(rate_limit(30, 60, user_key)), db: Session = Depends(get_db)) -> ManagerProductFormPageRead:
     scope = _page_scope(current_user, company_id)
     page = CacheService.get_cached_manager_product_form_page(db, scope.company_id, scope.include_ownerless)
     return ProductService.scope_manager_product_form_page(page, current_user)
@@ -74,7 +74,7 @@ def get_product_sales(
     id: uuid.UUID,
     page: int = Query(1, ge=1),
     limit: int = Query(10, ge=1, le=50),
-    current_user: Users = Depends(require_manager_or_admin),
+    current_user: Users = Depends(require(Permission.console_read)),
     db: Session = Depends(get_db),
 ) -> ProductSalesPageRead:
     try:
@@ -99,7 +99,7 @@ def add_new_product(
     quantity: int = Form(...),
     category_id: uuid.UUID = Form(...),
     image: UploadFile | None = File(None),
-    current_user:Users=Depends(require_manager_or_admin),
+    current_user:Users=Depends(require(Permission.product_manage)),
     db:Session=Depends(get_db),
 ) -> MessageResponse:
     image_url = None
@@ -140,7 +140,7 @@ def add_new_product_with_detail(
     edition: str | None = Form(None),
     color_id: uuid.UUID | None = Form(None),
     image: UploadFile | None = File(None),
-    current_user: Users = Depends(require_manager_or_admin),
+    current_user: Users = Depends(require(Permission.product_manage)),
     db: Session = Depends(get_db),
 ) -> MessageResponse:
     try:
@@ -170,7 +170,7 @@ def add_new_product_with_detail(
     return MessageResponse(msg="Product added successfully")
 
 @router.put("/update/{id}", response_model=MessageResponse)
-def update_existing_product(id:uuid.UUID, product:ProductCreate, current_user:Users=Depends(require_manager_or_admin), db:Session=Depends(get_db)) -> MessageResponse:
+def update_existing_product(id:uuid.UUID, product:ProductCreate, current_user:Users=Depends(require(Permission.product_manage)), db:Session=Depends(get_db)) -> MessageResponse:
     try:
         ProductService.update_product(db, id, product, current_user)
     except ServiceError as e:
@@ -181,7 +181,7 @@ def update_existing_product(id:uuid.UUID, product:ProductCreate, current_user:Us
     return MessageResponse(msg="Product Updated successfully")
 
 @router.post("/{id}/image", response_model=MessageResponse)
-def upload_product_image(id:uuid.UUID, image: UploadFile = File(...), current_user:Users=Depends(require_manager_or_admin), db:Session=Depends(get_db)) -> MessageResponse:
+def upload_product_image(id:uuid.UUID, image: UploadFile = File(...), current_user:Users=Depends(require(Permission.product_manage)), db:Session=Depends(get_db)) -> MessageResponse:
     """Replace a product's image only."""
     try:
         image_url = get_storage().save(image, subfolder="products")
@@ -197,7 +197,7 @@ def upload_product_image(id:uuid.UUID, image: UploadFile = File(...), current_us
     return MessageResponse(msg="Product image updated successfully")
 
 @router.delete("/delete/{id}", response_model=MessageResponse)
-def delete_existing_product(id:uuid.UUID, current_user:Users=Depends(require_manager_or_admin), db:Session=Depends(get_db)) -> MessageResponse:
+def delete_existing_product(id:uuid.UUID, current_user:Users=Depends(require(Permission.product_manage)), db:Session=Depends(get_db)) -> MessageResponse:
     # Soft delete; see product_service.delete_product.
     try:
         ProductService.delete_product(db, id, current_user)
@@ -210,7 +210,7 @@ def delete_existing_product(id:uuid.UUID, current_user:Users=Depends(require_man
     return MessageResponse(msg="Product Deleted successfully")
 
 @router.patch("/activate/{id}", response_model=MessageResponse)
-def activate_existing_product(id:uuid.UUID, current_user:Users=Depends(require_manager_or_admin), db:Session=Depends(get_db)) -> MessageResponse:
+def activate_existing_product(id:uuid.UUID, current_user:Users=Depends(require(Permission.product_manage)), db:Session=Depends(get_db)) -> MessageResponse:
     try:
         ProductService.reactivate_product(db, id, current_user)
     except ServiceError as e:
@@ -224,7 +224,7 @@ def activate_existing_product(id:uuid.UUID, current_user:Users=Depends(require_m
 # Not used by the frontend.
 # Admin-only: the products it creates have no album/merch detail, so they belong to the platform.
 @router.post("/bulk_products", response_model=MessageResponse)
-def add_new_bulk_products(product:List[ProductCreate], current_user:Users=Depends(require_admin), db:Session=Depends(get_db)) -> MessageResponse:
+def add_new_bulk_products(product:List[ProductCreate], current_user:Users=Depends(require(Permission.platform_catalog)), db:Session=Depends(get_db)) -> MessageResponse:
     try:
         db_product = ProductService.add_bulk_products(db, product)
     except ServiceError as e:

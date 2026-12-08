@@ -5,11 +5,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.authz import Permission, ScopeKind, scope_for
+from app.authz.deps import require
 from app.cache.rate_limit import rate_limit, user_key
 from app.db.models.identity import Users
 from app.db.models.marketplace import Order as OrderModel
 from app.db.models.marketplace import ShippingStatus as ModelShippingStatus
-from app.deps.auth import get_current_user, require_admin, require_manager_or_admin
+from app.deps.auth import get_current_user
 from app.deps.db import get_db
 from app.exception.checkout import (
     AddressIdError,
@@ -58,7 +59,7 @@ def get_manager_orders_page_data(
     company_id: uuid.UUID | None = None,
     page: int = Query(1, ge=1),
     limit: int = Query(10, ge=1, le=50),
-    current_user: Users = Depends(require_manager_or_admin),
+    current_user: Users = Depends(require(Permission.buyer_read)),
     db: Session = Depends(get_db),
 ) -> ManagerOrdersPageRead:
     # Staff always see their own company; only admins may choose company_id, and only they see
@@ -90,14 +91,14 @@ def shipping_status(order_id:uuid.UUID, user:Users=Depends(get_current_user), db
 
 # Admin-only override to set any status. The normal path is the manager "Ship" button below.
 @router.patch("/update_shipping_status/{order_id}", response_model=None)
-def update_status(new_status:SchemaShippingStatus, order_id:uuid.UUID, user:Users=Depends(require_admin), db:Session=Depends(get_db)) -> ModelShippingStatus:
+def update_status(new_status:SchemaShippingStatus, order_id:uuid.UUID, user:Users=Depends(require(Permission.platform_orders)), db:Session=Depends(get_db)) -> ModelShippingStatus:
     try:
         return OrderService.update_shipping_status(db, new_status, order_id)
     except ServiceError as e:
         raise HTTPException(status_code=e.status_code, detail=str(e)) from e
 
 @router.patch("/{order_id}/ship", response_model=Order)
-def ship_order(order_id:uuid.UUID, user:Users=Depends(require_manager_or_admin), db:Session=Depends(get_db)) -> OrderModel:
+def ship_order(order_id:uuid.UUID, user:Users=Depends(require(Permission.order_fulfil)), db:Session=Depends(get_db)) -> OrderModel:
     try:
         return OrderService.ship_order(db, order_id, user)
     except ServiceError as e:

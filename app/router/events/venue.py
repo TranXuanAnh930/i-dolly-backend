@@ -4,11 +4,12 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.authz import Permission
+from app.authz.deps import require
 from app.cache.cache_service import CacheService
 from app.cache.rate_limit import ip_key, rate_limit
 from app.db.models.events import Venue
 from app.db.models.identity import Users
-from app.deps.auth import require_admin
 from app.deps.db import get_db
 from app.exception.common import ServiceError
 from app.schema.common import MessageResponse
@@ -20,7 +21,7 @@ router = APIRouter(prefix="/venues", tags=["Venues"])
 
 # Not used by the frontend (nor is the rest of this router).
 @router.post("/add", response_model=VenueRead)
-def add_new_venue(venue: VenueCreate, current_user: Users = Depends(require_admin), db: Session = Depends(get_db)) -> Venue:
+def add_new_venue(venue: VenueCreate, current_user: Users = Depends(require(Permission.platform_catalog)), db: Session = Depends(get_db)) -> Venue:
     result = VenueService.add_venue(db, venue)
     CacheService.delete_cached_venues()
     return result
@@ -41,7 +42,7 @@ def get_venue_by_id(id: uuid.UUID, db: Session = Depends(get_db)) -> Venue:
 
 # Not used by the frontend.
 @router.put("/update/{id}", response_model=VenueRead)
-def update_existing_venue(id: uuid.UUID, data: VenueUpdate, current_user: Users = Depends(require_admin), db: Session = Depends(get_db)) -> Venue:
+def update_existing_venue(id: uuid.UUID, data: VenueUpdate, current_user: Users = Depends(require(Permission.platform_catalog)), db: Session = Depends(get_db)) -> Venue:
     try:
         db_venue = VenueService.update_venue(db, id, data)
     except ServiceError as e:
@@ -51,7 +52,7 @@ def update_existing_venue(id: uuid.UUID, data: VenueUpdate, current_user: Users 
 
 # Not used by the frontend.
 @router.delete("/delete/{id}", response_model=MessageResponse)
-def delete_existing_venue(id: uuid.UUID, current_user: Users = Depends(require_admin), db: Session = Depends(get_db)) -> MessageResponse:
+def delete_existing_venue(id: uuid.UUID, current_user: Users = Depends(require(Permission.platform_catalog)), db: Session = Depends(get_db)) -> MessageResponse:
     result = VenueService.delete_venue(db, id)
     if not result:
         raise HTTPException(status_code=404, detail="Venue not found")

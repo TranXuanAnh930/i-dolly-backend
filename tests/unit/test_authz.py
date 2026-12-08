@@ -129,6 +129,21 @@ def test_authorize_takes_a_user_row_too():
         authorize(user("manager", COMPANY), P.talent_manage, OTHER)
 
 
+def test_a_lazy_company_is_only_looked_up_when_it_matters():
+    calls = []
+
+    def lookup():
+        calls.append(1)
+        return COMPANY
+
+    authorize(ADMIN, P.product_manage, lookup)
+    with pytest.raises(ForbiddenError):
+        authorize(FAN, P.product_manage, lookup)
+    assert calls == []  # an admin passes and a fan fails without it
+    authorize(EDITOR, P.product_manage, lookup)
+    assert calls == [1]
+
+
 def test_the_callers_message_is_kept():
     with pytest.raises(ForbiddenError, match="own company's idols"):
         authorize(EDITOR, P.talent_manage, OTHER, "Managers can only manage their own company's idols")

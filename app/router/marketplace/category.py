@@ -4,10 +4,11 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.authz import Permission
+from app.authz.deps import require
 from app.cache.rate_limit import ip_key, rate_limit
 from app.db.models.identity import Users
 from app.db.models.marketplace import Category
-from app.deps.auth import require_admin
 from app.deps.db import get_db
 from app.exception.common import ServiceError
 from app.schema.common import MessageResponse
@@ -18,7 +19,7 @@ router = APIRouter(prefix="/categories", tags=["Category"])
 
 # Not used by the frontend (nor is the rest of this router).
 @router.post("/add", response_model=MessageResponse)
-def add_new_category(category:CategoryBase, db:Session=Depends(get_db), current_user:Users = Depends(require_admin)) -> MessageResponse:
+def add_new_category(category:CategoryBase, db:Session=Depends(get_db), current_user:Users = Depends(require(Permission.platform_catalog))) -> MessageResponse:
     CategoryService.add_categories(db, category)
     return MessageResponse(msg="Category added successfully")
 
@@ -30,7 +31,7 @@ def see_categories(_:None=Depends(rate_limit(10,60,ip_key)), db:Session=Depends(
 
 # Not used by the frontend.
 @router.put("/update", response_model=MessageResponse)
-def update_existing_category(new_category:CategoryUpdate, id:uuid.UUID, db:Session=Depends(get_db), current_user:Users=Depends(require_admin)) -> MessageResponse:
+def update_existing_category(new_category:CategoryUpdate, id:uuid.UUID, db:Session=Depends(get_db), current_user:Users=Depends(require(Permission.platform_catalog))) -> MessageResponse:
     try:
         CategoryService.update_category(db, id, new_category)
     except ServiceError as e:
@@ -39,7 +40,7 @@ def update_existing_category(new_category:CategoryUpdate, id:uuid.UUID, db:Sessi
 
 # Not used by the frontend.
 @router.delete("/delete/{id}", response_model=MessageResponse)
-def delete_existing_category(id:uuid.UUID, db:Session=Depends(get_db), current_user:Users=Depends(require_admin)) -> MessageResponse:
+def delete_existing_category(id:uuid.UUID, db:Session=Depends(get_db), current_user:Users=Depends(require(Permission.platform_catalog))) -> MessageResponse:
     try:
         result = CategoryService.delete_category(db, id)
     except ServiceError as e:

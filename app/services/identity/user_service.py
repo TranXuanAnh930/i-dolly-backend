@@ -79,7 +79,7 @@ class UserService:
         user = db.get(Users, user_id)
         if not user:
             return None
-        # role is what require_admin checks; is_admin is a deprecated column kept in sync until it's
+        # role is what the authz checks read; is_admin is a deprecated column kept in sync until it's
         # dropped.
         if user.role == UserRole.admin:
             return False

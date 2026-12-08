@@ -4,10 +4,12 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from app.authz import Permission
+from app.authz.deps import require
 from app.cache.rate_limit import rate_limit, user_key
 from app.db.models.events import Ticket
 from app.db.models.identity import Users
-from app.deps.auth import get_current_user, require_admin, require_manager_or_admin
+from app.deps.auth import get_current_user
 from app.deps.db import get_db
 from app.exception.checkout import (
     CartItemError,
@@ -70,7 +72,7 @@ def checkout_won_lottery_ticket(ticket_id: uuid.UUID, data: WonTicketCheckoutCre
 
 # Not used by the frontend.
 @router.post("/add", response_model=TicketRead)
-def add_new_ticket(data: TicketCreate, current_user: Users = Depends(require_admin), db: Session = Depends(get_db)) -> Ticket:
+def add_new_ticket(data: TicketCreate, current_user: Users = Depends(require(Permission.platform_tickets)), db: Session = Depends(get_db)) -> Ticket:
     try:
         return TicketService.add_ticket(db, data)
     except TriggerViolationError as e:
@@ -88,7 +90,7 @@ def get_concert_sales(
     concert_id: uuid.UUID,
     page: int = Query(1, ge=1),
     limit: int = Query(10, ge=1, le=50),
-    current_user: Users = Depends(require_manager_or_admin),
+    current_user: Users = Depends(require(Permission.console_read)),
     db: Session = Depends(get_db),
 ) -> TicketSalesPageRead:
     try:
@@ -106,7 +108,7 @@ def get_ticket_by_id(id: uuid.UUID, current_user: Users = Depends(get_current_us
 
 # Not used by the frontend.
 @router.put("/update/{id}", response_model=TicketRead)
-def update_existing_ticket(id: uuid.UUID, data: TicketUpdate, current_user: Users = Depends(require_admin), db: Session = Depends(get_db)) -> Ticket:
+def update_existing_ticket(id: uuid.UUID, data: TicketUpdate, current_user: Users = Depends(require(Permission.platform_tickets)), db: Session = Depends(get_db)) -> Ticket:
     try:
         return TicketService.update_ticket(db, id, data)
     except ServiceError as e:
@@ -114,7 +116,7 @@ def update_existing_ticket(id: uuid.UUID, data: TicketUpdate, current_user: User
 
 # Not used by the frontend.
 @router.delete("/delete/{id}", response_model=MessageResponse)
-def delete_existing_ticket(id: uuid.UUID, current_user: Users = Depends(require_admin), db: Session = Depends(get_db)) -> MessageResponse:
+def delete_existing_ticket(id: uuid.UUID, current_user: Users = Depends(require(Permission.platform_tickets)), db: Session = Depends(get_db)) -> MessageResponse:
     try:
         TicketService.delete_ticket(db, id)
     except ServiceError as e:

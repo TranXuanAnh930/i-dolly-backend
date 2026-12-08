@@ -4,10 +4,12 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.authz import Permission
+from app.authz.deps import require
 from app.cache.rate_limit import rate_limit, user_key
 from app.db.models.events import LotteryEntry
 from app.db.models.identity import Users
-from app.deps.auth import get_current_user, require_manager_or_admin
+from app.deps.auth import get_current_user
 from app.deps.db import get_db
 from app.exception.common import ServiceError
 from app.exception.db_triggers import TriggerViolationError
@@ -42,7 +44,7 @@ def list_my_entries(current_user: Users = Depends(get_current_user), db: Session
     return result
 
 @router.get("/campaign/{campaign_id}", response_model=List[LotteryEntryRead])
-def list_campaign_entries(campaign_id: uuid.UUID, current_user: Users = Depends(require_manager_or_admin), db: Session = Depends(get_db)) -> list[LotteryEntry]:
+def list_campaign_entries(campaign_id: uuid.UUID, current_user: Users = Depends(require(Permission.buyer_read)), db: Session = Depends(get_db)) -> list[LotteryEntry]:
     try:
         result = LotteryEntryService.get_entries_for_campaign(db, campaign_id, current_user)
     except ServiceError as e:
@@ -52,7 +54,7 @@ def list_campaign_entries(campaign_id: uuid.UUID, current_user: Users = Depends(
 # Won and lost entries across every campaign of a concert, each with the winner's email and ticket
 # payment status.
 @router.get("/concert/{concert_id}/results", response_model=List[LotteryDrawResultRead])
-def list_concert_draw_results(concert_id: uuid.UUID, current_user: Users = Depends(require_manager_or_admin), db: Session = Depends(get_db)) -> list[LotteryDrawResultRead]:
+def list_concert_draw_results(concert_id: uuid.UUID, current_user: Users = Depends(require(Permission.buyer_read)), db: Session = Depends(get_db)) -> list[LotteryDrawResultRead]:
     try:
         result = LotteryEntryService.get_draw_results_for_concert(db, concert_id, current_user)
     except ServiceError as e:
