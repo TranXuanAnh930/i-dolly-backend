@@ -57,9 +57,9 @@ the original migration) since `ALTER TABLE ... RENAME TO` doesn't touch constrai
 
 ## 2. What's built
 
-- **Identity/RBAC**: `users.role`/`company_id`, `management_companies`, `require_admin`/
-  `require_manager_or_admin` (`app/deps/auth.py`), company-scoping helpers on every
-  company-owned resource's service. `UserOut` returns `role`/`company_id`. Admins can create a
+- **Identity/RBAC**: `users.role`/`company_id`, `management_companies`, and `app/authz`: every
+  staff route declares a permission, services check the company with `authorize`, lists use
+  `scope_for` (§4 item 74; the redesign's later phases are in `plans/rbac-redesign.md`). `UserOut` returns `role`/`company_id`. Admins can create a
   `role="manager"` account tied to a company directly via `POST /profile/create-manager`.
 - **Talent**: `groups`, `idols`, `idol_colors`, `positions`/`idol_positions` — full ORM + schema +
   service + router, company-scoped CRUD.
@@ -1652,6 +1652,41 @@ newly introduced.
       constraints), company soft deactivation, an endpoint to deactivate users, and opening
       `GET /tickets/{id}` to the ticket's company through `buyer.read`.
 
+74. **Phase 1 of the RBAC redesign: one authorization module, no change in behaviour**
+    (`plans/rbac-redesign.md` §3.5, phase 1).
+    - **`app/authz`**: `Permission` (company / shared / platform), `ROLE_PERMISSIONS` (the §3.4
+      matrix; `editor` is what a manager could already do), `Principal.from_user` (a manager with a
+      company is an `editor` until company roles are stored, phase 2), `CompanyScope`,
+      `authorize` / `authorize_shared` / `scope_for` (raise `ForbiddenError`; `authorize` takes a
+      lazy company lookup so an admin's request makes none), `ownership.py` (the company resolvers,
+      moved verbatim from the services), and `deps.require(permission)`, the route gate.
+    - **Services:** the twelve `_manager_scope_violation` copies, the draw service's own check and
+      the inline company checks (ticket sales, analytics, `add_with_detail`) are `authorize` calls
+      with their old messages; the five `scope_manager_*_page` filters use `scope_for` and deny by
+      default; shipping uses `order.fulfil`. Three identical idol/group-to-company helpers are one
+      `company_of_artist`.
+    - **Routers:** all 78 gated routes declare a permission; `require_admin` and
+      `require_manager_or_admin` are deleted. No router compares roles any more: the products and
+      orders pages take a `CompanyScope`, and `PUT /concerts/lottery-draw/{id}` calls
+      `ConcertService.get_drawable_concert` instead of the service's private helper. The draw task
+      checks `lottery.draw` again when it runs.
+    - **Route coverage test** (`tests/unit/test_route_permissions.py`): every route needing a user
+      is gated or on an explicit list of the user's own routes, and each gate matches a table.
+      Removing one gate fails it, naming the route.
+    - **One behaviour change, its own commit:** `POST /products/add_product` is admin-only
+      (`platform.catalog`). It creates a product with no detail, which phase 0 made platform-owned,
+      so a manager could create one and then not manage it. Phase 0 had closed `bulk_products` and
+      missed this route; mapping every route to a permission surfaced it (`bugs.md` #41).
+    - **Proof of no behaviour change:** `tests/integration/test_permissions.py` is unchanged from
+      `develop` and passes; so does the rest of the suite.
+    - **Tests:** `tests/unit/test_authz.py` (122: the matrix as a table, scopes, the no-company,
+      ownerless and shared-lookup rules, the lazy lookup, the gate's refusals),
+      `test_route_permissions.py` (3), one integration test for `add_product`.
+    - Verified: 858 unit and 534 integration tests pass, ruff clean.
+    - **Not done (later phases):** `users.company_role` and the `owner` / `viewer` roles (phase 2),
+      invitations and team management (phase 3), the audit log (phase 4), permissions in
+      `/profile/me` and the 403 body (phase 5). Until phase 2 every manager is an editor.
+
 ## 5. Deliberately deferred — next phase, not forgotten
 
 - ~~**Group/idol CRUD success-path integration coverage**~~ — **DONE**:
@@ -1827,8 +1862,8 @@ the draw algorithm. Trigger granularity is per concert, not per campaign — `da
 §5.2's rank cascade needs every tier's campaign for one concert drawn together, or a fan's
 "at most one ticket per concert" guarantee breaks.
 
-**RBAC**: the same one-level `_manager_scope_violation(current_user, concert.company_id)` check
-`concert_service`/`ticket_type_service` use, since concerts carry `company_id` directly.
+**RBAC**: `authorize(current_user, Permission.lottery_draw, concert.company_id)`, checked when the
+draw is requested and again when the task runs, since concerts carry `company_id` directly.
 
 **Concurrency guard**: `with_for_update()` on every target `ticket_types` row for the concert, the
 `lottery_campaigns` rows under them, and their `pending` `lottery_entries`. No explicit lock

@@ -194,15 +194,26 @@ FastAPI は `async def` のハンドラーをイベントループ上で直接�
   ワーカーでは、Celery が起動時にルートのハンドラーを置き換えるので、レコードは Celery の形式で、その `--loglevel` で
   出力される。ライブラリのロガー（SQLAlchemy、httpx など）はルートのデフォルトの `WARNING` のまま。`app/` に
   `print()` はない。送信に失敗したメールはトレースバック付きでログに出し、リトライはしない。
-- **`app/deps/auth.py::get_current_user`** — Bearer JWT をデコードし、`Users` 行を読み込み、`request.state.user` を
-  設定する（レートリミッターの `user_key` が読む）。`require_admin`/`require_manager_or_admin` は、非推奨の
-  `is_admin` bool ではなく `current_user.role` をチェックする。
-- **事務所スコープ**: テナントごとの Postgres スキーマではなく、共有スキーマ + `company_id` カラム + サービス層での
-  フィルタリング。事務所が所有するリソースを管理するすべてのサービスは `_manager_scope_violation(current_user,
-  company_id)` ヘルパーを持つ — マネージャーが自分の事務所の外で操作しようとしたときに `True` となり、
-  `ForbiddenError` として送出される。読み取りはスコープしない。`products` は自身の `company_id` カラムを持たないので、
-  `product_service._resolve_product_company_id()` を通じて間接的に `company_id` を解決する。`categories` には
-  スコープがない — 更新系のエンドポイントはすべて `require_admin` 専用。
+- **`app/deps/auth.py::get_current_user`** — Bearer JWT をデコードし、`Users` 行を読み込み（無効化されたものは
+  拒否する）、`request.state.user` を設定する（レートリミッターの `user_key` が読む）。
+- **認可: `app/authz`**（`plans/rbac-redesign_JP.md` §3.5）。`Permission` は事務所／共有／プラットフォームの印の付いた
+  enum。`roles.py` が事務所のロールを権限に対応させる（管理者はすべて持つ）。`Principal.from_user(user)` が誰が操作して
+  いて何を持つかを表す。テナントごとの Postgres スキーマや行レベルセキュリティではなく、共有スキーマ + `company_id`
+  カラム + サービス層での確認。
+  - **新しいスタッフ用のルート**は 1 つの権限を宣言する: `current_user: Users = Depends(require(Permission.X))`
+    （`app/authz/deps.py`）。入口は「どこかの事務所で X を持つか」だけを問う。その後、ルートを
+    `tests/unit/test_route_permissions.py` の表に加える。ユーザーが必要なのに入口のないルートは、ユーザー自身のルートの
+    リストになければそのテストで失敗する。
+  - **事務所はサービスが確認する**: `authorize(current_user, Permission.X, company_id, message)` は
+    `ForbiddenError` を送出する。管理者は通り、それ以外は権限と自分の事務所が必要で、事務所のないリソース（`None`:
+    所有者のない商品）はプラットフォームのもの。管理者のときに調べるのを省きたい場合、`company_id` には管理者以外の
+    ときだけ呼ばれる関数を渡せる。すべての事務所が共有する参照用のテーブルは `authorize_shared` を使う。
+  - **一覧**は `scope_for(current_user, Permission.X, requested_company_id)` が返す `CompanyScope`（すべての事務所、
+    1 つの事務所、なし）を受け取る — 「すべて」を意味する `company_id=None` は使わない。管理者は事務所を選ぶか
+    すべてを、所有者のない商品付きで受け取る。スタッフは何を求めても自分の事務所を受け取る。
+  - **行がどの事務所のものか**は `app/authz/ownership.py`（`company_of_artist`、`company_of_product`、
+    `company_of_ticket_type`）にある。商品はアルバム／グッズの詳細のアイドルかグループを通じて事務所にたどり着く。
+  - アカウントの種類についてのルールはサービスに残る: 購入できるのはファンだけ、マネージャーは作成後に価格を変えられない。
 - **`app/cache/rate_limit.py::rate_limit(limit, window, key_func)`** — 依存性のファクトリ
   （`Depends(rate_limit(5, 60, ip_key))`）。キーにはルートのパスを含める（`_route_key`）ので、同じ `key_func` を
   共有するエンドポイント同士がカウンターを共有することはない。各リクエストは 1 つの `MULTI` トランザクションを

@@ -842,6 +842,11 @@ Migrations: `a1c5e7f9b3d2` (column), `b3d7f1a5c9e4` (order items FK), `c5e9a3b7d
 | Buy a direct-sale ticket (inside an open campaign window) | ❌ | ❌ | ✅ |
 | View/mark-read own notifications | ✅ | ✅ (e.g. lottery draw status) | ✅ |
 
+**Now `app/authz`** (`project_status.md` §4 item 74): every route declares a permission
+(`require(Permission.X)`) and services check the company with `authorize`; the role table above
+becomes the permission matrix in `plans/rbac-redesign.md` §3.4 as company roles land. The rest of
+this section is how the first version was built, kept for its reasoning.
+
 **`require_manager_or_admin` is now built** (`app/deps/auth.py`, alongside a matching
 `require_admin`) — replaces the inline `if not current_user.is_admin: raise HTTPException(...)`
 duplicated across `products.py`/`category.py`/`order.py`/`user.py`. Both check `current_user.role`, not `is_admin` — role is the source of truth now that

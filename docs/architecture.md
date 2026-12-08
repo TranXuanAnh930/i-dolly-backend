@@ -214,16 +214,29 @@ The `FOR UPDATE` locking in checkout and the lottery draw is what keeps that saf
   Celery replaces the root handlers at startup and the records come out in Celery's format at its
   `--loglevel`. Library loggers (SQLAlchemy, httpx, ...) stay at the root's default `WARNING`. No
   `print()` in `app/`. Failed emails are logged with their traceback and not retried.
-- **`app/deps/auth.py::get_current_user`** — decodes the bearer JWT, loads the `Users` row, sets
-  `request.state.user` (read by the rate limiter's `user_key`). `require_admin`/
-  `require_manager_or_admin` check `current_user.role`, not the deprecated `is_admin` bool.
-- **Company scoping**: shared schema + a `company_id` column + service-layer filtering, not
-  per-tenant Postgres schemas. Every service managing a company-owned resource has a
-  `_manager_scope_violation(current_user, company_id)` helper — `True` for a manager acting
-  outside their own company, raised as `ForbiddenError`. Reads stay unscoped. `products` resolves
-  `company_id` indirectly via `product_service._resolve_product_company_id()`, since a product has
-  no `company_id` column of its own. `categories` has no scoping — every mutating endpoint is
-  `require_admin`-only.
+- **`app/deps/auth.py::get_current_user`** — decodes the bearer JWT, loads the `Users` row
+  (refusing a deactivated one), sets `request.state.user` (read by the rate limiter's `user_key`).
+- **Authorization: `app/authz`** (`plans/rbac-redesign.md` §3.5). `Permission` is an enum tagged
+  company / shared / platform; `roles.py` maps company roles to permissions (admins hold all);
+  `Principal.from_user(user)` says who is acting and what they hold. Shared schema + a `company_id`
+  column + service-layer checks, not per-tenant Postgres schemas or row-level security.
+  - **A new staff route** declares one permission: `current_user: Users =
+    Depends(require(Permission.X))` (`app/authz/deps.py`). The gate only asks "holds X for some
+    company". Then add the route to `tests/unit/test_route_permissions.py`'s table; a route that
+    needs a user and has no gate fails that test unless it's on the list of the user's own routes.
+  - **The service checks the company**: `authorize(current_user, Permission.X, company_id,
+    message)` raises `ForbiddenError`; admins pass, anyone else needs the permission and their own
+    company, and a resource with no company (`None`: an ownerless product) is the platform's.
+    `company_id` may be a function, called only for non-admins, when the lookup should be skipped
+    for an admin. The lookup tables every company shares use `authorize_shared`.
+  - **Lists** take `scope_for(current_user, Permission.X, requested_company_id)`, a `CompanyScope`
+    (every company, one company, or none) — never `company_id=None` meaning "all". Admins choose a
+    company or get all, with ownerless products; staff get their own company whatever they ask.
+  - **Which company owns a row** is in `app/authz/ownership.py` (`company_of_artist`,
+    `company_of_product`, `company_of_ticket_type`); a product reaches its company through its
+    album/merch detail's idol or group.
+  - Rules about the account type stay in the services: only fans buy, managers can't change a
+    price after creation.
 - **`app/cache/rate_limit.py::rate_limit(limit, window, key_func)`** — a dependency factory
   (`Depends(rate_limit(5, 60, ip_key))`). Keys fold in the route path (`_route_key`) so endpoints
   sharing a `key_func` don't share a counter. Each request runs one `MULTI` transaction:

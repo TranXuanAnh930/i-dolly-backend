@@ -51,8 +51,9 @@ Desktop のエンジンに接続できなかった。**その後、実際に実�
 
 ## 2. 作られているもの
 
-- **Identity／RBAC**: `users.role`/`company_id`、`management_companies`、`require_admin`/`require_manager_or_admin`
-  （`app/deps/auth.py`）、事務所が所有するすべてのリソースのサービスにある事務所スコープのヘルパー。`UserOut` は
+- **Identity／RBAC**: `users.role`/`company_id`、`management_companies`、そして `app/authz`: スタッフ用のすべての
+  ルートが権限を宣言し、サービスが `authorize` で事務所を確認し、一覧は `scope_for` を使う（§4 項目 74。再設計の後の
+  フェーズは `plans/rbac-redesign_JP.md`）。`UserOut` は
   `role`/`company_id` を返す。管理者は `POST /profile/create-manager` で、事務所に紐づく `role="manager"` の
   アカウントを直接作成できる。
 - **Talent**: `groups`、`idols`、`idol_colors`、`positions`/`idol_positions` — 完全な ORM + スキーマ + サービス +
@@ -1421,6 +1422,37 @@ HTTP で機能を動かし（登録 → パスワードリセットを要求 →
     - **未対応（後のフェーズ）:** データベースの安全網（`ON DELETE RESTRICT`、`CHECK` 制約）、事務所の論理的な無効化、
       ユーザーを無効化するエンドポイント、`buyer.read` によるチケットの事務所への `GET /tickets/{id}` の開放。
 
+74. **RBAC の再設計のフェーズ 1: 認可のモジュールを 1 つに、振る舞いは変えない**（`plans/rbac-redesign_JP.md` §3.5、
+    フェーズ 1）。
+    - **`app/authz`**: `Permission`（事務所／共有／プラットフォーム）、`ROLE_PERMISSIONS`（§3.4 の表。`editor` は
+      マネージャーがすでにできたこと）、`Principal.from_user`（事務所のあるマネージャーは、事務所のロールが保存される
+      フェーズ 2 までは `editor`）、`CompanyScope`、`authorize` / `authorize_shared` / `scope_for`（`ForbiddenError` を
+      送出する。`authorize` は事務所の遅延の調べ方を受け取るので、管理者のリクエストでは調べない）、`ownership.py`
+      （サービスからそのまま移した事務所の解決関数）、ルートの入口の `deps.require(permission)`。
+    - **サービス:** 12 個の `_manager_scope_violation` の複製、抽選のサービス自身の確認、インラインの事務所の確認
+      （チケットの売上、分析、`add_with_detail`）は、元のメッセージのまま `authorize` の呼び出しになった。5 つの
+      `scope_manager_*_page` の絞り込みは `scope_for` を使い、既定で拒否する。発送は `order.fulfil` を使う。まったく
+      同じ 3 つのアイドル／グループから事務所への関数は 1 つの `company_of_artist` になった。
+    - **ルーター:** 入口のある 78 のルートすべてが権限を宣言する。`require_admin` と `require_manager_or_admin` は
+      削除した。ロールを比較するルーターはもうない: 商品と注文のページは `CompanyScope` を受け取り、
+      `PUT /concerts/lottery-draw/{id}` はサービスの非公開のヘルパーではなく `ConcertService.get_drawable_concert` を
+      呼ぶ。抽選のタスクは実行時に `lottery.draw` をもう一度確認する。
+    - **ルートの網羅テスト**（`tests/unit/test_route_permissions.py`）: ユーザーが必要なルートはすべて入口があるか、
+      ユーザー自身のルートの明示的なリストにあり、各入口は表と一致する。入口を 1 つ外すと、そのルートの名前を挙げて
+      失敗する。
+    - **振る舞いの変更は 1 つで、別のコミット:** `POST /products/add_product` は管理者だけ（`platform.catalog`）。
+      詳細のない商品を作り、それはフェーズ 0 でプラットフォームのものになったので、マネージャーが作っても管理できな
+      かった。フェーズ 0 は `bulk_products` を閉じたがこのルートを見落としていて、すべてのルートを権限に対応させて
+      見つかった（`bugs_JP.md` #41）。
+    - **振る舞いが変わらないことの証明:** `tests/integration/test_permissions.py` は `develop` から変更なしで成功する。
+      残りのテストも成功する。
+    - **テスト:** `tests/unit/test_authz.py`（122 件: 表としての権限の表、スコープ、事務所なし・所有者なし・共有の
+      参照のルール、遅延の調べ方、入口の拒否）、`test_route_permissions.py`（3 件）、`add_product` の結合テスト 1 件。
+    - 確認: ユニットテスト 858 件と結合テスト 534 件が成功、ruff も問題なし。
+    - **未対応（後のフェーズ）:** `users.company_role` と `owner` / `viewer` のロール（フェーズ 2）、招待とチームの管理
+      （フェーズ 3）、監査ログ（フェーズ 4）、`/profile/me` の権限と 403 の本文（フェーズ 5）。フェーズ 2 までは
+      マネージャーは全員 editor。
+
 ## 5. 意図的に延期したもの — 次のフェーズで、忘れてはいない
 
 - ~~**グループ／アイドルの CRUD の成功の経路の結合テストのカバレッジ**~~ — **完了**:
@@ -1573,8 +1605,8 @@ open なキャンペーンがあるか」のチェックはタスクの中で実
 ごとではなく公演ごとである — `database-design_JP.md` §5.2 の順位の繰り下げには、1 つの公演のすべてのティアの
 キャンペーンをまとめて抽選する必要があり、そうでないとファンの「1 公演に最大 1 枚」の保証が壊れる。
 
-**RBAC**: 公演は `company_id` を直接持つので、`concert_service`/`ticket_type_service` が使うのと同じ 1 段階の
-`_manager_scope_violation(current_user, concert.company_id)` のチェック。
+**RBAC**: 公演は `company_id` を直接持つので、`authorize(current_user, Permission.lottery_draw, concert.company_id)`。
+抽選が要求されたときと、タスクの実行時にもう一度確認する。
 
 **並行性のガード**: 公演の対象となるすべての `ticket_types` の行、その下の `lottery_campaigns` の行、それらの
 `pending` の `lottery_entries` に対する `with_for_update()`。明示的なロックの順序はない — 今日安全なのは、1 回の抽選の

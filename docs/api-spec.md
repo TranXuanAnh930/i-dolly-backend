@@ -29,16 +29,18 @@ set it as an `httponly; secure; samesite=none` cookie named `refresh_token`, so 
 sees it and must call `/account/refresh` with credentials included (`fetch(..., {credentials:
 "include"})` / `withCredentials`) to rotate it. A request to a 🔒 endpoint with a
 missing/invalid/expired token gets `401`; a valid token but wrong role gets `403` (see role
-legend). `require_manager_or_admin` only checks *role*, not company ownership — several services
-additionally 403 when a manager acts outside their own company's resources (noted per-endpoint as
-"company-scoped").
+legend). The route gate (`require(Permission.X)`, `app/authz`) only checks that the caller holds
+the permission for *some* company — services additionally 403 when a manager acts outside their own
+company's resources (noted per-endpoint as "company-scoped").
 
-**Role legend** (from `app/deps/auth.py`, checked against `Users.role`):
+**Role legend** (`app/authz`: each route requires one permission; the matrix is in
+`plans/rbac-redesign.md` §3.4, and `tests/unit/test_route_permissions.py` lists every route's):
 - 🔓 — no auth required (public)
 - 🔒 fan — any authenticated user (`get_current_user`); no role restriction beyond being logged in
-- 🔒 manager+ — `require_manager_or_admin`: role is `admin`, or `manager` attached to a company (a
-  manager without one gets `403` `no_company`)
-- 🔒 admin — `require_admin`: role is `admin` only
+- 🔒 manager+ — a company or shared permission (`console.read`, `buyer.read`, `talent.manage`,
+  `event.manage`, `lottery.draw`, `product.manage`, `order.fulfil`, `lookup.manage`): an `admin`, or
+  a `manager` attached to a company (a manager without one gets `403` `no_company`)
+- 🔒 admin — a `platform.*` permission: `admin` only
 
 **Error shape.** Every error body is `{"detail": ..., "code": "<snake_case>"}`.
 - `detail` is a human-readable English string — except for a `422` from request validation, where

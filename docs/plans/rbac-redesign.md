@@ -2,8 +2,8 @@
 
 English | [日本語](rbac-redesign_JP.md)
 
-**Status:** v3 (2026-12-08). Phase 0 is built on `fix/rbac-phase-0` (`project_status.md` §4 item
-73); nothing else is built yet. v2 recorded the product decisions (§2.1) and the fixes from reviewing v1 against the code; v3
+**Status:** v3 (2026-12-08). Phase 0 is built (`project_status.md` §4 item 73), and phase 1 on
+`feat/rbac-phase-1-authz` (item 74); phases 2–5 and F0–F5 are not built yet. v2 recorded the product decisions (§2.1) and the fixes from reviewing v1 against the code; v3
 adds what a second review found while starting phase 0 (§9, items 14–16). Phase 0 fixes five bugs
 found while surveying (`bugs.md` #39–#43) and ships on its own, before the redesign.
 
