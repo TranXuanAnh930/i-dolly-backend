@@ -15,6 +15,11 @@ Dates are the release commit dates (JST). Bug numbers refer to `docs/bugs.md`.
 
 ## Unreleased
 
+- **Added — analytics pipeline.** Paid tickets and orders, lottery entries and draw outcomes are
+  recorded in a `domain_events` outbox in the same transaction, applied exactly once by a worker
+  ETL (every 60 s) to fact tables in a new `analytics` schema, and served by
+  `GET /analytics/concerts/{concert_id}` (manager of the company or admin). Migrations
+  `b7d1f5a9c3e2`, `c9e3a7b1d5f4`.
 - **Added — unpaid lottery wins expire on a schedule.** Every `LOTTERY_SWEEP_INTERVAL_SECONDS`
   (default 5 minutes) the worker expires wins past their payment deadline and gives the seat back,
   instead of only when the fan came back. The worker now runs Celery Beat embedded (`--beat`);

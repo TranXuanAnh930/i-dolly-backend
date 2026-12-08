@@ -170,11 +170,12 @@ the original migration) since `ALTER TABLE ... RENAME TO` doesn't touch constrai
   every draw; `LOTTERY_WON`/`LOTTERY_LOST` were removed from `EmailTemplate` since nothing
   references them anymore.
 - **Celery worker** (`app/celery_app.py`, `app/tasks/`): broker + result backend on the same
-  Redis instance, a separate DB index from the cache/rate-limiter. Three task modules:
+  Redis instance, a separate DB index from the cache/rate-limiter. Four task modules:
   `app.tasks.lottery.draw_lottery` (manager-triggered, §8), `app.tasks.email.send_email` (every
-  email dispatch above) and `app.tasks.maintenance.expire_unpaid_lottery_wins`, the one periodic
-  job, run by Celery Beat embedded in the worker (§4 item 69). Notification producers still fire
-  inline; other periodic jobs (payment-deadline reminders, an ETL sweep) stay open, see §5.
+  email dispatch above), and two periodic jobs run by Celery Beat embedded in the worker:
+  `app.tasks.maintenance.expire_unpaid_lottery_wins` (§4 item 69) and `app.tasks.analytics.run_etl`
+  (§4 item 71). Notification producers still fire inline; payment-deadline reminders stay open,
+  see §5.
 - **12 DB triggers / 8 trigger functions** enforcing the money/fairness invariants
   `database-design.md` §4 lists (fan-only purchasing, the anti-resale cap, concert
   ticket-capacity, the lottery entry cap, the preference-required check, the lottery
@@ -1535,6 +1536,39 @@ newly introduced.
     - **Not done:** re-drawing a released seat from the lost entries (`database-design.md` §5.2,
       "optionally"); the abandoned direct-sale PayPal checkout sweep from the roadmap.
 
+71. **Analytics pipeline: an outbox, an exactly-once ETL and fact tables** (the ETL goal in §5).
+    - **Outbox:** `domain_events` (migration `b7d1f5a9c3e2`) gets one row per business event, added
+      to the same session as the change by `app/services/analytics/domain_events.py`, so it
+      commits with it or not at all: `ticket.paid` (the four payment-success paths in
+      `PaymentService`), `order.confirmed`, `lottery.entry_created` (`_stage_entry`) and
+      `lottery.entry_decided` (the draw). Payloads carry what the facts need, so the ETL never reads
+      OLTP rows that may have changed since.
+    - **Facts:** schema `analytics` (migration `c9e3a7b1d5f4`) with `fact_sales_by_concert`
+      (concert, Japan day, sale method → tickets, revenue), `fact_lottery_conversion` (concert →
+      entries, wins, losses, paid wins) and `fact_fan_activity` (fan, Japan day → tickets, entries,
+      orders, spend). No foreign keys to OLTP tables: facts are rebuilt from the outbox.
+    - **ETL:** `AnalyticsEtl.run` claims a batch of unprocessed events (`FOR UPDATE SKIP LOCKED`),
+      UPSERTs each one's contribution, and marks them processed in the same transaction, so an
+      event counts exactly once even with concurrent runs or a crash halfway. `rebuild` truncates
+      the facts and replays the whole outbox. `app.tasks.analytics.run_etl` runs every
+      `ANALYTICS_ETL_INTERVAL_SECONDS` (60) on the worker's embedded Beat (item 69).
+    - **Read side:** `GET /analytics/concerts/{concert_id}` (manager of the concert's company or
+      admin): tickets sold, revenue, per day and sale method, and the lottery funnel with win and
+      payment rates. Reads only the facts; numbers lag by up to one ETL interval.
+    - **Tests:** `tests/integration/test_analytics.py` (20): exactly one event with its payload
+      from every place a sale is recorded (a mock ticket, a PayPal capture of a direct ticket and of
+      a lottery win, a mock order, a PayPal order capture; a repeated capture adds none), none for a
+      declined payment or capture, none for a capture after a lottery deadline, none when the
+      transaction rolls back, entry and draw
+      events, the ETL arithmetic, Japan-day bucketing, re-runs, 4 concurrent runs over 300 events,
+      a failure mid-batch leaving no partial facts, rebuild, unknown event types, the endpoint's
+      scoping, the Beat entry. Claiming without the row lock double-counts and UTC days fail the
+      tests. The migration round trip (item 68) covers both new migrations.
+    - Verified: 702 unit and 503 integration tests pass, ruff clean. Removing any one of the five
+      event writes in `PaymentService` fails a test.
+    - **Not done:** history from before the outbox (no backfill from OLTP rows), refunds and
+      cancellations after payment (no such events yet), merch sales per product, a dashboard.
+
 ## 5. Deliberately deferred — next phase, not forgotten
 
 - ~~**Group/idol CRUD success-path integration coverage**~~ — **DONE**:
@@ -1578,8 +1612,8 @@ newly introduced.
 - **UI messaging** for "you can't apply to this lottery because you haven't ranked that tier yet"
   — the application is correctly rejected server-side; there's no client-facing nudge designed.
 - **`idols.real_name`** — deliberately left unmodeled.
-- **ETL / data pipeline** — the project brief's other major goal alongside architecture, not
-  started. Natural source events (ticket purchases, lottery entries + draw outcomes, payment
+- ~~**ETL / data pipeline**~~ — **DONE** as designed below (§4 item 71). The project brief's other major goal alongside architecture, not
+  started at the time. Natural source events (ticket purchases, lottery entries + draw outcomes, payment
   webhooks, shipment status changes) should probably feed an outbox/event table
   (`domain_events`: type, payload, occurred_at, processed flag) written in the same transaction
   as the business write, rather than a future job scraping OLTP tables or polling `updated_at`.

@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from app.db.models.shared import DomainEvent
 from app.exception.common import BadRequestError, ForbiddenError, NotFoundError
 
 # ───────────────────────────────────────────────────────────────
@@ -19,6 +20,12 @@ MISSING_ID = uuid.uuid4()
 # ───────────────────────────────────────────────────────────────
 # Helpers
 # ───────────────────────────────────────────────────────────────
+
+
+def business_adds(db):
+    """db.add calls other than analytics outbox events (counted separately, in the outbox tests)."""
+    return [c for c in db.add.call_args_list if not isinstance(c.args[0], DomainEvent)]
+
 
 def make_mock_fan(id=DEFAULT_ID):
     fan = MagicMock()
@@ -194,7 +201,7 @@ class TestApplyToLottery:
 
         # Two adds: the entry itself, plus the lottery_registered notification
         # _stage_entry now creates in the same transaction.
-        assert db.add.call_count == 2
+        assert len(business_adds(db)) == 2
         db.commit.assert_called_once()
         assert result is not None
 
@@ -252,7 +259,7 @@ class TestApplyToLotteriesBatch:
         assert len(result) == 3
         # 2 adds per tier: the entry itself, plus its lottery_registered
         # notification (_stage_entry creates both in the same transaction).
-        assert db.add.call_count == 6
+        assert len(business_adds(db)) == 6
         # One commit for the whole submission, not one per tier — that's what
         # makes it all-or-nothing, and what keeps it to a single rate-limit slot.
         db.commit.assert_called_once()
@@ -294,7 +301,7 @@ class TestApplyToLotteriesBatch:
         # rather than the partial state a per-tier client loop would leave.
         # 2 adds: the first tier's entry plus its notification; the second
         # tier fails its preference check before ever reaching db.add.
-        assert db.add.call_count == 2
+        assert len(business_adds(db)) == 2
         db.commit.assert_not_called()
 
     def test_rejects_duplicate_campaign_ids(self):
