@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Callable
 
 from app.authz.permissions import Permission, PermissionKind
 from app.authz.principal import Principal, as_principal
@@ -9,16 +10,24 @@ from app.exception.common import ForbiddenError
 Actor = Principal | Users
 
 
-def authorize(actor: Actor, permission: Permission, company_id: uuid.UUID | None, message: str | None = None) -> None:
+CompanyRef = uuid.UUID | None | Callable[[], uuid.UUID | None]
+
+
+def authorize(actor: Actor, permission: Permission, company_id: CompanyRef, message: str | None = None) -> None:
     """Raise ForbiddenError unless the actor may use `permission` on a resource of `company_id`.
 
     Admins may act on any company. Anyone else needs the permission and the resource's company
     must be theirs; a resource whose company can't be resolved (None) belongs to the platform, so
-    only an admin passes."""
+    only an admin passes. `company_id` may be a function, called only when the answer matters
+    (not for an admin), so a lookup is skipped when it isn't needed."""
     principal = as_principal(actor)
     if principal.is_admin:
         return
-    if not principal.has(permission) or company_id is None or company_id != principal.company_id:
+    if not principal.has(permission):
+        raise ForbiddenError(message or f"Missing permission: {permission.value}")
+    if callable(company_id):
+        company_id = company_id()
+    if company_id is None or company_id != principal.company_id:
         raise ForbiddenError(message or f"You can't do this for another company's resources ({permission.value})")
 
 
@@ -30,7 +39,7 @@ def authorize_shared(actor: Actor, permission: Permission, message: str | None =
         raise ForbiddenError(message or f"Missing permission: {permission.value}")
 
 
-def is_allowed(actor: Actor, permission: Permission, company_id: uuid.UUID | None) -> bool:
+def is_allowed(actor: Actor, permission: Permission, company_id: CompanyRef) -> bool:
     try:
         authorize(actor, permission, company_id)
     except ForbiddenError:

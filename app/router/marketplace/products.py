@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
+from app.authz import CompanyScope, Permission, ScopeKind, scope_for
 from app.cache.cache_service import CacheService
 from app.cache.rate_limit import ip_key, rate_limit, user_key
 from app.db.models.identity import Users
@@ -14,7 +15,6 @@ from app.deps.db import get_db
 from app.exception.common import ServiceError
 from app.exception.handlers import request_validation_error
 from app.schema.common import MessageResponse
-from app.schema.identity import UserRole
 from app.schema.marketplace import (
     ManagerProductFormPageRead,
     ManagerProductsPageRead,
@@ -50,22 +50,23 @@ def get_product_detail_by_id(id: uuid.UUID, _: None = Depends(rate_limit(30, 60,
         raise HTTPException(status_code=404, detail="Product not found")
     return result
 
-# Managers always get their own company's products (plus ownerless ones); only admins may choose
-# company_id, and omitting it returns every product.
-def _scoped_company_id(current_user: Users, company_id: uuid.UUID | None) -> uuid.UUID | None:
-    return current_user.company_id if current_user.role == UserRole.manager else company_id
-
-# Ownerless products belong to the platform: an admin's page lists them, a manager's doesn't.
-def _include_ownerless(current_user: Users) -> bool:
-    return current_user.role != UserRole.manager
+# Staff always get their own company's products; only admins may choose company_id (omitting it
+# returns every product), and only they get the platform's ownerless products.
+def _page_scope(current_user: Users, company_id: uuid.UUID | None) -> CompanyScope:
+    scope = scope_for(current_user, Permission.console_read, company_id)
+    if scope.kind == ScopeKind.none:  # the route gate refuses these first; never read as "all"
+        raise HTTPException(status_code=403, detail="Manager or admin access required")
+    return scope
 
 @router.get("/manager-products-page", response_model=ManagerProductsPageRead)
 def get_manager_products_page_data(company_id: uuid.UUID | None = None, current_user: Users = Depends(require_manager_or_admin), _: None = Depends(rate_limit(30, 60, user_key)), db: Session = Depends(get_db)) -> ManagerProductsPageRead:
-    return CacheService.get_cached_manager_products_page(db, _scoped_company_id(current_user, company_id), _include_ownerless(current_user))
+    scope = _page_scope(current_user, company_id)
+    return CacheService.get_cached_manager_products_page(db, scope.company_id, scope.include_ownerless)
 
 @router.get("/manager-product-form-page", response_model=ManagerProductFormPageRead)
 def get_manager_product_form_page_data(company_id: uuid.UUID | None = None, current_user: Users = Depends(require_manager_or_admin), _: None = Depends(rate_limit(30, 60, user_key)), db: Session = Depends(get_db)) -> ManagerProductFormPageRead:
-    page = CacheService.get_cached_manager_product_form_page(db, _scoped_company_id(current_user, company_id), _include_ownerless(current_user))
+    scope = _page_scope(current_user, company_id)
+    page = CacheService.get_cached_manager_product_form_page(db, scope.company_id, scope.include_ownerless)
     return ProductService.scope_manager_product_form_page(page, current_user)
 
 @router.get("/{id}/sales", response_model=ProductSalesPageRead)

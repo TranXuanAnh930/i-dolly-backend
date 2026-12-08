@@ -4,6 +4,7 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from app.authz import Permission, ScopeKind, scope_for
 from app.cache.rate_limit import rate_limit, user_key
 from app.db.models.identity import Users
 from app.db.models.marketplace import Order as OrderModel
@@ -20,7 +21,6 @@ from app.exception.checkout import (
 )
 from app.exception.common import ServiceError
 from app.exception.db_triggers import TriggerViolationError
-from app.schema.identity import UserRole
 from app.schema.marketplace.order import ManagerOrdersPageRead, Order, OrderStatus
 from app.schema.marketplace.payment import PaymentCreate
 from app.schema.marketplace.shipping import ShippingStatus as SchemaShippingStatus
@@ -61,10 +61,12 @@ def get_manager_orders_page_data(
     current_user: Users = Depends(require_manager_or_admin),
     db: Session = Depends(get_db),
 ) -> ManagerOrdersPageRead:
-    # Managers always see their own company; only admins may choose company_id.
-    scoped_company_id = current_user.company_id if current_user.role == UserRole.manager else company_id
-    # Ownerless products belong to the platform: their orders show on an admin's page only.
-    return OrderService.get_manager_orders_page(db, scoped_company_id, page, limit, include_ownerless=current_user.role != UserRole.manager)
+    # Staff always see their own company; only admins may choose company_id, and only they see
+    # the orders of the platform's ownerless products.
+    scope = scope_for(current_user, Permission.buyer_read, company_id)
+    if scope.kind == ScopeKind.none:  # the route gate refuses these first; never read as "all"
+        raise HTTPException(status_code=403, detail="Manager or admin access required")
+    return OrderService.get_manager_orders_page(db, scope.company_id, page, limit, include_ownerless=scope.include_ownerless)
 
 @router.get("/fetch_placed_order", response_model=List[Order])
 def fetch_placed_order_for_user(user:Users=Depends(get_current_user), _:None=Depends(rate_limit(5,60,user_key)), db:Session=Depends(get_db)) -> list[OrderModel]:
