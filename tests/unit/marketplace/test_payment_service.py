@@ -157,7 +157,9 @@ class TestPaymentService:
         result = PaymentService.create_ticket_payment(db, DEFAULT_ID, ticket, data)
 
         assert ticket.status == "paid"
-        db.add.assert_called_once()
+        added = [c.args[0] for c in db.add.call_args_list]
+        assert [type(a).__name__ for a in added] == ["DomainEvent", "Payment"]  # the sale, then the payment
+        assert added[0].event_type == "ticket.paid"
         db.flush.assert_called_once()
         assert result.ticket_id == DEFAULT_ID
 

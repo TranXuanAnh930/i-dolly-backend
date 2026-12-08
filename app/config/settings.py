@@ -20,6 +20,10 @@ class Settings(BaseSettings):
 
     # Celery uses the same Redis instance on a separate DB index from the cache/rate limiter.
     CELERY_BROKER_DB: int = 1
+    # How often the worker's embedded Celery Beat runs the lottery-win expiry sweep.
+    LOTTERY_SWEEP_INTERVAL_SECONDS: int = 300
+    # How often the worker's embedded Celery Beat moves domain_events into the analytics facts.
+    ANALYTICS_ETL_INTERVAL_SECONDS: int = 60
     DATABASE_NAME : str
     DATABASE_USER : str
     DATABASE_PWD : str

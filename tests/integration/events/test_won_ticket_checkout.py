@@ -315,6 +315,8 @@ def test_a_paypal_capture_after_the_deadline_expires_the_ticket_without_capturin
     capture.assert_not_called()  # no money moves
     assert reload(Ticket, ticket.id).status == TicketStatus.expired
     assert reload(TicketType, ticket_type.id).sold_quantity == 0
+    # bugs.md #37: the payment ends too, instead of staying pending for an expired ticket.
+    assert [p.status.value for p in payments_for(ticket.id)] == ["cancelled"]
 
 
 def test_a_second_late_capture_does_not_release_the_seat_again(scenario):

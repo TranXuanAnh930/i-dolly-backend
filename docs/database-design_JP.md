@@ -675,8 +675,9 @@ create_notification()` が加わった。これは別個の書き込みとして
 **このフェーズでは意図的に作らなかったもの**: `payment_deadline_at` が近づいてからの追加のリマインダー（上記の抽選時に
 発火するものとは別）には定期的なスキャン — Celery Beat／cron ジョブ — が必要になるが、このフェーズではそれを明示的に
 省いている（`docs/project_status_JP.md` §5）。今のところ、「ファンに支払いを促す」とは、繰り返しの催促ではなく、抽選時
-に一度だけ送る `lottery_payment_reminder` のことである。期限の接近に応じた本当のリマインダーが、それに必要な
-スケジューラーの基盤に見合う価値を持つようになったら見直す。
+に一度だけ送る `lottery_payment_reminder` のことである。スケジューラーは今はある（§5.2 の期限切れスイープのために
+ワーカーに内蔵した Celery Beat）ので、期限の接近に応じたリマインダーは `beat_schedule` にエントリーを 1 つ足すだけだが、
+まだ作っていない。
 
 マイグレーション `df79d71c6a2c`（テーブル、`10f9dfa05636` に連結）と `a3f7c9e2b6d4`（`password_reset` の enum 値を追加、
 `f8a3c1d9e4b2` に連結）は、このリポジトリのほとんどのマイグレーション（§3 の恒常的な隙間）とは違い、**稼働中の Postgres
@@ -924,7 +925,7 @@ sequenceDiagram
     Fan->>API: Pay for the won ticket (before payment_deadline_at) — the FIRST money that changes hands in this whole flow
     API->>DB: Create Payment row (existing Payment model/gateway logic, reused), tickets.status=paid, issued_code generated
 
-    Note over Job: Sweep job for expired unpaid tickets
+    Note over Job: Sweep job for expired unpaid tickets (app.tasks.maintenance, project_status_JP.md §4 項目 69)
     Job->>DB: tickets.status=expired, ticket_types.sold_quantity -= 1 (slot released — optionally re-drawn from the lost pool)
 ```
 
@@ -1218,3 +1219,19 @@ IAM ロール — にフォールバックする）。`.env.example` とロー�
 
 **検証**: §8 と同じ静的解析による代用 — `app/`、`main.py`、`alembic/` 全体に対する `py_compile` はクリーンに通り、
 AST ベースの FK／リレーションシップとインポートの解決のチェックでは問題は見つからなかった。
+
+## 10. 分析のスキーマ（アウトボックス → ファクト）
+
+`domain_events`（public スキーマ）がアウトボックス: `id`（identity、処理の順序）、`event_type`、`aggregate_id`、`payload`
+（JSONB、ファクトに必要なすべて）、`occurred_at`、`processed_at`（イベントを適用するのと同じトランザクションで ETL が設定する。
+未処理の行に部分インデックス）。`analytics` スキーマは集計済みのカウンターを持ち、ETL だけが書き、レポートがまとめる次元を
+キーにする。日付は Asia/Tokyo:
+
+| テーブル | キー | 指標 |
+|---|---|---|
+| `fact_sales_by_concert` | concert_id、day、sale_method | tickets_sold、revenue |
+| `fact_lottery_conversion` | concert_id | entries、wins、losses、paid_wins |
+| `fact_fan_activity` | user_id、day | tickets_bought、lottery_entries、orders、spend |
+
+OLTP のテーブルへの外部キーはない: ファクトは OLTP の削除を超えて残る必要があり、生きている行と結合するのではなく、
+アウトボックスから作り直す（`AnalyticsEtl.rebuild`）。`project_status_JP.md` §4 項目 71 を参照。

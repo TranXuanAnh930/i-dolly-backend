@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from app.db.models.events import Concert, LotteryCampaign, LotteryEntry, LotteryPreference, TicketType
+from app.db.models.shared import DomainEvent
 from app.exception.common import BadRequestError, ForbiddenError, NotFoundError
 
 # ─────────────────────────────────────────────────────────────
@@ -33,6 +34,11 @@ def make_mock_user(role="fan", company_id=None, id=None):
     user.role = role
     user.company_id = company_id
     return user
+
+def business_adds(db):
+    """db.add calls other than analytics outbox events (counted separately, in the outbox tests)."""
+    return [c for c in db.add.call_args_list if not isinstance(c.args[0], DomainEvent)]
+
 
 
 def make_mock_concert(id=CONCERT_ID, company_id=COMPANY_ID):
@@ -173,7 +179,7 @@ class TestDrawLottery:
         # lottery_payment_reminder Notification (fired once, at draw time —
         # see draw_lottery's own comment). No losers here, so nothing extra
         # from that branch.
-        assert db.add.call_count == 9
+        assert len(business_adds(db)) == 9
 
     def test_payment_reminder_notification_carries_the_new_ticket_id(self):
         """Regression test: new_ticket.id used to be read before the session
