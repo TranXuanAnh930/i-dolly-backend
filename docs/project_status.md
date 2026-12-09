@@ -258,6 +258,12 @@ ownership, and ticket/concert router error mapping; a service-level suite for
 (§4 item 47) and closed the manager-page auth gap it surfaced (item 48). Per-module numbers, what each suite proves, and the remaining gaps:
 **`docs/test-coverage.md`**.
 
+**Manual integration tests on dev** (before a release): **`docs/it-test-cases.md`** lists the
+cases for what is under *Unreleased* in `CHANGELOG.md` (101 cases, written 2026-12-09: the
+authorization redesign, the one console, analytics, the unpaid-win sweep, #37, #38). They check
+what only a real deployment shows (migrations and scheduled jobs on dev, real emails, the deployed
+frontend against the deployed API, pre-migration data); the automated suites prove the logic.
+
 ## 4. Known issues / tech debt (fix alongside the surrounding code, not standalone)
 
 Ordered roughly by how much each matters to the idol-ticket domain specifically. Items marked
