@@ -1853,7 +1853,8 @@ newly introduced.
     - Verified: 878 unit and 657 integration tests pass, ruff clean.
     - **The redesign is complete** except two release-gated removals: `users.is_admin` (M7) and the
       deprecated `POST /profile/make-admin` / `POST /profile/create-manager`. The frontend work is
-      F1–F4 (`docs/frontend-tasks/rbac-phase-2.md` … `rbac-phase-5.md`).
+      F0–F4, handed off in `docs/frontend-tasks/rbac-handoff.md` (detail in `rbac-phase-0.md` …
+      `rbac-phase-5.md`).
 
 ## 5. Deliberately deferred — next phase, not forgotten
 

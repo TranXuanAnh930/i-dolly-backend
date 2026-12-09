@@ -416,6 +416,8 @@ legend's matrix against `app/authz/roles.py`.
 
 ## 5. Frontend plan (`i-dolly-frontend`)
 
+The handoff to the frontend, with the backend done, is `docs/frontend-tasks/rbac-handoff.md`.
+
 ### F0: follow phase 0
 
 - 403 `no_company`: a "your account is not attached to a company" page instead of an empty

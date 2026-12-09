@@ -1592,8 +1592,8 @@ HTTP で機能を動かし（登録 → パスワードリセットを要求 →
       `authorize`、プロフィール、見出し、表のセル、ロールの表のミューテーションはどれもテストを失敗させる。
     - 確認: ユニットテスト 878 件と結合テスト 657 件が成功、ruff も問題なし。
     - **再設計はリリースを待つ 2 つの削除を除いて完了した:** `users.is_admin`（M7）と、非推奨の
-      `POST /profile/make-admin` / `POST /profile/create-manager`。フロントエンドの作業は F1〜F4
-      （`docs/frontend-tasks/rbac-phase-2_JP.md` 〜 `rbac-phase-5_JP.md`）。
+      `POST /profile/make-admin` / `POST /profile/create-manager`。フロントエンドの作業は F0〜F4 で、
+      `docs/frontend-tasks/rbac-handoff_JP.md` で引き継ぐ（詳細は `rbac-phase-0_JP.md` 〜 `rbac-phase-5_JP.md`）。
 
 ## 5. 意図的に延期したもの — 次のフェーズで、忘れてはいない
 
