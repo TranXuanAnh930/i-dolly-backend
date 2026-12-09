@@ -47,6 +47,25 @@ def update_existing_company(id: uuid.UUID, data: ManagementCompanyBase, current_
     CacheService.delete_cached_management_companies()
     return db_company
 
+# Deactivating refuses the company's managers on every staff route; public pages are unchanged.
+@router.patch("/deactivate/{id}", response_model=ManagementCompanyRead)
+def deactivate_company(id: uuid.UUID, current_user: Users = Depends(require(Permission.platform_companies)), db: Session = Depends(get_db)) -> ManagementCompany:
+    try:
+        db_company = ManagementCompanyService.set_company_active(db, id, is_active=False)
+    except ServiceError as e:
+        raise HTTPException(status_code=e.status_code, detail=str(e)) from e
+    CacheService.delete_cached_management_companies()
+    return db_company
+
+@router.patch("/activate/{id}", response_model=ManagementCompanyRead)
+def activate_company(id: uuid.UUID, current_user: Users = Depends(require(Permission.platform_companies)), db: Session = Depends(get_db)) -> ManagementCompany:
+    try:
+        db_company = ManagementCompanyService.set_company_active(db, id, is_active=True)
+    except ServiceError as e:
+        raise HTTPException(status_code=e.status_code, detail=str(e)) from e
+    CacheService.delete_cached_management_companies()
+    return db_company
+
 @router.delete("/delete/{id}", response_model=MessageResponse)
 def delete_existing_company(id: uuid.UUID, current_user: Users = Depends(require(Permission.platform_companies)), db: Session = Depends(get_db)) -> MessageResponse:
     try:

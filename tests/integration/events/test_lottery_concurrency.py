@@ -204,6 +204,9 @@ def build_drawable_concert(total_quantity: int, entrant_count: int):
 
 def cleanup_concert_scenario(company_id: uuid.UUID, venue_id: uuid.UUID, user_ids: list[uuid.UUID]) -> None:
     with db_session() as db:
+        # Concerts first: a company's concerts are ON DELETE RESTRICT. Deleting them cascades to
+        # their ticket types, campaigns, entries and tickets.
+        db.query(Concert).filter(Concert.company_id == company_id).delete()
         db.query(ManagementCompany).filter(ManagementCompany.id == company_id).delete()
         db.query(Venue).filter(Venue.id == venue_id).delete()
         db.query(Users).filter(Users.id.in_(user_ids)).delete(synchronize_session=False)

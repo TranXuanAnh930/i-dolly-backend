@@ -33,6 +33,8 @@ GATED = {
     ("PATCH", "/order/{order_id}/ship"): P.order_fulfil,
     ("POST", "/management_companies/add"): P.platform_companies,
     ("PUT", "/management_companies/update/{id}"): P.platform_companies,
+    ("PATCH", "/management_companies/deactivate/{id}"): P.platform_companies,
+    ("PATCH", "/management_companies/activate/{id}"): P.platform_companies,
     ("DELETE", "/management_companies/delete/{id}"): P.platform_companies,
     ("POST", "/idol_colors/add"): P.lookup_manage,
     ("PUT", "/idol_colors/update/{id}"): P.lookup_manage,

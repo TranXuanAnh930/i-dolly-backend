@@ -3,6 +3,7 @@ import uuid
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import IntegrityError
 
 from app.db.models.events import Ticket
 from app.db.models.identity import Users
@@ -90,17 +91,17 @@ def test_promoting_a_manager_clears_their_company_and_frees_it_for_deletion(seed
     assert client.post("/profile/make-admin", json={"user_id": str(manager.id)}, headers=admin_headers).status_code == 200
     seed.db.expire_all()
     promoted = seed.db.get(Users, manager.id)
-    assert (promoted.role.value, promoted.company_id) == ("admin", None)
+    assert (promoted.role.value, promoted.company_id, promoted.company_role) == ("admin", None, None)
 
     assert delete(company.id, admin_headers).status_code == 200
 
 
-def test_an_admin_still_carrying_a_company_does_not_block_its_deletion(seed, admin_headers):
-    # Admins promoted before make-admin cleared the company still have one.
-    company = seed.company()
-    seed.user("admin", company_id=company.id)
-
-    assert delete(company.id, admin_headers).status_code == 200
+def test_an_admin_can_no_longer_carry_a_company(seed):
+    # The state that used to block deletion (a promoted admin keeping company_id) is refused by
+    # the database now; the backfill migration cleared the existing ones.
+    with pytest.raises(IntegrityError, match="ck_users_company"):
+        seed.user("admin", company_id=seed.company().id)
+    seed.db.rollback()
 
 
 def test_a_manager_added_while_the_delete_runs_is_seen(seed, admin_headers):
@@ -111,7 +112,7 @@ def test_a_manager_added_while_the_delete_runs_is_seen(seed, admin_headers):
     worker = threading.Thread(target=lambda: outcome.update(res=delete(company.id, admin_headers)))
     with db_session() as other:
         manager = Users(name="late", email=f"late-{uuid.uuid4()}@example.com", hashed_password="x",
-                        role="manager", company_id=company.id, is_verified=True)
+                        role="manager", company_id=company.id, company_role="editor", is_verified=True)
         other.add(manager)
         other.flush()  # the foreign key check holds a lock on the company row until commit
         worker.start()

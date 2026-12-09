@@ -55,10 +55,12 @@ class Seed:
     def company(self) -> ManagementCompany:
         return self.save(ManagementCompany(name=f"company-{uuid.uuid4()}"))
 
-    def user(self, role: str = "fan", company_id=None) -> Users:
+    def user(self, role: str = "fan", company_id=None, company_role: str = "editor") -> Users:
+        # A manager with a company needs a company role (ck_users_company_and_role_together).
         return self.save(Users(
             name=f"{role}-user", email=f"{role}-{uuid.uuid4()}@example.com",
-            hashed_password=_PASSWORD_HASH, role=role, company_id=company_id, is_verified=True,
+            hashed_password=_PASSWORD_HASH, role=role, company_id=company_id,
+            company_role=company_role if company_id else None, is_verified=True,
         ))
 
     @staticmethod

@@ -12,8 +12,8 @@ class UserRole(str, Enum):
 
 
 class CompanyRole(str, Enum):
-    """What a manager may do inside their company (plans/rbac-redesign.md §3.1). Not stored yet:
-    every manager with a company acts as an editor until the column lands (phase 2)."""
+    """What a manager may do inside their company (plans/rbac-redesign.md §3.1); stored in
+    users.company_role, set exactly when users.company_id is."""
     owner = "owner"
     editor = "editor"
     viewer = "viewer"
@@ -29,6 +29,7 @@ class UserOut(User):
     id : uuid.UUID
     role : UserRole
     company_id : uuid.UUID | None = None
+    company_role : CompanyRole | None = None
     is_active : bool = True
     is_admin : bool = False
     is_verified : bool = False
@@ -54,3 +55,4 @@ class ManagerCreate(BaseModel):
     email : EmailStr
     password : str = Field(..., min_length=6, max_length=128)
     company_id : uuid.UUID
+    company_role : CompanyRole = CompanyRole.editor  # editor: what every manager could do so far

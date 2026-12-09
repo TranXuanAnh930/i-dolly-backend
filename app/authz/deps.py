@@ -31,6 +31,8 @@ def require(permission: Permission) -> Callable[..., Users]:
             raise HTTPException(status_code=403, detail="Admin access required")
         if principal.role == UserRole.manager and principal.company_id is None:
             raise ApiHTTPException(status_code=403, detail="This manager account is not attached to a company", code="no_company")
+        if principal.role == UserRole.manager and not principal.company_active:
+            raise ApiHTTPException(status_code=403, detail="This manager's company is deactivated", code="company_inactive")
         if principal.role == UserRole.fan:
             raise HTTPException(status_code=403, detail="Manager or admin access required")
         raise HTTPException(status_code=403, detail=f"Missing permission: {permission.value}")

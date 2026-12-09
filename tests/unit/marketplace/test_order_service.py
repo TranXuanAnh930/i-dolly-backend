@@ -24,6 +24,7 @@ def _order(status, shipping=SchemaShippingStatus.pending):
 def _admin():
     user = MagicMock()
     user.role = UserRole.admin
+    user.company_role = "editor" if user.role == "manager" else None  # set with company_id
     return user
 
 

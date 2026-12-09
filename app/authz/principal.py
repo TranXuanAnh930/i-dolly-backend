@@ -18,6 +18,7 @@ class Principal:
     company_role: CompanyRole | None
     permissions: frozenset[Permission]
     active: bool = True
+    company_active: bool = True  # false: the company is deactivated, so its staff hold nothing
 
     @property
     def is_admin(self) -> bool:
@@ -35,9 +36,10 @@ class Principal:
             return cls(user.id, role, None, None, frozenset(), active=False)
         if role == UserRole.admin:
             return cls(user.id, role, None, None, ADMIN_PERMISSIONS)
-        if role == UserRole.manager and user.company_id is not None:
-            # Every manager with a company is an editor until company roles are stored (phase 2).
-            company_role = CompanyRole.editor
+        if role == UserRole.manager and user.company_id is not None and user.company_role is not None:
+            company_role = CompanyRole(user.company_role)
+            if user.company is not None and not user.company.is_active:
+                return cls(user.id, role, user.company_id, company_role, frozenset(), company_active=False)
             return cls(user.id, role, user.company_id, company_role, ROLE_PERMISSIONS[company_role])
         return cls(user.id, role, None, None, frozenset())
 

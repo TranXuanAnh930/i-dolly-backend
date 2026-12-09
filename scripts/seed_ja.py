@@ -93,6 +93,7 @@ def seed(db):
             name=name, email=email,
             hashed_password=hash_password(SEED_PASSWORD), role=role,
             company_id=company.id if company else None,
+            company_role="owner" if company else None,  # each company's only manager is its owner
             is_active=True, is_verified=True,
         )
 

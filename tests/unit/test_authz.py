@@ -19,8 +19,15 @@ COMPANY = uuid.uuid4()
 OTHER = uuid.uuid4()
 
 
-def user(role, company_id=None, is_active=True):
-    return SimpleNamespace(id=uuid.uuid4(), role=role, company_id=company_id, is_active=is_active)
+def user(role, company_id=None, is_active=True, company_role="editor", company_active=True):
+    """A user row as Principal.from_user reads it; a manager with a company gets a role and a
+    company, like the database requires."""
+    has_company = company_id is not None
+    return SimpleNamespace(
+        id=uuid.uuid4(), role=role, company_id=company_id, is_active=is_active,
+        company_role=company_role if has_company else None,
+        company=SimpleNamespace(is_active=company_active) if has_company else None,
+    )
 
 
 def staff(company_role: CompanyRole, company_id=COMPANY) -> Principal:
@@ -74,10 +81,19 @@ def test_permission_kinds(permission, kind):
 
 # ─── Principal.from_user ───────────────────────────────────────
 
-def test_a_manager_with_a_company_is_an_editor_until_roles_are_stored():
-    principal = Principal.from_user(user("manager", COMPANY))
-    assert (principal.company_id, principal.company_role) == (COMPANY, CompanyRole.editor)
-    assert principal.permissions == EDITOR_PERMISSIONS
+@pytest.mark.parametrize("company_role", ["owner", "editor", "viewer"])
+def test_a_managers_permissions_come_from_their_stored_company_role(company_role):
+    principal = Principal.from_user(user("manager", COMPANY, company_role=company_role))
+    assert (principal.company_id, principal.company_role) == (COMPANY, CompanyRole(company_role))
+    assert principal.permissions == EXPECTED[company_role]
+
+
+def test_a_deactivated_company_leaves_its_staff_nothing():
+    principal = Principal.from_user(user("manager", COMPANY, company_role="owner", company_active=False))
+    assert principal.permissions == frozenset() and not principal.company_active
+    with pytest.raises(ForbiddenError):
+        authorize(principal, P.talent_manage, COMPANY)
+    assert scope_for(principal, P.console_read) == CompanyScope.nothing()
 
 
 def test_roles_given_as_strings_or_enums_mean_the_same():
@@ -219,6 +235,8 @@ def test_the_gate_lets_holders_through_and_returns_the_user():
     (P.platform_catalog, user("manager"), "Admin access required", None),
     (P.talent_manage, user("fan"), "Manager or admin access required", None),
     (P.talent_manage, user("manager"), "This manager account is not attached to a company", "no_company"),
+    (P.talent_manage, user("manager", COMPANY, company_active=False), "This manager's company is deactivated", "company_inactive"),
+    (P.talent_manage, user("manager", COMPANY, company_role="viewer"), "Missing permission: talent.manage", None),
 ])
 def test_the_gate_keeps_the_refusals_it_replaced(permission, who, detail, code):
     with pytest.raises(HTTPException) as exc:
