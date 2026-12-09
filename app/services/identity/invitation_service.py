@@ -35,12 +35,16 @@ def _pending_conflict() -> ConflictError:
     return ConflictError("This email already has a pending invitation; resend it instead", code="invitation_pending")
 
 
-def _active_company(db: Session, company_id: uuid.UUID) -> ManagementCompany:
-    company = db.get(ManagementCompany, company_id)
-    if company is None:
-        raise NotFoundError("Management company not found")
+def _lock_for_inviting(db: Session, actor: Users, company_id: uuid.UUID) -> ManagementCompany:
+    """Lock the company row, then check again that it's active and that the actor may still invite.
+    The last-owner rule takes the same lock, so an owner leaving and an invitation being sent are
+    ordered and the later one sees the earlier. Callers lock any invitation row first, the order
+    `accept` uses."""
+    company = lock_company(db, company_id)
     if not company.is_active:
         raise ConflictError("This company is deactivated", code="company_inactive")
+    db.refresh(actor)
+    authorize(actor, Permission.members_manage, company_id)
     return company
 
 
@@ -120,7 +124,6 @@ class InvitationService:
         """Invite `email` to the company. The same whether or not the email has an account, so
         this can't be used to find registered emails; accepting is what checks."""
         authorize(actor, Permission.members_manage, company_id)
-        company = _active_company(db, company_id)
         email = email.strip().lower()
         existing = (
             db.query(CompanyInvitation)
@@ -133,6 +136,7 @@ class InvitationService:
             .with_for_update()
             .first()
         )
+        company = _lock_for_inviting(db, actor, company_id)
         if existing is not None:
             if not existing.is_expired:
                 raise _pending_conflict()
@@ -166,8 +170,8 @@ class InvitationService:
     def resend(db: Session, actor: Users, company_id: uuid.UUID, invitation_id: uuid.UUID) -> CompanyInvitation:
         """Revoke the invitation and send a new one (new token, new expiry) to the same email."""
         authorize(actor, Permission.members_manage, company_id)
-        company = _active_company(db, company_id)
         old = _lock_pending(db, company_id, invitation_id)
+        company = _lock_for_inviting(db, actor, company_id)
         old.revoked_at = _now()
         db.flush()  # frees the (company, email) pending slot for the new row
         invitation, token = _issue(db, company_id, old.email, old.company_role, actor.id)

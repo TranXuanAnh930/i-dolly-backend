@@ -34,7 +34,9 @@ def test_two_owners_demoting_each_other_leave_one_owner(seed):
             lambda a=a, b=b: client.patch(f"{MEMBERS}/{a.id}", json={"company_role": "editor"}, headers=seed.headers(b)),
         ])
         statuses = sorted(o.result.status_code for o in outcomes)
-        assert statuses == [200, 409], statuses
+        # The loser is refused by the rule (409), or, if its request started after the winner
+        # committed, by the gate: it is no longer an owner (403).
+        assert statuses in ([200, 403], [200, 409]), statuses
         assert active_owners(seed, company.id) == 1
 
 
@@ -67,3 +69,18 @@ def test_the_last_owner_cannot_leave_while_an_invitation_is_being_accepted(seed)
         # Whichever runs first, the other sees it: the invitation, or the member it became.
         assert (leave.result.status_code, join.result.status_code) == (409, 201)
         assert reload(seed, Users, owner.id).is_active is True
+
+
+def test_the_last_owner_leaving_while_inviting_never_leaves_an_ownerless_invitation(seed):
+    for _ in range(ROUNDS):
+        company = seed.company()
+        owner = seed.user("manager", company_id=company.id, company_role="owner")
+        headers = seed.headers(owner)
+
+        leave, sent = run_concurrently([
+            lambda headers=headers, owner=owner: client.delete(f"{MEMBERS}/{owner.id}", headers=headers),
+            lambda headers=headers: invite(headers, new_email()).response,
+        ])
+        # Either the invitation came first and keeps the owner in place, or the owner left first
+        # and can no longer invite (403 under the company lock, 401 if the request started after).
+        assert (leave.result.status_code, sent.result.status_code) in {(409, 201), (200, 403), (200, 401)}
