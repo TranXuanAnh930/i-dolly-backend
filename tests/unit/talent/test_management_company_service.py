@@ -36,10 +36,11 @@ class TestManagementCompanyService:
         db = MagicMock()
         data = ManagementCompanyCreate(name="Nova Entertainment")
 
-        result = ManagementCompanyService.add_company(db, data)
-        db.add.assert_called_once()
+        result = ManagementCompanyService.add_company(db, data, MagicMock())
+        company, event = (c.args[0] for c in db.add.call_args_list)
+        assert company is result
+        assert (event.action, event.target_id, event.company_id) == ("company.created", result.id, result.id)
         db.commit.assert_called_once()
-        assert result is not None
 
     def test_get_companies_found(self):
         from app.services.talent.management_company_service import ManagementCompanyService
@@ -86,7 +87,7 @@ class TestManagementCompanyService:
         db.get.return_value = make_mock_company()
         data = ManagementCompanyBase(name="Renamed", description="New desc", contact_email="a@b.com")
 
-        result = ManagementCompanyService.update_company(db, DEFAULT_ID, data)
+        result = ManagementCompanyService.update_company(db, DEFAULT_ID, data, MagicMock())
         db.commit.assert_called_once()
         assert result is not None
         assert result.name == "Renamed"
@@ -101,7 +102,7 @@ class TestManagementCompanyService:
         data = ManagementCompanyBase(name="Renamed")
 
         with pytest.raises(NotFoundError):
-            ManagementCompanyService.update_company(db, MISSING_ID, data)
+            ManagementCompanyService.update_company(db, MISSING_ID, data, MagicMock())
 
     def test_delete_company_success(self):
         from app.services.talent.management_company_service import ManagementCompanyService
@@ -111,7 +112,7 @@ class TestManagementCompanyService:
         db.get.return_value = mock_company
 
         with patch.object(ManagementCompanyService, "_has_dependents", return_value=False):
-            result = ManagementCompanyService.delete_company(db, DEFAULT_ID)
+            result = ManagementCompanyService.delete_company(db, DEFAULT_ID, MagicMock())
         db.delete.assert_called_once_with(mock_company)
         db.commit.assert_called_once()
         assert result is True
@@ -125,7 +126,7 @@ class TestManagementCompanyService:
 
         with patch.object(ManagementCompanyService, "_has_dependents", return_value=True):
             with pytest.raises(ConflictError) as exc:
-                ManagementCompanyService.delete_company(db, DEFAULT_ID)
+                ManagementCompanyService.delete_company(db, DEFAULT_ID, MagicMock())
         assert exc.value.code == "company_not_empty"
         db.delete.assert_not_called()
         db.commit.assert_not_called()
@@ -136,5 +137,5 @@ class TestManagementCompanyService:
         db = MagicMock()
         db.get.return_value = None
 
-        result = ManagementCompanyService.delete_company(db, MISSING_ID)
+        result = ManagementCompanyService.delete_company(db, MISSING_ID, MagicMock())
         assert result is False

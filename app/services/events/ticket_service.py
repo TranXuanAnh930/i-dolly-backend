@@ -41,9 +41,10 @@ from app.schema.events.ticket import TicketStatus
 from app.schema.events.ticket_type import SaleMethod
 from app.schema.identity import UserRole
 from app.schema.marketplace import PaymentGateway, PaymentStatus
-from app.schema.shared import NotificationType
+from app.schema.shared import AuditAction, AuditTarget, NotificationType
 from app.services.events.lottery_expiry_service import LotteryExpiryService
 from app.services.marketplace.payment_service import PaymentService
+from app.services.shared import audit
 from app.services.shared.notification_service import NotificationService
 from app.utils.email_dispatch import dispatch_email
 from app.utils.email_templates import EmailTemplate
@@ -54,6 +55,11 @@ from app.utils.tax import with_tax
 
 _LIVE_STATUSES = (TicketStatus.reserved, TicketStatus.pending_payment, TicketStatus.paid, TicketStatus.used)
 _UNRESOLVED_LOTTERY_STATUSES = (LotteryEntryStatus.pending, LotteryEntryStatus.won)
+
+def _company_of(db: Session, ticket_type: TicketType) -> uuid.UUID | None:
+    concert = db.get(Concert, ticket_type.concert_id)
+    return concert.company_id if concert else None
+
 
 class TicketService:
 
@@ -245,7 +251,7 @@ class TicketService:
         return ticket
 
     @staticmethod
-    def add_ticket(db: Session, data: TicketCreate) -> Ticket:
+    def add_ticket(db: Session, data: TicketCreate, actor: Users) -> Ticket:
         ticket_type = db.get(TicketType, data.ticket_type_id)
         if not ticket_type:
             raise NotFoundError("Ticket type not found")
@@ -262,9 +268,14 @@ class TicketService:
             raise BadRequestError("This user already holds a live ticket for this concert")
 
         db_ticket = Ticket(
+            id=uuid.uuid4(),  # set now: the audit event refers to it before the flush
             ticket_type_id=data.ticket_type_id, user_id=data.user_id, lottery_entry_id=data.lottery_entry_id,
         )
         db.add(db_ticket)
+        audit.record(db, actor, AuditAction.ticket_created, AuditTarget.ticket, db_ticket.id,
+                     company_id=_company_of(db, ticket_type),
+                     changes=audit.diff({}, {"ticket_type_id": data.ticket_type_id, "user_id": data.user_id,
+                                             "lottery_entry_id": data.lottery_entry_id}))
         commit_or_raise(db)
         db.refresh(db_ticket)
         return db_ticket
@@ -331,10 +342,15 @@ class TicketService:
         return TicketSalesPageRead(page=page, limit=limit, count=total, data=data)
 
     @staticmethod
-    def update_ticket(db: Session, id: uuid.UUID, data: TicketUpdate) -> Ticket:
+    def update_ticket(db: Session, id: uuid.UUID, data: TicketUpdate, actor: Users) -> Ticket:
         db_ticket = db.get(Ticket, id)
         if not db_ticket:
             raise NotFoundError("Ticket not found")
+        given = data.model_dump(exclude_none=True)
+        changes = audit.diff({field: getattr(db_ticket, field) for field in given}, given)
+        if changes:
+            audit.record(db, actor, AuditAction.ticket_updated, AuditTarget.ticket, id,
+                         company_id=_company_of(db, db_ticket.ticket_type), changes=changes)
         if data.status is not None:
             db_ticket.status = data.status
         if data.issued_code is not None:
@@ -348,10 +364,14 @@ class TicketService:
         return db_ticket
 
     @staticmethod
-    def delete_ticket(db: Session, id: uuid.UUID) -> Ticket:
+    def delete_ticket(db: Session, id: uuid.UUID, actor: Users) -> Ticket:
         db_ticket = db.get(Ticket, id)
         if not db_ticket:
             raise NotFoundError("Ticket not found")
+        audit.record(db, actor, AuditAction.ticket_deleted, AuditTarget.ticket, id,
+                     company_id=_company_of(db, db_ticket.ticket_type),
+                     changes=audit.diff({"ticket_type_id": db_ticket.ticket_type_id, "user_id": db_ticket.user_id,
+                                         "status": db_ticket.status}, {}))
         db.delete(db_ticket)
         db.commit()
         return db_ticket

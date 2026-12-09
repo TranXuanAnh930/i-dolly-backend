@@ -8,8 +8,9 @@ from app.db.models.identity import RefreshToken, Users
 from app.db.models.talent import ManagementCompany
 from app.exception.common import BadRequestError, NotFoundError
 from app.schema.identity import ManagerCreate, UserRole
-from app.schema.shared import NotificationType
+from app.schema.shared import AuditAction, AuditTarget, NotificationType
 from app.services.identity.membership import ensure_owner_remains, revoke_sessions
+from app.services.shared import audit
 from app.services.shared.notification_service import NotificationService
 from app.utils.email_dispatch import dispatch_email
 from app.utils.email_templates import EmailTemplate
@@ -70,7 +71,7 @@ class UserService:
         return True
 
     @staticmethod
-    def promote_admin(db: Session, user_id: uuid.UUID) -> bool | None:
+    def promote_admin(db: Session, user_id: uuid.UUID, actor: Users) -> bool | None:
         """Raises ConflictError (`last_owner`) for a company's last owner while it has members."""
         user = db.get(Users, user_id)
         if not user:
@@ -80,6 +81,9 @@ class UserService:
         if user.role == UserRole.admin:
             return False
         ensure_owner_remains(db, user, stays_owner=False, stays_member=False)
+        audit.record(db, actor, AuditAction.user_role_changed, AuditTarget.user, user.id, company_id=user.company_id,
+                     changes=audit.diff({"role": user.role, "company_id": user.company_id, "company_role": user.company_role},
+                                        {"role": UserRole.admin, "company_id": None, "company_role": None}))
         user.role = UserRole.admin
         user.is_admin = True
         # Admins act on every company; a company and its role are a manager's attributes.
@@ -91,7 +95,7 @@ class UserService:
         return True
 
     @staticmethod
-    def create_manager_user(db: Session, data: ManagerCreate) -> Users:
+    def create_manager_user(db: Session, data: ManagerCreate, actor: Users) -> Users:
         """Admin-only: create a manager account for a company.
 
         Raises BadRequestError for a taken email, NotFoundError for a missing company."""
@@ -100,6 +104,7 @@ class UserService:
         if not db.get(ManagementCompany, data.company_id):
             raise NotFoundError("Management company not found")
         new_user = Users(
+            id=uuid.uuid4(),  # set now: the audit event refers to it before the flush
             name=data.name,
             email=data.email,
             hashed_password=hash_password(data.password),
@@ -109,6 +114,9 @@ class UserService:
             is_verified=False,
         )
         db.add(new_user)
+        audit.record(db, actor, AuditAction.user_created, AuditTarget.user, new_user.id, company_id=data.company_id,
+                     changes=audit.diff({}, {"role": UserRole.manager, "company_id": data.company_id,
+                                             "company_role": data.company_role}))
         db.commit()
         db.refresh(new_user)
         return new_user
@@ -130,6 +138,10 @@ class UserService:
         if not db_user:
             return None
         ensure_owner_remains(db, db_user, stays_owner=False, stays_member=False)
+        if db_user.role != UserRole.fan:
+            # Staff accounts only: a fan deleting their account isn't an authorization change.
+            audit.record(db, db_user, AuditAction.user_deleted, AuditTarget.user, db_user.id, company_id=db_user.company_id,
+                         changes=audit.diff({"role": db_user.role, "company_role": db_user.company_role}, {}))
         db.delete(db_user)
         db.commit()
         return True

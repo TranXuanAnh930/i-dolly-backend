@@ -46,9 +46,10 @@ from app.schema.marketplace import (
     PaymentStatus,
 )
 from app.schema.marketplace import ShippingStatus as SchemaShippingStatus
-from app.schema.shared import NotificationType
+from app.schema.shared import AuditAction, AuditTarget, NotificationType
 from app.services.marketplace.payment_service import PaymentService
 from app.services.marketplace.product_service import ProductService
+from app.services.shared import audit
 from app.services.shared.notification_service import NotificationService
 from app.utils.resale import RESALE_CAP_QUANTITY
 from app.utils.tax import with_tax
@@ -229,7 +230,7 @@ class OrderService:
             raise BadRequestError("Order has not been paid and cannot be shipped", code="order_not_paid")
 
     @staticmethod
-    def update_shipping_status(db:Session, new_status:SchemaShippingStatus, order_id:uuid.UUID) -> ShippingStatus:
+    def update_shipping_status(db:Session, new_status:SchemaShippingStatus, order_id:uuid.UUID, actor:Users) -> ShippingStatus:
         order_shippingstatus = db.query(ShippingStatus).filter(ShippingStatus.order_id==order_id).first()
         if not order_shippingstatus:
             raise NotFoundError("Order not found")
@@ -238,6 +239,10 @@ class OrderService:
         # Cancelling is allowed for an unpaid order; every other status moves it toward delivery.
         if new_status != SchemaShippingStatus.cancelled:
             OrderService._require_paid(order_shippingstatus.orderid)
+        if order_shippingstatus.status != new_status:
+            # Platform-wide: an order can hold several companies' products.
+            audit.record(db, actor, AuditAction.order_status_overridden, AuditTarget.order, order_id, company_id=None,
+                         changes=audit.diff({"shipping_status": order_shippingstatus.status}, {"shipping_status": new_status}))
         order_shippingstatus.status = new_status
         # Set explicitly; server_onupdate isn't backed by a DB trigger.
         order_shippingstatus.updated_at = datetime.now(timezone.utc)

@@ -65,8 +65,8 @@ Four clusters, three of them new:
    existing cart/checkout/payment/shipping machinery keeps working for albums, singles, EPs,
    and merch exactly as it does today for generic products. **Only fans can use
    any of it** — see §4.1.
-5. **Shared** (added after the original rounds) — `notifications` (§3.19) and `inquiries`
-   (§3.20), plus the pre-existing `refresh_tokens`.
+5. **Shared** (added after the original rounds) — `notifications` (§3.19), `inquiries`
+   (§3.20) and `audit_events` (§3.24), plus the pre-existing `refresh_tokens`.
 
 ## 2. ERD
 
@@ -868,6 +868,32 @@ Accepting locks the invitation row (`FOR UPDATE`), so a token works once, then t
 which the last-owner rule also locks; inviting and re-sending lock in the same order
 (`project_status.md` §4 item 76). Migration: `0f0df8bcf162`.
 
+### 3.24 `audit_events` (new, `plans/rbac-redesign.md` §3.8)
+
+The authorization audit log: who changed what about access and money. `id` (UUID), `occurred_at`
+(`now()`, so the transaction's start), `seq` (identity: the write order, which breaks ties between
+events of one transaction), `actor_id` (`NULL`: the system), `action` (e.g. `member.role_changed`,
+the full list in `api-spec.md` §2 `Audit log`), `company_id` (`NULL`: platform-wide, read by admins
+only), `target_type` + `target_id`, `changes` (JSONB, `{"field": {"before": …, "after": …}}` for
+the changed fields only).
+
+- **Written in the same transaction as the change** (`app/services/shared/audit.py`, `record` adds
+  the row to the caller's session and never commits), the same guarantee as `domain_events` (§10):
+  an event exists if and only if its change committed.
+- **No foreign keys**, like the analytics facts: the log has to outlive the users, companies and
+  rows it points at, and a foreign key would either block deleting them or rewrite the history. A
+  deleted actor's events keep `actor_id`; the read API shows no name for it.
+- Indexes for the two reads and one target's history: `(company_id, occurred_at DESC)`,
+  `(occurred_at DESC)`, `(target_type, target_id)`.
+- **Kept 90 days** (`AUDIT_RETENTION_DAYS`): a daily job on the worker's Celery Beat
+  (`app.tasks.maintenance.prune_audit_events`) deletes older events, through the `occurred_at`
+  index. Decided 2026-12-09.
+- Append-only is not enforced by the database (decided 2026-12-09): nothing in the app updates a
+  row or deletes one younger than 90 days, but a trigger doesn't refuse it
+  (`project_status.md` §4 item 77).
+
+Migration: `1a6d3f8c2b47`.
+
 ## 4. Role-based access
 
 | Action | admin | manager | fan |
@@ -884,6 +910,7 @@ which the last-owner rule also locks; inviting and re-sending lock in the same o
 | Pay for a won ticket slot | ❌ | ❌ | ✅ |
 | Buy a direct-sale ticket (inside an open campaign window) | ❌ | ❌ | ✅ |
 | View/mark-read own notifications | ✅ | ✅ (e.g. lottery draw status) | ✅ |
+| Read the audit log | ✅ every event | ✅ owners only: their company's | ❌ |
 
 **Now `app/authz`** (`project_status.md` §4 item 74): every route declares a permission
 (`require(Permission.X)`) and services check the company with `authorize`; the role table above

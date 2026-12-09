@@ -15,7 +15,9 @@ from app.db.models.identity import CompanyInvitation, Users
 from app.db.models.talent import ManagementCompany
 from app.exception.common import BadRequestError, ConflictError, NotFoundError
 from app.schema.identity import CompanyRole, InvitationPreview, UserRole
+from app.schema.shared import AuditAction, AuditTarget
 from app.services.identity.membership import lock_company
+from app.services.shared import audit
 from app.utils.email_dispatch import dispatch_email
 from app.utils.email_templates import EmailTemplate
 from app.utils.hashing import hash_password, hash_token
@@ -53,6 +55,7 @@ def _issue(db: Session, company_id: uuid.UUID, email: str, company_role: Company
     """Add a pending invitation with a fresh token; the token itself is only returned, for the email."""
     token = secrets.token_urlsafe(32)
     invitation = CompanyInvitation(
+        id=uuid.uuid4(),  # set now: the audit event refers to it before the flush
         company_id=company_id,
         email=email,
         company_role=company_role,
@@ -74,6 +77,11 @@ def _send(company: ManagementCompany, invitation: CompanyInvitation, token: str)
         days=settings.INVITATION_EXPIRE_DAYS,
     )
     dispatch_email(invitation.email, EmailTemplate.COMPANY_INVITATION.subject, body)
+
+
+def _record_status(db: Session, actor: Users, action: AuditAction, invitation: CompanyInvitation, status: str) -> None:
+    audit.record(db, actor, action, AuditTarget.invitation, invitation.id, company_id=invitation.company_id,
+                 changes=audit.diff({"status": "pending"}, {"status": status}))
 
 
 def _commit_issued(db: Session) -> None:
@@ -142,8 +150,11 @@ class InvitationService:
                 raise _pending_conflict()
             # An expired invitation would hold the (company, email) slot forever.
             existing.revoked_at = _now()
+            _record_status(db, actor, AuditAction.invitation_revoked, existing, "revoked")
             db.flush()
         invitation, token = _issue(db, company_id, email, company_role, actor.id)
+        audit.record(db, actor, AuditAction.invitation_sent, AuditTarget.invitation, invitation.id, company_id=company_id,
+                     changes=audit.diff({}, {"email": email, "company_role": company_role}))
         _commit_issued(db)
         db.refresh(invitation)
         _send(company, invitation, token)
@@ -175,6 +186,8 @@ class InvitationService:
         old.revoked_at = _now()
         db.flush()  # frees the (company, email) pending slot for the new row
         invitation, token = _issue(db, company_id, old.email, old.company_role, actor.id)
+        audit.record(db, actor, AuditAction.invitation_resent, AuditTarget.invitation, invitation.id, company_id=company_id,
+                     changes=audit.diff({"invitation_id": old.id}, {"invitation_id": invitation.id}))
         _commit_issued(db)
         db.refresh(invitation)
         _send(company, invitation, token)
@@ -185,6 +198,7 @@ class InvitationService:
         authorize(actor, Permission.members_manage, company_id)
         invitation = _lock_pending(db, company_id, invitation_id)
         invitation.revoked_at = _now()
+        _record_status(db, actor, AuditAction.invitation_revoked, invitation, "revoked")
         db.commit()
 
     @staticmethod
@@ -214,6 +228,7 @@ class InvitationService:
         if db.query(Users.id).filter(func.lower(Users.email) == invitation.email).first():
             raise ConflictError("An account with this email already exists", code="email_in_use")
         user = Users(
+            id=uuid.uuid4(),  # set now: the audit event's actor
             name=name,
             email=invitation.email,
             hashed_password=hash_password(password),
@@ -224,6 +239,7 @@ class InvitationService:
         )
         db.add(user)
         invitation.accepted_at = _now()
+        _record_status(db, user, AuditAction.invitation_accepted, invitation, "accepted")
         try:
             db.commit()
         except IntegrityError as e:

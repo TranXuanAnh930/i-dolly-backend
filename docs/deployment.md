@@ -95,10 +95,12 @@ ephemeral. Since durability was the chosen option here:
 
 The worker runs two task modules — the manager-triggered lottery draw
 (`app.tasks.lottery.draw_lottery`, `docs/project_status.md` §8) and every transactional email send
-(`app.tasks.email.send_email`) — so it's a required part of the deploy. It also runs the one
-periodic jobs, the expiry sweep for unpaid lottery wins (`app.tasks.maintenance`, every
-`LOTTERY_SWEEP_INTERVAL_SECONDS`, default 300) and the analytics ETL (`app.tasks.analytics`, every
-`ANALYTICS_ETL_INTERVAL_SECONDS`, default 60), through Celery Beat **embedded in the worker**
+(`app.tasks.email.send_email`) — so it's a required part of the deploy. It also runs the
+periodic jobs: the expiry sweep for unpaid lottery wins (`app.tasks.maintenance`, every
+`LOTTERY_SWEEP_INTERVAL_SECONDS`, default 300), the analytics ETL (`app.tasks.analytics`, every
+`ANALYTICS_ETL_INTERVAL_SECONDS`, default 60) and the audit log's 90-day prune
+(`app.tasks.maintenance.prune_audit_events`, every `AUDIT_PRUNE_INTERVAL_SECONDS`, default 86400;
+`AUDIT_RETENTION_DAYS`, default 90), through Celery Beat **embedded in the worker**
 (`--beat` in `/start-worker.sh`), so there is still no second scheduler process to deploy. Keep
 this worker at one instance: each extra instance would run its own scheduler (the sweep is safe to
 run twice, but there's no reason to).

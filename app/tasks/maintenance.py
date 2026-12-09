@@ -5,6 +5,7 @@ import app.db.base  # noqa: F401
 from app.celery_app import celery_app
 from app.db.session import session
 from app.services.events.lottery_expiry_service import LotteryExpiryService
+from app.services.shared.audit import AuditService
 
 logger = logging.getLogger(__name__)
 
@@ -16,5 +17,14 @@ def expire_unpaid_lottery_wins() -> dict:
         result = LotteryExpiryService.sweep(db)
         return {"expired_tickets": result.expired_tickets, "cancelled_payments": result.cancelled_payments,
                 "skipped_tickets": result.skipped_tickets}
+    finally:
+        db.close()
+
+
+@celery_app.task(name="app.tasks.maintenance.prune_audit_events")
+def prune_audit_events() -> int:
+    db = session()
+    try:
+        return AuditService.prune(db)
     finally:
         db.close()

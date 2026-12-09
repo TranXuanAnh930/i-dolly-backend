@@ -93,7 +93,7 @@ def shipping_status(order_id:uuid.UUID, user:Users=Depends(get_current_user), db
 @router.patch("/update_shipping_status/{order_id}", response_model=None)
 def update_status(new_status:SchemaShippingStatus, order_id:uuid.UUID, user:Users=Depends(require(Permission.platform_orders)), db:Session=Depends(get_db)) -> ModelShippingStatus:
     try:
-        return OrderService.update_shipping_status(db, new_status, order_id)
+        return OrderService.update_shipping_status(db, new_status, order_id, user)
     except ServiceError as e:
         raise HTTPException(status_code=e.status_code, detail=str(e)) from e
 

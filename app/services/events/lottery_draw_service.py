@@ -13,8 +13,9 @@ from app.schema.events.lottery_campaign import CampaignStatus
 from app.schema.events.lottery_entry import LotteryEntryStatus
 from app.schema.events.lottery_result import LotteryResult
 from app.schema.events.ticket import TicketStatus
-from app.schema.shared import NotificationType
+from app.schema.shared import AuditAction, AuditTarget, NotificationType
 from app.services.analytics.domain_events import DomainEvents
+from app.services.shared import audit
 from app.services.shared.notification_service import NotificationService
 
 
@@ -93,6 +94,10 @@ class LotteryDrawService:
             campaign.status = CampaignStatus.drawn
             campaign.draw_at = datetime.now(timezone.utc)
 
+        audit.record(db, current_user, AuditAction.lottery_drawn, AuditTarget.concert, concert_id, company_id=company_id,
+                     changes=audit.diff({"status": CampaignStatus.open}, {"status": CampaignStatus.drawn,
+                                                                          "entries": len(entries),
+                                                                          "winners": len(won_user_ids)}))
         commit_or_raise(db)
 
         return LotteryResult(

@@ -8,12 +8,32 @@ from sqlalchemy.orm import Session
 from app.db.models.identity import Users
 from app.exception.common import BadRequestError, NotFoundError
 from app.schema.identity import AdminUserUpdate, CompanyRole, UserRole
+from app.schema.shared import AuditAction, AuditTarget
 from app.services.identity.membership import ensure_owner_remains, revoke_sessions
+from app.services.shared import audit
 
 
 def _like_pattern(q: str) -> str:
     escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     return f"%{escaped}%"
+
+
+def _record_changes(db: Session, actor: Users, user: Users, *, role: UserRole, company_id: uuid.UUID | None,
+                    company_role: CompanyRole | None, is_active: bool) -> None:
+    """One audit event per kind of change, all under the company the user was on."""
+    def event(action: AuditAction, before: dict, after: dict) -> None:
+        audit.record(db, actor, action, AuditTarget.user, user.id, company_id=user.company_id,
+                     changes=audit.diff(before, after))
+
+    if is_active != user.is_active:
+        event(AuditAction.user_reactivated if is_active else AuditAction.user_deactivated,
+              {"is_active": user.is_active}, {"is_active": is_active})
+    if role != user.role:
+        event(AuditAction.user_role_changed,
+              {"role": user.role, "company_id": user.company_id, "company_role": user.company_role},
+              {"role": role, "company_id": company_id, "company_role": company_role})
+    elif company_role != user.company_role:
+        event(AuditAction.member_role_changed, {"company_role": user.company_role}, {"company_role": company_role})
 
 
 class AdminUserService:
@@ -62,6 +82,7 @@ class AdminUserService:
         stays_member = is_active and company_id is not None and company_id == user.company_id
         ensure_owner_remains(db, user, stays_owner=stays_member and company_role == CompanyRole.owner,
                              stays_member=stays_member)
+        _record_changes(db, actor, user, role=role, company_id=company_id, company_role=company_role, is_active=is_active)
         user.role = role
         user.is_admin = role == UserRole.admin  # deprecated column, kept in sync
         user.company_id = company_id

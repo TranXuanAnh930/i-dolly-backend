@@ -8,7 +8,9 @@ from app.authz import Permission, authorize
 from app.db.models.identity import Users
 from app.exception.common import ForbiddenError, NotFoundError
 from app.schema.identity import CompanyRole
+from app.schema.shared import AuditAction, AuditTarget
 from app.services.identity.membership import ensure_owner_remains, revoke_sessions
+from app.services.shared import audit
 
 
 def _member(db: Session, company_id: uuid.UUID, user_id: uuid.UUID) -> Users:
@@ -50,6 +52,8 @@ class TeamService:
         if member.company_role == company_role:
             return member
         ensure_owner_remains(db, member, stays_owner=company_role == CompanyRole.owner, stays_member=True)
+        audit.record(db, actor, AuditAction.member_role_changed, AuditTarget.user, member.id, company_id=company_id,
+                     changes=audit.diff({"company_role": member.company_role}, {"company_role": company_role}))
         member.company_role = company_role
         revoke_sessions(db, member.id)
         db.commit()
@@ -67,6 +71,8 @@ class TeamService:
         if not member.is_active:
             return member
         ensure_owner_remains(db, member, stays_owner=False, stays_member=False)
+        audit.record(db, actor, AuditAction.member_removed, AuditTarget.user, member.id, company_id=company_id,
+                     changes=audit.diff({"is_active": True}, {"is_active": False}))
         member.is_active = False
         revoke_sessions(db, member.id)
         db.commit()

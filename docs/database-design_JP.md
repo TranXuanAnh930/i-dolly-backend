@@ -58,8 +58,8 @@
    紐づくその他の公式グッズをカバーする）。`genres`/`album_genres` は、カテゴリに関係なくすべての `album_details` 行に
    多対多のジャンルタグを付けるので、既存のカート／購入／決済／配送の仕組みは、今日の汎用的な商品と同じように、
    アルバム、シングル、EP、グッズでもそのまま動き続ける。**これを使えるのはファンだけ** — §4.1 を参照。
-5. **Shared**（元の検討ラウンドの後に追加）— `notifications`（§3.19）と `inquiries`（§3.20）、加えて既存の
-   `refresh_tokens`。
+5. **Shared**（元の検討ラウンドの後に追加）— `notifications`（§3.19）、`inquiries`（§3.20）、`audit_events`（§3.24）、
+   加えて既存の `refresh_tokens`。
 
 ## 2. ERD
 
@@ -784,6 +784,29 @@ create_notification()` が加わった。これは別個の書き込みとして
 受諾は招待の行をロックし（`FOR UPDATE`）、トークンが 1 回だけ使えるようにしてから、最後のオーナーの規則もロックする
 事務所の行をロックする。招待と再送も同じ順序でロックする（`project_status_JP.md` §4 項目 76）。マイグレーション: `0f0df8bcf162`。
 
+### 3.24 `audit_events`（新規、`plans/rbac-redesign_JP.md` §3.8）
+
+認可の監査ログ: アクセスとお金について誰が何を変えたか。`id`（UUID）、`occurred_at`（`now()`、つまりトランザクションの
+開始時刻）、`seq`（identity: 書いた順序。1 つのトランザクションのイベント同士の順序を決める）、`actor_id`（`NULL`:
+システム）、`action`（例: `member.role_changed`。一覧は `api-spec_JP.md` §2 `Audit log`）、`company_id`（`NULL`:
+プラットフォーム全体、管理者だけが読む）、`target_type` + `target_id`、`changes`（JSONB、変わったフィールドだけの
+`{"field": {"before": …, "after": …}}`）。
+
+- **変更と同じトランザクションで書く**（`app/services/shared/audit.py`。`record` は呼び出し元のセッションに行を加え、
+  自分ではコミットしない）。`domain_events`（§10）と同じ保証: イベントは、その変更がコミットされたときに限り存在する。
+- **外部キーはない**。分析のファクトと同じ: ログは指しているユーザー、事務所、行より長く残らなければならず、外部キーは
+  それらの削除を妨げるか、履歴を書き換えてしまう。削除された操作者のイベントは `actor_id` を保つ。読み取り API は
+  その名前を出さない。
+- 2 つの読み取りと 1 つの対象の履歴のためのインデックス: `(company_id, occurred_at DESC)`、`(occurred_at DESC)`、
+  `(target_type, target_id)`。
+- **90 日間保持する**（`AUDIT_RETENTION_DAYS`）: ワーカーの Celery Beat の日次ジョブ
+  （`app.tasks.maintenance.prune_audit_events`）が、`occurred_at` のインデックスを使ってそれより古いイベントを削除する。
+  2026-12-09 に決定。
+- 追記専用はデータベースで強制しない（2026-12-09 に決定）: アプリは行を更新せず、90 日より新しい行を削除しないが、
+  トリガーがそれを拒否するわけではない（`project_status_JP.md` §4 項目 77）。
+
+マイグレーション: `1a6d3f8c2b47`。
+
 ## 4. ロールベースのアクセス制御
 
 | 操作 | admin | manager | fan |
@@ -800,6 +823,7 @@ create_notification()` が加わった。これは別個の書き込みとして
 | 当選したチケットの枠への支払い | ❌ | ❌ | ✅ |
 | 一般販売チケットの購入（open なキャンペーンの期間内） | ❌ | ❌ | ✅ |
 | 自分の通知の閲覧／既読化 | ✅ | ✅（例: 抽選の状況） | ✅ |
+| 監査ログの閲覧 | ✅ すべてのイベント | ✅ オーナーのみ: 自分の事務所のもの | ❌ |
 
 **現在は `app/authz`**（`project_status_JP.md` §4 項目 74）: すべてのルートが権限を宣言し（`require(Permission.X)`）、
 サービスが `authorize` で事務所を確認する。上のロールの表は、事務所のロールが入るにつれて

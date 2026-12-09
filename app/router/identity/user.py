@@ -64,7 +64,7 @@ def set_new_password(payload:SetPasswordRequest, _:None=Depends(rate_limit(5,60,
 @router.post("/make-admin", response_model=MessageResponse, deprecated=True)
 def make_admin(payload:MakeAdminRequest, current_user:Users=Depends(require(Permission.platform_users)), _:None=Depends(rate_limit(3,60,user_key)), db:Session=Depends(get_db)) -> MessageResponse:
     try:
-        result = UserService.promote_admin(db, payload.user_id)
+        result = UserService.promote_admin(db, payload.user_id, current_user)
     except ServiceError as e:
         raise HTTPException(status_code=e.status_code, detail=str(e)) from e
     if result is None:
@@ -78,7 +78,7 @@ def make_admin(payload:MakeAdminRequest, current_user:Users=Depends(require(Perm
 @router.post("/create-manager", response_model=UserOut, deprecated=True)
 def create_manager(payload:ManagerCreate, current_user:Users=Depends(require(Permission.platform_users)), _:None=Depends(rate_limit(3,60,user_key)), db:Session=Depends(get_db)) -> Users:
     try:
-        return UserService.create_manager_user(db, payload)
+        return UserService.create_manager_user(db, payload, current_user)
     except ServiceError as e:
         raise HTTPException(status_code=e.status_code, detail=str(e)) from e
 

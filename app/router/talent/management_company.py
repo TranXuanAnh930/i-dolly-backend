@@ -21,7 +21,7 @@ router = APIRouter(prefix="/management_companies", tags=["Management Companies"]
 
 @router.post("/add", response_model=ManagementCompanyRead)
 def add_new_company(company: ManagementCompanyCreate, current_user: Users = Depends(require(Permission.platform_companies)), db: Session = Depends(get_db)) -> ManagementCompany:
-    db_company = ManagementCompanyService.add_company(db, company)
+    db_company = ManagementCompanyService.add_company(db, company, current_user)
     CacheService.delete_cached_management_companies()
     return db_company
 
@@ -41,7 +41,7 @@ def get_company_by_id(id: uuid.UUID, db: Session = Depends(get_db)) -> Managemen
 @router.put("/update/{id}", response_model=ManagementCompanyRead)
 def update_existing_company(id: uuid.UUID, data: ManagementCompanyBase, current_user: Users = Depends(require(Permission.platform_companies)), db: Session = Depends(get_db)) -> ManagementCompany:
     try:
-        db_company = ManagementCompanyService.update_company(db, id, data)
+        db_company = ManagementCompanyService.update_company(db, id, data, current_user)
     except ServiceError as e:
         raise HTTPException(status_code=e.status_code, detail=str(e)) from e
     CacheService.delete_cached_management_companies()
@@ -51,7 +51,7 @@ def update_existing_company(id: uuid.UUID, data: ManagementCompanyBase, current_
 @router.patch("/deactivate/{id}", response_model=ManagementCompanyRead)
 def deactivate_company(id: uuid.UUID, current_user: Users = Depends(require(Permission.platform_companies)), db: Session = Depends(get_db)) -> ManagementCompany:
     try:
-        db_company = ManagementCompanyService.set_company_active(db, id, is_active=False)
+        db_company = ManagementCompanyService.set_company_active(db, id, is_active=False, actor=current_user)
     except ServiceError as e:
         raise HTTPException(status_code=e.status_code, detail=str(e)) from e
     CacheService.delete_cached_management_companies()
@@ -60,7 +60,7 @@ def deactivate_company(id: uuid.UUID, current_user: Users = Depends(require(Perm
 @router.patch("/activate/{id}", response_model=ManagementCompanyRead)
 def activate_company(id: uuid.UUID, current_user: Users = Depends(require(Permission.platform_companies)), db: Session = Depends(get_db)) -> ManagementCompany:
     try:
-        db_company = ManagementCompanyService.set_company_active(db, id, is_active=True)
+        db_company = ManagementCompanyService.set_company_active(db, id, is_active=True, actor=current_user)
     except ServiceError as e:
         raise HTTPException(status_code=e.status_code, detail=str(e)) from e
     CacheService.delete_cached_management_companies()
@@ -69,7 +69,7 @@ def activate_company(id: uuid.UUID, current_user: Users = Depends(require(Permis
 @router.delete("/delete/{id}", response_model=MessageResponse)
 def delete_existing_company(id: uuid.UUID, current_user: Users = Depends(require(Permission.platform_companies)), db: Session = Depends(get_db)) -> MessageResponse:
     try:
-        result = ManagementCompanyService.delete_company(db, id)
+        result = ManagementCompanyService.delete_company(db, id, current_user)
     except ServiceError as e:
         raise HTTPException(status_code=e.status_code, detail=str(e)) from e
     if not result:

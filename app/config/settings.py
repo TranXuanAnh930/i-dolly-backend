@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     LOTTERY_SWEEP_INTERVAL_SECONDS: int = 300
     # How often the worker's embedded Celery Beat moves domain_events into the analytics facts.
     ANALYTICS_ETL_INTERVAL_SECONDS: int = 60
+    # Audit events older than this are deleted, by a daily job on the worker's embedded Celery Beat.
+    AUDIT_RETENTION_DAYS: int = 90
+    AUDIT_PRUNE_INTERVAL_SECONDS: int = 86400
     DATABASE_NAME : str
     DATABASE_USER : str
     DATABASE_PWD : str

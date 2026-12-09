@@ -15,6 +15,11 @@ Dates are the release commit dates (JST). Bug numbers refer to `docs/bugs.md`.
 
 ## Unreleased
 
+- **Added — the audit log.** Changes to access and money (invitations, members, accounts, companies,
+  ticket prices, the lottery draw, shipping overrides, admin ticket edits) write an event with the
+  actor, the company and the changed fields, in the same transaction. Admins read every event at
+  `GET /admin/audit`; owners read their company's at `GET /companies/me/audit`. Events are kept 90
+  days (a daily job on the worker). Migration `1a6d3f8c2b47`.
 - **Added — invitations and company teams.** An owner invites people to their company by email
   with a role (`/companies/me/invitations`, 7-day single-use links to `/invite/accept`), and lists,
   re-roles and removes members (`/companies/me/members`). The invitee previews and accepts the

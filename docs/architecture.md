@@ -244,6 +244,11 @@ The `FOR UPDATE` locking in checkout and the lottery draw is what keeps that saf
     stays_owner=…, stays_member=…)` before changing the user (it takes the company row lock and
     raises 409 `last_owner`), and `revoke_sessions(db, user.id)` with the change. Lock an invitation
     row before the company row, the order `accept` uses.
+  - **An authorization-relevant change** (access, accounts, companies, prices, the draw, overrides)
+    calls `audit.record(db, actor, AuditAction.X, AuditTarget.Y, target_id, company_id=…,
+    changes=audit.diff(before, after))` (`app/services/shared/audit.py`) before the commit, after
+    every check that can refuse it, and only when something changes. It never commits on its own.
+    A new action goes in `AuditAction` and the table in `api-spec.md` §2 `Audit log`.
 - **`app/cache/rate_limit.py::rate_limit(limit, window, key_func)`** — a dependency factory
   (`Depends(rate_limit(5, 60, ip_key))`). Keys fold in the route path (`_route_key`) so endpoints
   sharing a `key_func` don't share a counter. Each request runs one `MULTI` transaction:
