@@ -42,6 +42,8 @@ class Settings(BaseSettings):
 
     # Public URL of the frontend, used for PayPal return/cancel URLs.
     FRONTEND_BASE_URL: str = "http://localhost:8080"
+    # How long an email invitation to join a company stays valid.
+    INVITATION_EXPIRE_DAYS: int = 7
 
     # Reverse proxies in front of the app that append to X-Forwarded-For (app/cache/rate_limit.py
     # client_ip). 0 = none: the header is ignored and the peer address is used. Too high trusts an
