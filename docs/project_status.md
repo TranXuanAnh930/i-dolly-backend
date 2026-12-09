@@ -1856,17 +1856,33 @@ newly introduced.
       F0–F4, handed off in `docs/frontend-tasks/rbac-handoff.md` (detail in `rbac-phase-0.md` …
       `rbac-phase-5.md`).
 
+79. **Payment test gaps closed: the order payment status and PayPal declines** (tests only).
+    - `GET /payment/status/order/{id}` (`tests/integration/marketplace/test_payment.py`, 3 new):
+      the buyer reads their order's payment after a real mock-gateway checkout (200, `success`, the
+      amount with tax), a declined checkout reads `failed`, and another fan gets 404, not 403. Its
+      reason for being deferred ("needs a full order chain") no longer held: `Seed` and the cart
+      and checkout routes make one in a few lines.
+    - PayPal declining the capture (`tests/integration/marketplace/test_paypal_decline.py`, 4 new;
+      `events/test_won_ticket_checkout.py`, 1 new), with the response PayPal sends for it: a
+      `COMPLETED` order whose capture is `DECLINED`. A direct-sale ticket is cancelled and its seat
+      stays free, and the fan can buy again; an order is cancelled with its stock untouched and its
+      cart kept; a lottery win stays payable (its seat is the winner's until the deadline) and a
+      retry pays; a second capture calls PayPal no more; the payment status route reports
+      `failed`. These pin down `finalize_paypal_payment` before `bugs.md` #8 rewrites it.
+    - Mutations caught: dropping the `user_id` filter, treating a decline as completed, not
+      cancelling a declined direct-sale ticket, cancelling a declined lottery win, emptying the cart
+      on a decline.
+    - Verified: the full unit and integration suites pass, ruff clean.
+
 ## 5. Deliberately deferred — next phase, not forgotten
 
 - ~~**Group/idol CRUD success-path integration coverage**~~ — **DONE**:
   `tests/integration/talent/test_idol_group_management.py` covers an owning manager's and an
   admin's create/update/soft-delete/reactivate/image upload over real HTTP, cross-company 403s,
   and reference validation (group in another company, deactivated group, unknown color).
-- **`/payment/status/order/{id}`'s found-case** — only its 401/404 paths are integration-tested
-  (item 34); a real found-case needs a full product/category/shipping-address chain behind an
-  actual `/order/checkout` call, not built yet. The equivalent ticket-side endpoint
-  (`/payment/status/ticket/{id}`) is fully covered, since a real ticket is cheap to stand up
-  (concert/venue/ticket_type/campaign, already had a `Factory` shape to reuse).
+- ~~**`/payment/status/order/{id}`'s found-case**~~ — **DONE** (§4 item 79): the buyer reads their
+  order's payment (200, a success and a declined one), and another fan gets 404, which proves the
+  query's `user_id` filter.
 - ~~**Unit tests for the checkout concurrency/locking paths**~~ — **PARTLY DONE**, and as real
   integration tests against a live Postgres rather than unit tests, which is the stronger form of
   proof for this specific category of bug (see item 1's regression writeup in §4 — the bug was
@@ -1879,9 +1895,12 @@ newly introduced.
   `ticket_service.checkout_won_ticket` in `tests/integration/events/test_won_ticket_checkout.py`
   (a winner double-submitting payment pays once, the same idempotency key twice, and concurrent
   attempts past the deadline release the seat exactly once).
-- **Payment failure handling** — the mock gateway's decline path (`simulate_succ=false`) has
-  always worked; PayPal's decline path (`finalize_paypal_payment`'s `else` branches, §7) is
-  implemented but not yet exercised against a real declined sandbox payment.
+- **Payment failure handling** — **PARTLY DONE** (§4 item 79). The mock gateway's decline path
+  (`simulate_succ=false`) has always worked and is tested. PayPal declining the capture *in its
+  response* (`finalize_paypal_payment`'s failed branches) is now integration-tested over HTTP +
+  Postgres for a direct-sale ticket, an order and a lottery win. Still open: PayPal refusing with
+  an HTTP error (422 `INSTRUMENT_DECLINED`), which escapes as a 500 today (`bugs.md` #8/#36), and
+  a real declined payment in the PayPal sandbox, which only a manual run can show.
 - ~~**The direct/"reservation" (non-lottery) checkout flow**~~ — **DONE**:
   `TicketService.checkout_ticket` (`POST /tickets/checkout`) is the real direct-sale purchase
   path — checks `ticket_types.sale_method == 'direct'`, an open `DirectSaleCampaign` window,
