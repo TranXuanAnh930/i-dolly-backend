@@ -218,7 +218,9 @@ The `FOR UPDATE` locking in checkout and the lottery draw is what keeps that saf
   (refusing a deactivated one), sets `request.state.user` (read by the rate limiter's `user_key`).
 - **Authorization: `app/authz`** (`plans/rbac-redesign.md` §3.5). `Permission` is an enum tagged
   company / shared / platform; `roles.py` maps company roles to permissions (admins hold all);
-  `Principal.from_user(user)` says who is acting and what they hold. Shared schema + a `company_id`
+  `Principal.from_user(user)` says who is acting and what they hold: a manager's permissions come
+  from their stored `company_role`, and a deactivated company or account leaves them none
+  (`get_current_user` loads the company in the same query). Shared schema + a `company_id`
   column + service-layer checks, not per-tenant Postgres schemas or row-level security.
   - **A new staff route** declares one permission: `current_user: Users =
     Depends(require(Permission.X))` (`app/authz/deps.py`). The gate only asks "holds X for some

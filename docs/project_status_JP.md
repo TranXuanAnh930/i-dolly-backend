@@ -1462,6 +1462,33 @@ HTTP で機能を動かし（登録 → パスワードリセットを要求 →
       （フェーズ 3）、監査ログ（フェーズ 4）、`/profile/me` の権限と 403 の本文（フェーズ 5）。フェーズ 2 までは
       マネージャーは全員 editor。
 
+75. **RBAC の再設計のフェーズ 2: 事務所のロールを保存、事務所の削除を制限、事務所を無効化できる**
+    （`plans/rbac-redesign_JP.md` フェーズ 2）。
+    - **マイグレーション**（1 つにつき 1 つの関心事）: `33f46beaa058` `company_role_enum` + `users.company_role`。
+      `5923efdf2e5a` 移行（事務所のあるマネージャーは全員 `editor` に。マネージャーの以前の権限そのもの。マネージャー
+      以外は残っていた `company_id` を失う）。`7844a3f619ea` 2 つの `CHECK` 制約（事務所とロールは一緒に、マネージャー
+      だけに）。`108c4483375a` `users.company_id` と `cabcc08c0e0e` `concerts.company_id` → `ON DELETE RESTRICT`。
+      `4dec1d3469bc` `management_companies.is_active`。
+    - **コード:** `Principal.from_user` は保存されたロール（owner / editor / viewer）を読み、無効化された事務所の
+      マネージャーは何も持たない。ルートの入口は 403 `company_inactive` を返す。`get_current_user` は同じクエリで事務所も
+      読み込む。`PATCH /management_companies/deactivate|activate/{id}`（管理者）。公開のページは変わらない。
+      `create-manager` は任意の `company_role`（デフォルトは `editor`）を受け取り、`make-admin` は事務所の 2 つのカラムを
+      消し、`/profile/me` は `company_role` を返す。`ManagementCompany.staff` / `.concerts` は `passive_deletes="all"`
+      なので、データベースの `RESTRICT` が安全網になる。
+    - **フィクスチャー:** テストのシードと開発用のシードスクリプトは `company_role` を設定する（シードのマネージャーは
+      それぞれの事務所のオーナー）。公演のシナリオの後片付けは事務所の前に公演を消す。#39 のテストは事務所のない
+      マネージャーを直接作る。マネージャーのいる事務所の削除は、今ではデータベースが拒否するから。
+    - **テスト:** `tests/integration/identity/test_company_roles.py`（21 件: 実際のルートでの viewer、owner、editor。
+      create-manager のロール。`/profile/me`。`CHECK` 制約。`RESTRICT` に当たる直接の削除。無効化と再有効化）、
+      フェーズ 2 より前の行での移行のマイグレーションとそのダウングレード、保存されたロールを読むユニットテストの表。
+      保存されたロールや事務所の状態を無視すると、これらが失敗する。
+    - 確認: ユニットテスト 867 件と結合テスト 560 件が成功、ruff も問題なし。マイグレーションの連鎖はベースまで下がり、
+      また上がる。
+    - **リリース:** `alembic upgrade head` の後、マネージャーは全員 `editor` で、どの事務所にもオーナーはいない。
+      オーナーは今は `create-manager` で作れ、既存の editor はフェーズ 3 が `PATCH /admin/users/{id}` を加えたら昇格できる。
+    - **未対応:** M7（`users.is_admin` の削除）は後のリリースで。招待とチームの管理（フェーズ 3）。フロントエンドでの
+      `company_role` の利用（F1）。
+
 ## 5. 意図的に延期したもの — 次のフェーズで、忘れてはいない
 
 - ~~**グループ／アイドルの CRUD の成功の経路の結合テストのカバレッジ**~~ — **完了**:

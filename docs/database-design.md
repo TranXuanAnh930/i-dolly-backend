@@ -246,6 +246,13 @@ management_companies(id)`. `company_id` is only ever set when `role = 'manager'`
 pairing in the service layer (`user_service`), the same way the codebase already enforces
 `user_id` scoping in service functions rather than DB constraints.
 
+**Company roles** (`project_status.md` §4 item 75): `company_role company_role_enum NULL`
+(`owner` / `editor` / `viewer`, what a manager may do in their company, `plans/rbac-redesign.md`
+§3.4). Two `CHECK` constraints keep company and role together, which replaces the service-layer
+pairing described above: `ck_users_company_and_role_together` (`(company_id IS NULL) =
+(company_role IS NULL)`) and `ck_users_company_role_managers_only` (`company_role IS NULL OR role =
+'manager'`). `company_id` is `ON DELETE RESTRICT`: a company with managers can't be deleted.
+
 **Migration path** (matches `project_status.md` §4 item 3 — fix the missing `base.py` imports *before*
 this): add `role` as a new migration, backfill `role = 'admin' WHERE is_admin = true, else
 'fan'`, then a **separate later migration** drops `is_admin` once no code references it anymore.
@@ -255,7 +262,10 @@ convention.
 ### 3.2 `management_companies` (new)
 
 A management/entertainment company — the tenant boundary for `manager` accounts. `id`, `name`,
-`description`, `contact_email`, `created_at`.
+`description`, `contact_email`, `is_active`, `created_at`. `is_active = false` (deactivated by an
+admin) refuses the company's managers on every staff route; its public pages stay as they are.
+Deleting needs an empty company: `users.company_id` and `concerts.company_id` are `ON DELETE
+RESTRICT`, and the service answers 409 `company_not_empty` first.
 
 ### 3.3 `groups` (new)
 

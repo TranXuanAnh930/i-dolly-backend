@@ -2,8 +2,9 @@
 
 English | [日本語](rbac-redesign_JP.md)
 
-**Status:** v3 (2026-12-08). Phase 0 is built (`project_status.md` §4 item 73), and phase 1 on
-`feat/rbac-phase-1-authz` (item 74); phases 2–5 and F0–F5 are not built yet. v2 recorded the product decisions (§2.1) and the fixes from reviewing v1 against the code; v3
+**Status:** v3 (2026-12-08). Phases 0 and 1 are built (`project_status.md` §4 items 73, 74), and
+phase 2 on `feat/rbac-phase-2-company-roles` (item 75, M7 still to come); phases 3–5 and F0–F5 are
+not built yet. v2 recorded the product decisions (§2.1) and the fixes from reviewing v1 against the code; v3
 adds what a second review found while starting phase 0 (§9, items 14–16). Phase 0 fixes five bugs
 found while surveying (`bugs.md` #39–#43) and ships on its own, before the redesign.
 
@@ -210,7 +211,9 @@ before the cache is touched.
   same `revoked = true` update a password change already does). Changing account type or company
   role revokes them too. Access tokens need nothing: the user is read from the database on every
   request, so a change applies to the next one.
-- **Companies:** `management_companies.is_active` for soft deactivation. Hard delete only for an
+- **Companies:** `management_companies.is_active` for soft deactivation: a deactivated company's
+  managers get 403 `company_inactive` on every staff route; its public pages are unchanged (decided
+  2026-12-09). Hard delete only for an
   empty company (no concerts, no products, no members), else 409 `company_not_empty`.
   `concerts.company_id` becomes `ON DELETE RESTRICT` as the database backstop, because what it
   protects is money (`database-design.md` §4.1).
@@ -329,6 +332,11 @@ One concern per migration (`architecture.md` §4); the enum uses the idempotent
 | M7 | drop `users.is_admin` | **later release**, once nothing writes it (`promote_admin` still does) |
 
 Code: `Principal.from_user` reads `company_role`. Promoting to admin clears the company columns.
+
+Decided while building (2026-12-09): `PATCH /management_companies/deactivate|activate/{id}`
+(`platform.companies`) toggle M5's column, with the effect in §3.6; `POST /profile/create-manager`
+takes an optional `company_role`, default `editor`, so admins can create owners and viewers before
+phase 3's team management.
 
 **Rollout step:** M2 makes everyone an `editor`, so no company has an owner yet and nobody can
 invite. After deploying, an admin names one owner per company (`PATCH /admin/users/{id}`, phase 3).

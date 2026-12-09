@@ -59,6 +59,7 @@
 | `already_verified` | 409 | 認証済みのアカウントでの `GET /account/verify` |
 | `forbidden` | 403 | ロールが違う、またはマネージャーが自分の事務所の外で操作した |
 | `no_company` | 403 | 事務所に紐付いていないマネージャーのアカウントが 🔒 manager+ のルートを呼んだ |
+| `company_inactive` | 403 | 無効化された事務所のマネージャーが 🔒 manager+ のルートを呼んだ |
 | `company_not_empty` | 409 | `DELETE /management_companies/delete/{id}`: 事務所にまだ公演、アイドル、グループ、マネージャーがある |
 | `fan_only_purchase` | 403 | マネージャーまたは管理者が購入、カートへの追加、抽選への参加を試みた |
 | `not_found` | 404 | 要求されたリソースが存在しない（または呼び出し元のものではない） |
@@ -233,8 +234,10 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - UI: 認証メールのリンクが開くランディングページ
 
 ### `GET /profile/me` 🔒 fan
-- レスポンス（`UserOut`）: 登録のレスポンスと同じ形 — `role`/`company_id` が含まれるので、フロントエンドは
-  `currentUser.role`/`currentUser.company_id` を直接読める
+- レスポンス（`UserOut`）: 登録のレスポンスと同じ形 — `role`/`company_id`/`company_role` が含まれるので、
+  フロントエンドは `currentUser.role`/`currentUser.company_id` を直接読める。`company_role`
+  （`"owner"|"editor"|"viewer"`、事務所のあるマネージャー以外は `null`）はマネージャーに何ができるかを表す: `viewer` は
+  コンソールと売上の数字を読めるが、購入者は見えず、何も変更できない（`plans/rbac-redesign_JP.md` §3.4）
 - UI: プロフィールページ、ヘッダーのユーザーメニュー
 
 ### `PUT /profile/change-password` 🔒 fan
@@ -272,7 +275,8 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 昇格させる* だけで事務所の概念を持たないので、それとは別物である。「事務所のユーザーアカウントを作成する」フローに
 はこれを使う。
 - リクエスト（`ManagerCreate`）: `name`（str）、`email`（str、検証済みのメールアドレス）、`password`（str、6〜128 文字）、
-  `company_id`（uuid、既存の事務所を参照しなければならない）
+  `company_id`（uuid、既存の事務所を参照しなければならない）、`company_role`（`"owner"|"editor"|"viewer"`、任意、
+  デフォルトは `"editor"`）
 - レスポンス（`UserOut`）: 登録のレスポンスと同じ形 — `role` は `"manager"`、`company_id` は指定した事務所
 - エラー: `400`（メールアドレスは登録済み）、`404`（company_id が存在しない）
 - UI: 管理者の「事務所のユーザーを作成」画面
@@ -290,7 +294,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 
 ### `POST /management_companies/add` 🔒 admin
 - リクエスト（`ManagementCompanyCreate`）: `name`（str）、`description`（str、任意）、`contact_email`（str、任意）
-- レスポンス（`ManagementCompanyRead`）: `id` が加わる
+- レスポンス（`ManagementCompanyRead`）: `id` と `is_active`（bool）が加わる
 - UI: 管理者 — 事務所の管理
 
 ### `GET /management_companies/all` 🔓
@@ -305,6 +309,18 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - リクエスト（`ManagementCompanyBase`）: `name`、`description`、`contact_email`
 - レスポンス: `ManagementCompanyRead`
 - UI: 管理者 — 事務所の編集
+
+### `PATCH /management_companies/deactivate/{id}` 🔒 admin
+事務所を無効化する: 再び有効化されるまで、そのマネージャーはスタッフ用のすべてのルートで `403` `company_inactive` に
+なる。公開のページ（アイドル、グループ、公演、ストア）は変わらない。
+- レスポンス: `is_active: false` の `ManagementCompanyRead`
+- エラー: `404`
+- UI: 管理者 — 事務所一覧
+
+### `PATCH /management_companies/activate/{id}` 🔒 admin
+- レスポンス: `is_active: true` の `ManagementCompanyRead`
+- エラー: `404`
+- UI: 管理者 — 事務所一覧
 
 ### `DELETE /management_companies/delete/{id}` 🔒 admin
 - レスポンス: `{"msg": "Management company deleted successfully"}`

@@ -15,6 +15,15 @@
 
 ## 未リリース
 
+- **追加 — 事務所のロール。** マネージャーは自分の事務所の `owner`、`editor`、`viewer` のいずれかになった
+  （`users.company_role`、`/profile/me` に表示）。viewer はコンソールと売上の数字を読めるが、購入者は見えず、何も変更
+  できない。既存のマネージャーは全員 editor になる（以前と同じアクセス）。`POST /profile/create-manager` は任意の
+  `company_role`（デフォルトは `editor`）を受け取る。
+- **追加 — 事務所の無効化。** `PATCH /management_companies/deactivate/{id}` と `/activate/{id}`（管理者）。無効化された
+  事務所のマネージャーは、スタッフ用のすべてのルートで 403 `company_inactive` になる。公開のページは変わらない。
+  `ManagementCompanyRead` に `is_active` が加わる。
+- **変更 — マネージャーや公演のある事務所の削除をデータベースが拒否する**（`ON DELETE RESTRICT`）。ロールのない事務所や、
+  マネージャー以外へのロールも拒否する（2 つの `CHECK` 制約）。マイグレーション `33f46beaa058` 〜 `cabcc08c0e0e`。
 - **変更 — 認可のモジュールを 1 つに（`app/authz`）。** スタッフ用のすべてのルートが必要な権限を宣言し、サービスは
   1 か所で事務所を確認する。次の項目を除き、どの呼び出し元の振る舞いも変わらない。ログインしたユーザーが必要なのに
   権限のないルートがあると、テストが失敗する。
