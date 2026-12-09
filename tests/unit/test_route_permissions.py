@@ -38,6 +38,8 @@ GATED = {
     ("GET", "/admin/companies/{company_id}/invitations"): P.platform_users,
     ("POST", "/admin/companies/{company_id}/invitations/{invitation_id}/resend"): P.platform_users,
     ("DELETE", "/admin/companies/{company_id}/invitations/{invitation_id}"): P.platform_users,
+    ("GET", "/admin/audit"): P.platform_users,
+    ("GET", "/companies/me/audit"): P.audit_read,
     ("POST", "/categories/add"): P.platform_catalog,
     ("PUT", "/categories/update"): P.platform_catalog,
     ("DELETE", "/categories/delete/{id}"): P.platform_catalog,
