@@ -188,13 +188,14 @@ Redis でキャッシュされている（TTL 5 分、書き込み時に無効�
 - 発送待ちの注文 — `GET /order/manager-orders-page`、`PATCH /order/{order_id}/ship`（§6）
 - 商品、アルバムの詳細、グッズの詳細、ジャンルの割り当ての管理 — §5（商品画像のアップロード／置き換え、更新、削除は
   事務所スコープあり — `Products` の下の 403 に関する注記を参照）
-- チーム（オーナーのみ）— メンバーと招待、§2 `Company team`
+- チーム（オーナーのみ）— メンバーと招待、§2 `Company team`。アクティビティ、§2 `Audit log`
 
 **管理者（サイト全体）:**
 - 事務所の管理 — §2 `Management Companies`
 - カテゴリ、ジャンル（削除）、会場の管理 — §5、§4
 - ユーザー — 検索、無効化、マネージャーの事務所ロールの変更、管理者への昇格／ファンへの降格（§2 `Admin users`）
 - 事務所の最初のオーナーの招待と、任意の事務所の招待の管理 — §2 `Admin users`
+- 監査ログ — §2 `Audit log`（`/admin/audit`）
 - チケットの手動発行／編集／削除 — §4 `Tickets`（サポート／テスト用のツール。通常のチケットは抽選または一般販売の
   購入から生まれる）
 - 注文の発送ステータスの更新 — §6 `Order`（`/update_shipping_status`）
@@ -441,6 +442,46 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 ### `POST /admin/companies/{company_id}/invitations/{invitation_id}/resend` 🔒 admin
 ### `DELETE /admin/companies/{company_id}/invitations/{invitation_id}` 🔒 admin
 上の `/companies/me/invitations` のルートを、任意の事務所に対して。
+
+### Audit log
+
+アクセスとお金について誰が何を変えたか（`plans/rbac-redesign_JP.md` §3.8）。各イベントは変更と同じトランザクションで
+書くので、拒否されたリクエストや何も変えないリクエストは何も書かない。読み取り専用。
+
+| `action` | `target_type` | `company_id` | `changes` |
+|---|---|---|---|
+| `invitation.sent`、`invitation.resent` | `invitation` | その事務所 | `email`、`company_role`。再送: `invitation_id` の旧 → 新 |
+| `invitation.revoked`、`invitation.accepted` | `invitation` | その事務所 | `status` `pending` → `revoked` / `accepted`。受諾: 操作者は新しいアカウント |
+| `member.role_changed` | `user` | その事務所 | `company_role`（オーナーまたは管理者による変更） |
+| `member.removed` | `user` | その事務所 | `is_active` `true` → `false`（オーナーが外す） |
+| `user.deactivated`、`user.reactivated` | `user` | ユーザーの事務所、または `null` | `is_active` |
+| `user.role_changed` | `user` | ユーザーが属していた事務所、または `null` | `role`、`company_id`、`company_role`（昇格／降格、`make-admin`） |
+| `user.created` | `user` | その事務所 | `role`、`company_id`、`company_role`（`create-manager`） |
+| `user.deleted` | `user` | その事務所、または `null` | `role`、`company_role`（マネージャーか管理者が自分のアカウントを削除） |
+| `company.created`、`.updated`、`.deactivated`、`.reactivated`、`.deleted` | `company` | その事務所 | `name`、`description`、`contact_email` / `is_active` |
+| `ticket_type.price_changed` | `ticket_type` | 公演の事務所 | `price` |
+| `lottery.drawn` | `concert` | 公演の事務所 | `status` `open` → `drawn`、`entries`、`winners` |
+| `order.status_overridden` | `order` | `null`（1 つの注文が複数の事務所の商品を含みうる） | `shipping_status` |
+| `ticket.created`、`.updated`、`.deleted` | `ticket` | 公演の事務所 | チケットの変わったフィールド |
+
+`changes` は変わったフィールドだけの `{"<field>": {"before": …, "after": …}}`。作成では `before`、削除では `after` が
+`null`。
+
+### `GET /companies/me/audit` 🔒 owner
+呼び出し元の事務所のイベント。管理者による変更も含む。`audit.read`（オーナー）が必要。管理者は `403` `no_company` に
+なり、`/admin/audit` を使う。
+- クエリ: `action`（表のいずれか）、`target_type`、`target_id`、`actor_id`、`page`（デフォルト 1）、`limit`（デフォルト
+  20、最大 100）
+- レスポンス（`AuditPage`）: `page`、`limit`、`count`、`data`（`List[AuditEventRead]`、新しい順）: `id`、`occurred_at`、
+  `actor_id`（uuid、システムなら `null`）、`actor_name`（アカウントが削除されると `null`）、`action`、`company_id`、
+  `target_type`、`target_id`、`changes`
+- エラー: `422`（不明な `action` または `target_type`）
+- UI: チームページ —「アクティビティ」タブ
+
+### `GET /admin/audit` 🔒 admin
+すべてのイベント。プラットフォーム全体のもの（`company_id: null`）も含む。上と同じクエリに `company_id` が加わり、
+レスポンスも同じ。
+- UI: 管理者 — 監査ログのページ（フィルター: 事務所、操作、対象、操作者）
 
 ---
 

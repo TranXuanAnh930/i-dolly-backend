@@ -219,6 +219,10 @@ FastAPI は `async def` のハンドラーをイベントループ上で直接�
     ユーザーを変える前に `ensure_owner_remains(db, user, stays_owner=…, stays_member=…)` を呼び（事務所の行のロックを
     取り、409 `last_owner` を送出する）、変更と一緒に `revoke_sessions(db, user.id)` を呼ぶ。招待の行は事務所の行より
     先にロックする（`accept` と同じ順序）。
+  - **認可に関わる変更**（アクセス、アカウント、事務所、価格、抽選、上書き）は、コミットの前、拒否しうるすべての確認の
+    後、何かが変わるときだけ `audit.record(db, actor, AuditAction.X, AuditTarget.Y, target_id, company_id=…,
+    changes=audit.diff(before, after))`（`app/services/shared/audit.py`）を呼ぶ。それ自身ではコミットしない。新しい
+    操作は `AuditAction` と `api-spec_JP.md` §2 `Audit log` の表に加える。
 - **`app/cache/rate_limit.py::rate_limit(limit, window, key_func)`** — 依存性のファクトリ
   （`Depends(rate_limit(5, 60, ip_key))`）。キーにはルートのパスを含める（`_route_key`）ので、同じ `key_func` を
   共有するエンドポイント同士がカウンターを共有することはない。各リクエストは 1 つの `MULTI` トランザクションを

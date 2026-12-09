@@ -194,7 +194,7 @@ so a UI can be scaffolded before every endpoint is wired in.
 - Orders to ship — `GET /order/manager-orders-page`, `PATCH /order/{order_id}/ship` (§6)
 - Manage products, album details, merch details, genre assignments — §5 (product image
   upload/replace, update, delete are company-scoped — see the 403 note under `Products`)
-- Team (owners only) — members and invitations, §2 `Company team`
+- Team (owners only) — members and invitations, §2 `Company team`; activity, §2 `Audit log`
 
 **Admin (site-wide):**
 - Manage management companies — §2 `Management Companies`
@@ -202,6 +202,7 @@ so a UI can be scaffolded before every endpoint is wired in.
 - Users — search, deactivate, change a manager's company role, promote to admin / demote to fan
   (§2 `Admin users`)
 - Invite a company's first owner, and manage any company's invitations — §2 `Admin users`
+- Audit log — §2 `Audit log` (`/admin/audit`)
 - Manually issue / edit / delete tickets — §4 `Tickets` (a support/testing tool; normal tickets
   come from the lottery draw or direct-sale checkout)
 - Update an order's shipping status — §6 `Order` (`/update_shipping_status`)
@@ -461,6 +462,46 @@ How a new company gets its first owner. Same as `POST /companies/me/invitations`
 ### `POST /admin/companies/{company_id}/invitations/{invitation_id}/resend` 🔒 admin
 ### `DELETE /admin/companies/{company_id}/invitations/{invitation_id}` 🔒 admin
 The `/companies/me/invitations` routes above, for any company.
+
+### Audit log
+
+Who changed what about access and money (`plans/rbac-redesign.md` §3.8). Each event is written in
+the same transaction as its change, so a refused or unchanged request writes none. Read-only.
+
+| `action` | `target_type` | `company_id` | `changes` |
+|---|---|---|---|
+| `invitation.sent`, `invitation.resent` | `invitation` | the company | `email`, `company_role`; resent: `invitation_id` old → new |
+| `invitation.revoked`, `invitation.accepted` | `invitation` | the company | `status` `pending` → `revoked` / `accepted`; accepted: the actor is the new account |
+| `member.role_changed` | `user` | the company | `company_role` (an owner's or an admin's change) |
+| `member.removed` | `user` | the company | `is_active` `true` → `false` (an owner's removal) |
+| `user.deactivated`, `user.reactivated` | `user` | the user's company, or `null` | `is_active` |
+| `user.role_changed` | `user` | the company the user was on, or `null` | `role`, `company_id`, `company_role` (promote / demote, `make-admin`) |
+| `user.created` | `user` | the company | `role`, `company_id`, `company_role` (`create-manager`) |
+| `user.deleted` | `user` | the company, or `null` | `role`, `company_role` (a manager or admin deleting their own account) |
+| `company.created`, `.updated`, `.deactivated`, `.reactivated`, `.deleted` | `company` | that company | `name`, `description`, `contact_email` / `is_active` |
+| `ticket_type.price_changed` | `ticket_type` | the concert's company | `price` |
+| `lottery.drawn` | `concert` | the concert's company | `status` `open` → `drawn`, `entries`, `winners` |
+| `order.status_overridden` | `order` | `null` (an order can hold several companies' products) | `shipping_status` |
+| `ticket.created`, `.updated`, `.deleted` | `ticket` | the concert's company | the ticket's changed fields |
+
+`changes` is `{"<field>": {"before": …, "after": …}}` for the changed fields only; `before` is `null`
+for a creation and `after` for a deletion.
+
+### `GET /companies/me/audit` 🔒 owner
+The caller's company's events, including those an admin made. Requires `audit.read` (owners);
+an admin gets `403` `no_company` and uses `/admin/audit`.
+- Query: `action` (one of the table's), `target_type`, `target_id`, `actor_id`, `page` (default 1),
+  `limit` (default 20, max 100)
+- Response (`AuditPage`): `page`, `limit`, `count`, `data` (`List[AuditEventRead]`, newest first):
+  `id`, `occurred_at`, `actor_id` (uuid or `null` for the system), `actor_name` (`null` once the
+  account is deleted), `action`, `company_id`, `target_type`, `target_id`, `changes`
+- Errors: `422` (an unknown `action` or `target_type`)
+- UI: team page — "Activity" tab
+
+### `GET /admin/audit` 🔒 admin
+Every event, platform-wide ones (`company_id: null`) included. Same query as above plus
+`company_id`, same response.
+- UI: admin — audit log page (filters: company, action, target, actor)
 
 ---
 

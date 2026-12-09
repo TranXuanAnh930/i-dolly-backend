@@ -10,8 +10,8 @@ a known issue gets fixed, don't let it drift into aspirational state.
 
 ## 1. Current migration state
 
-**Chain head: `0f0df8bcf162`** (`create_company_invitations`, §4 item 76) — 80 migrations, one
-linear chain, no branches. Each migration after `c5e9a3b7d1f6` is described with its item in §4;
+**Chain head: `1a6d3f8c2b47`** (`create_audit_events`, §4 item 77) — 81 migrations, one linear
+chain, no branches. Each migration after `c5e9a3b7d1f6` is described with its item in §4;
 CI applies the whole chain from empty on every push. The rest of this section is older history:
 `a1c5e7f9b3d2`, `b3d7f1a5c9e4` and `c5e9a3b7d1f6` (item 51 in §4) were applied to a local Postgres by the integration suite's `alembic upgrade head`
 from empty, and round-tripped once by hand (downgrade to `d4a7c9e2f1b5`, upgrade to head); not yet
@@ -1783,6 +1783,43 @@ newly introduced.
     - **Not done:** the audit log (phase 4); permissions in `/profile/me` and the 403 body (phase 5);
       removing `make-admin` / `create-manager` (next release); the frontend pages (F2, F3,
       `docs/frontend-tasks/rbac-phase-3.md`).
+
+77. **Phase 4 of the RBAC redesign: the audit log** (`plans/rbac-redesign.md` phase 4).
+    - **Migration:** `1a6d3f8c2b47` `audit_events` (`database-design.md` §3.24): no foreign keys (the
+      log outlives what it points at), a `seq` identity that orders events of one transaction
+      (they share `occurred_at`), indexes for one company's log, the whole log and one target.
+    - **Writer** (`app/services/shared/audit.py`): `record` adds the event to the caller's session
+      and never commits, so it commits with the change or not at all; `diff` keeps the changed fields
+      only, as JSON-ready `{"before", "after"}` pairs. `AuditAction` / `AuditTarget` list what's
+      recorded (`api-spec.md` §2 `Audit log`).
+    - **Recorded:** invitations sent, re-sent, revoked (also an expired one replaced by a new
+      invitation) and accepted (the new account is the actor); member role changes and removals;
+      admin account changes, one event per kind (deactivated / reactivated, account type, company
+      role); `make-admin`, `create-manager` and a manager's or admin's self-delete (a fan's isn't an
+      authorization change); company create, update, deactivate, reactivate, delete; ticket type
+      price changes; the lottery draw (in the draw's transaction, the queueing user as actor);
+      shipping status overrides (platform-wide: an order can hold several companies' products);
+      admin ticket create, update, delete. Each is written after every check that can refuse the
+      change and only when something changes. The company, ticket type, order and ticket services
+      now take the acting user.
+    - **Reads:** `GET /admin/audit` (`platform.users`, every event, filter by company) and `GET
+      /companies/me/audit` (`audit.read`, owners: their company's, including an admin's changes;
+      an admin gets 403 `no_company`). Both paginated, newest first, filterable by action, target
+      and actor; a deleted actor has no name.
+    - **Tests:** `tests/integration/shared/test_audit_log.py` (20: one event per call site with its
+      actor, company and changes; nothing for a refused or unchanged change; the reads' scoping,
+      filters, order, pages, the deleted actor), `tests/unit/test_audit.py` (6: `diff`, `record`),
+      and the unit tests of the services that now take the actor. 24 of 24 mutations of the new code
+      fail a test.
+    - **Found while testing:** events of one transaction share `occurred_at`, so their read order
+      was arbitrary; the `seq` column fixes it.
+    - Verified: 873 unit and 646 integration tests pass, ruff clean, the migration chain goes down to
+      base and up again.
+    - **Not done:** append-only isn't enforced by the database (nothing in the app updates or
+      deletes an event; a trigger refusing it is a cheap follow-up, at the cost of never pruning
+      without a migration); no retention policy; the audit pages in the frontend (F3,
+      `docs/frontend-tasks/rbac-phase-4.md`); permissions in `/profile/me` and the 403 body
+      (phase 5).
 
 ## 5. Deliberately deferred — next phase, not forgotten
 

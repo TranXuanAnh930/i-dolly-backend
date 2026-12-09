@@ -2,8 +2,8 @@
 
 English | [日本語](rbac-redesign_JP.md)
 
-**Status:** v3 (2026-12-08). Phases 0–2 are built (`project_status.md` §4 items 73–75, M7 still to
-come), and phase 3 on `feat/rbac-phase-3-teams` (item 76); phases 4–5 and F0–F5 are not built
+**Status:** v3 (2026-12-08). Phases 0–3 are built (`project_status.md` §4 items 73–76, M7 still to
+come), and phase 4 on `feat/rbac-phase-4-audit-log` (item 77); phase 5 and F0–F5 are not built
 yet. v2 recorded the product decisions (§2.1) and the fixes from reviewing v1 against the code; v3
 adds what a second review found while starting phase 0 (§9, items 14–16). Phase 0 fixes five bugs
 found while surveying (`bugs.md` #39–#43) and ships on its own, before the redesign.
@@ -383,6 +383,20 @@ target, changes, company_id)`, added to the caller's session and never committed
 Called from phase 3's endpoints, company changes, ticket type price changes, the lottery draw, the
 shipping status override and admin ticket CRUD. Reads: `GET /admin/audit` (`platform.users`) and
 `GET /companies/me/audit` (`audit.read`), paginated, filterable by action and target.
+
+Decided while building (2026-12-09):
+- `record(db, actor, action, target_type, target_id, *, company_id, changes)`; `changes` comes from
+  `diff(before, after)`, the changed fields only. Written after every check that can refuse the
+  change and only when something changes, so a refused or no-op request writes nothing.
+- **No foreign keys** on `audit_events` (as the analytics facts): the log outlives its users,
+  companies and rows. A `seq` identity orders the events of one transaction, which share
+  `occurred_at`.
+- Admin account changes write one event per kind of change; a re-send is one `invitation.resent`
+  (old → new id); `invitation.accepted`'s actor is the account it created; a fan deleting their
+  account isn't recorded; a shipping override is platform-wide (`company_id` null), since an order
+  can hold several companies' products. The reads also filter by actor, and owners see an admin's
+  changes to their company.
+- Left open: enforcing append-only in the database (a trigger), and a retention policy.
 
 ### Phase 5: contract and docs
 
