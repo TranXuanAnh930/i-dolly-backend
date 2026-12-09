@@ -60,17 +60,22 @@ def set_new_password(payload:SetPasswordRequest, _:None=Depends(rate_limit(5,60,
         raise HTTPException(status_code=404, detail="user not found")
     return MessageResponse(msg="password changed successfully")
 
-# Not used by the frontend.
-@router.post("/make-admin", response_model=MessageResponse)
+# Deprecated alias of PATCH /admin/users/{id} {"role": "admin"}; goes after one release.
+@router.post("/make-admin", response_model=MessageResponse, deprecated=True)
 def make_admin(payload:MakeAdminRequest, current_user:Users=Depends(require(Permission.platform_users)), _:None=Depends(rate_limit(3,60,user_key)), db:Session=Depends(get_db)) -> MessageResponse:
-    result = UserService.promote_admin(db, payload.user_id)
+    try:
+        result = UserService.promote_admin(db, payload.user_id)
+    except ServiceError as e:
+        raise HTTPException(status_code=e.status_code, detail=str(e)) from e
     if result is None:
         raise HTTPException(status_code=404, detail="user not found")
     if result is False:
         raise HTTPException(status_code=400, detail="user is already admin")
     return MessageResponse(msg=f"user {payload.user_id} promoted to admin successfully")
 
-@router.post("/create-manager", response_model=UserOut)
+# Deprecated: managers join through an invitation (POST /admin/companies/{id}/invitations);
+# goes after one release.
+@router.post("/create-manager", response_model=UserOut, deprecated=True)
 def create_manager(payload:ManagerCreate, current_user:Users=Depends(require(Permission.platform_users)), _:None=Depends(rate_limit(3,60,user_key)), db:Session=Depends(get_db)) -> Users:
     try:
         return UserService.create_manager_user(db, payload)
@@ -92,7 +97,10 @@ def logout(request:Request, db:Session=Depends(get_db)) -> JSONResponse:
 # Not used by the frontend.
 @router.delete("/delete", response_model=MessageResponse)
 def delete_existing_user(current_user:Users=Depends(get_current_user), db:Session=Depends(get_db)) -> MessageResponse:
-    result = UserService.delete_user(db, current_user.id)
+    try:
+        result = UserService.delete_user(db, current_user.id)
+    except ServiceError as e:
+        raise HTTPException(status_code=e.status_code, detail=str(e)) from e
     if result is None:
         raise HTTPException(status_code=404, detail="user not found")
     return MessageResponse(msg=f"user {current_user.id} deleted successfully")

@@ -23,7 +23,10 @@ from app.router.events.lottery_preference import router as lottery_preference_ro
 from app.router.events.ticket import router as ticket_router
 from app.router.events.ticket_type import router as ticket_type_router
 from app.router.events.venue import router as venue_router
+from app.router.identity.admin_users import router as admin_users_router
 from app.router.identity.auth import router as auth_router
+from app.router.identity.company_team import router as company_team_router
+from app.router.identity.invitations import router as invitations_router
 from app.router.identity.user import router as user_router
 from app.router.marketplace.album_detail import router as album_detail_router
 from app.router.marketplace.cart import router as cart_router
@@ -101,6 +104,9 @@ def root() -> dict[str, str]:
 app.include_router(product_router)
 app.include_router(auth_router)
 app.include_router(user_router)
+app.include_router(company_team_router)
+app.include_router(invitations_router)
+app.include_router(admin_users_router)
 app.include_router(category_router)
 app.include_router(cart_router)
 app.include_router(shipping_router)

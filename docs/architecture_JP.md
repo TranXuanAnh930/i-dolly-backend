@@ -215,6 +215,10 @@ FastAPI は `async def` のハンドラーをイベントループ上で直接�
   - **行がどの事務所のものか**は `app/authz/ownership.py`（`company_of_artist`、`company_of_product`、
     `company_of_ticket_type`）にある。商品はアルバム／グッズの詳細のアイドルかグループを通じて事務所にたどり着く。
   - アカウントの種類についてのルールはサービスに残る: 購入できるのはファンだけ、マネージャーは作成後に価格を変えられない。
+  - **事務所のスタッフへの変更**（ロール、無効化、外す、昇格、削除）は `app/services/identity/membership.py` を通す:
+    ユーザーを変える前に `ensure_owner_remains(db, user, stays_owner=…, stays_member=…)` を呼び（事務所の行のロックを
+    取り、409 `last_owner` を送出する）、変更と一緒に `revoke_sessions(db, user.id)` を呼ぶ。招待の行は事務所の行より
+    先にロックする（`accept` と同じ順序）。
 - **`app/cache/rate_limit.py::rate_limit(limit, window, key_func)`** — 依存性のファクトリ
   （`Depends(rate_limit(5, 60, ip_key))`）。キーにはルートのパスを含める（`_route_key`）ので、同じ `key_func` を
   共有するエンドポイント同士がカウンターを共有することはない。各リクエストは 1 つの `MULTI` トランザクションを

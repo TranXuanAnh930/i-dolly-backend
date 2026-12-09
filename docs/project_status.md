@@ -10,9 +10,10 @@ a known issue gets fixed, don't let it drift into aspirational state.
 
 ## 1. Current migration state
 
-**Chain head: `c5e9a3b7d1f6`** (`restrict_products_category_fk`) — 68 migrations,
-one linear chain, no branches. The last three (`a1c5e7f9b3d2`, `b3d7f1a5c9e4`, `c5e9a3b7d1f6`,
-item 51 in §4) were applied to a local Postgres by the integration suite's `alembic upgrade head`
+**Chain head: `0f0df8bcf162`** (`create_company_invitations`, §4 item 76) — 80 migrations, one
+linear chain, no branches. Each migration after `c5e9a3b7d1f6` is described with its item in §4;
+CI applies the whole chain from empty on every push. The rest of this section is older history:
+`a1c5e7f9b3d2`, `b3d7f1a5c9e4` and `c5e9a3b7d1f6` (item 51 in §4) were applied to a local Postgres by the integration suite's `alembic upgrade head`
 from empty, and round-tripped once by hand (downgrade to `d4a7c9e2f1b5`, upgrade to head); not yet
 applied to Supabase. CI runs `alembic upgrade head` from empty against Postgres 16 on
 every push/PR, then the full test suite; the chain through `b8e2d4f6a1c3` passed there on
@@ -1729,6 +1730,59 @@ newly introduced.
       phase 3 adds `PATCH /admin/users/{id}`.
     - **Not done:** M7 (drop `users.is_admin`) waits for a later release; invitations and team
       management (phase 3); the frontend's use of `company_role` (F1).
+
+76. **Phase 3 of the RBAC redesign: invitations, company teams, admin user management**
+    (`plans/rbac-redesign.md` phase 3).
+    - **Migration:** `0f0df8bcf162` `company_invitations` (`database-design.md` §3.23): token
+      stored as a SHA-256 hash, one pending invitation per email per company (partial unique index),
+      at most one of `accepted_at` / `revoked_at`.
+    - **Routes:** `/companies/me/invitations` (+ resend, revoke) and `/companies/me/members` (list,
+      change role, remove) for owners (`members.manage`); public `GET /invitations/preview` and
+      `POST /invitations/accept`, IP-limited; `GET|PATCH /admin/users` and
+      `/admin/companies/{id}/invitations` (+ list, resend, revoke) for admins (`platform.users`).
+      `make-admin` and `create-manager` are marked deprecated (OpenAPI `deprecated`); both stay
+      for one release.
+    - **Invitations:** the response is the same whether or not the email has an account; the email
+      links to `{FRONTEND_BASE_URL}/invite/accept?token=…` and lasts `INVITATION_EXPIRE_DAYS` (7).
+      Accepting locks the invitation row, creates a verified manager on the company with the
+      invited role, and answers 400 `invitation_invalid` for an unknown, expired, revoked or used
+      token or a deactivated company, 409 `email_in_use` for an existing account (matched in any
+      case). Inviting an email with a live invitation is 409 `invitation_pending`; an expired one is
+      replaced. The company name is HTML-escaped in the email.
+    - **Last-owner rule** (`app/services/identity/membership.py`): a change that takes away a
+      company's last active owner is refused with 409 `last_owner` while the company has other
+      active members or a live invitation, or the owner stays on with another role. Applies to an
+      owner's role change and removal, every `PATCH /admin/users` change, `make-admin` and `DELETE
+      /profile/delete`. It locks the company row first. Inviting, re-sending and accepting lock it
+      too (after the invitation row, one order everywhere), and inviting checks the inviter's rights
+      again under the lock, so an owner leaving can't go through alongside an invitation being sent
+      or accepted. A company that never had an owner (every company after phase 2's migration) is
+      unaffected.
+    - **Sessions:** any change to an account (role, company role, deactivation, removal, promotion)
+      revokes its refresh tokens through one helper, `revoke_sessions`, which the password change and
+      reset now use too.
+    - **Decided while building:** removing a member deactivates the account and keeps it on the
+      company, listed as inactive (an admin can reactivate it); `PATCH /admin/users` switches an
+      account to `admin` or `fan` only (a manager comes from an invitation); a lone owner may leave
+      an otherwise empty company; the members list includes inactive members.
+    - **Tests:** `tests/integration/identity/test_invitations.py` (25: the round trip through the
+      captured email, the stored hash, lower-casing, owners inviting owners, no enumeration, single
+      use, expiry, revoke, resend, deactivated companies, who may invite, the admin routes, the
+      escaped name), `test_team_members.py` (37: members, sessions ending, the last-owner rule on
+      every route, the admin search, filters, pagination and changes), `test_team_concurrency.py`
+      (4, 5 rounds each: two owners demoting each other, one token accepted twice, the last owner
+      leaving while an invitation is accepted, and while one is sent). 19 of 20 mutations of the new
+      code fail a test, the three lock removals on repeated runs; the one that doesn't is dropping the company lock in `accept`, because the new user's foreign key
+      check already takes a `KEY SHARE` lock on the company row that orders it against the
+      last-owner rule's `FOR UPDATE`. The explicit lock stays so the order doesn't depend on that.
+    - Verified: 867 unit and 626 integration tests pass, ruff clean, the migration chain goes down to
+      base and up again.
+    - **Rollout:** after deploying, an admin names one owner per company with `PATCH
+      /admin/users/{id}` `{"company_role": "owner"}`, or invites one with `POST
+      /admin/companies/{id}/invitations`. Until then no company can invite.
+    - **Not done:** the audit log (phase 4); permissions in `/profile/me` and the 403 body (phase 5);
+      removing `make-admin` / `create-manager` (next release); the frontend pages (F2, F3,
+      `docs/frontend-tasks/rbac-phase-3.md`).
 
 ## 5. Deliberately deferred — next phase, not forgotten
 

@@ -15,6 +15,19 @@
 
 ## 未リリース
 
+- **追加 — 招待と事務所のチーム。** オーナーはロール付きで人をメールで自分の事務所に招待し（`/companies/me/invitations`、
+  `/invite/accept` への 7 日間・1 回限りのリンク）、メンバーの一覧、ロールの変更、外す操作ができる
+  （`/companies/me/members`）。招待された人は招待を確認して受諾し（`/invitations/preview`、`/invitations/accept`、
+  公開、IP ごとに制限）、認証済みのマネージャーアカウントが作られる。招待の応答は、メールアドレスが登録済みかどうかを
+  明かさない。
+- **追加 — 管理者のユーザー管理。** `GET /admin/users`（検索、フィルター、ページ）と `PATCH /admin/users/{id}`
+  （有効化／無効化、事務所のロール、管理者への昇格／ファンへの降格）。管理者は `/admin/companies/{id}/invitations` で
+  事務所の最初のオーナーを招待する。
+- **変更 — 人のいる事務所はオーナーを保つ。** 他の有効なメンバーか有効な招待がある間、事務所の最後の有効なオーナーを
+  外す、降格する、無効化する、昇格する、削除することは 409 `last_owner` で拒否する。`DELETE /profile/delete` と
+  `make-admin` も含む。アカウントへのどの変更でも、そのユーザーのセッションが終了するようになった。
+- **非推奨 — `POST /profile/make-admin` と `POST /profile/create-manager`。** `PATCH /admin/users/{id}` と招待を使う。
+  どちらも 1 リリース後に削除する。マイグレーション `0f0df8bcf162`。
 - **追加 — 事務所のロール。** マネージャーは自分の事務所の `owner`、`editor`、`viewer` のいずれかになった
   （`users.company_role`、`/profile/me` に表示）。viewer はコンソールと売上の数字を読めるが、購入者は見えず、何も変更
   できない。既存のマネージャーは全員 editor になる（以前と同じアクセス）。`POST /profile/create-manager` は任意の

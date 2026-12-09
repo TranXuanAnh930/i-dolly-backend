@@ -2,9 +2,9 @@
 
 English | [日本語](rbac-redesign_JP.md)
 
-**Status:** v3 (2026-12-08). Phases 0 and 1 are built (`project_status.md` §4 items 73, 74), and
-phase 2 on `feat/rbac-phase-2-company-roles` (item 75, M7 still to come); phases 3–5 and F0–F5 are
-not built yet. v2 recorded the product decisions (§2.1) and the fixes from reviewing v1 against the code; v3
+**Status:** v3 (2026-12-08). Phases 0–2 are built (`project_status.md` §4 items 73–75, M7 still to
+come), and phase 3 on `feat/rbac-phase-3-teams` (item 76); phases 4–5 and F0–F5 are not built
+yet. v2 recorded the product decisions (§2.1) and the fixes from reviewing v1 against the code; v3
 adds what a second review found while starting phase 0 (§9, items 14–16). Phase 0 fixes five bugs
 found while surveying (`bugs.md` #39–#43) and ships on its own, before the redesign.
 
@@ -362,6 +362,19 @@ Removing a member deactivates the account rather than turning it into a fan: it 
 staff account, its email is taken, and keeping it lets the audit log keep pointing at a real user.
 `POST /profile/make-admin` and `POST /profile/create-manager` stay for one release as thin aliases,
 then go.
+
+Decided while building (2026-12-09):
+- **The last-owner rule, exactly:** a change that takes away a company's last active owner is
+  refused while the company has other active members or a live (unexpired) invitation, or while
+  that owner stays on with another role. So a lone owner may leave an otherwise empty company, a
+  pending invitation keeps the owner in place (revoke it first), and a company that never had an
+  owner is unaffected. Inviting, re-sending and accepting take the company row lock too, after the
+  invitation row, so none of them can interleave with an owner leaving.
+- Re-inviting an email whose invitation expired replaces it; a live one is 409
+  `invitation_pending`. The pending list includes expired invitations (`is_expired`).
+- `PATCH /admin/users/{id}` switches an account to `admin` or `fan` only; a manager account comes
+  from an invitation. The members list includes removed (inactive) members.
+- Accepting creates the account and doesn't log in: the accept page sends the invitee to login.
 
 ### Phase 4: audit log
 

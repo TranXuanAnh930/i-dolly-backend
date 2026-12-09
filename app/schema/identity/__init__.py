@@ -1,6 +1,17 @@
 """Re-exports this domain's schema classes: `from app.schema.identity import X`."""
 
 from .refresh_token import RefreshTokenCreate, RefreshTokenRead
+from .team import (
+    AccountType,
+    AdminUsersPage,
+    AdminUserUpdate,
+    InvitationAccept,
+    InvitationCreate,
+    InvitationPreview,
+    InvitationRead,
+    MemberRead,
+    MemberUpdate,
+)
 from .user import (
     ChangePasswordRequest,
     CompanyRole,
@@ -27,4 +38,13 @@ __all__ = [
     "SetPasswordRequest",
     "MakeAdminRequest",
     "ManagerCreate",
+    "AccountType",
+    "AdminUserUpdate",
+    "AdminUsersPage",
+    "InvitationAccept",
+    "InvitationCreate",
+    "InvitationPreview",
+    "InvitationRead",
+    "MemberRead",
+    "MemberUpdate",
 ]
