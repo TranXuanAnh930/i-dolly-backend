@@ -23,7 +23,7 @@ two domains and their cookies, and the data that was on dev before the migration
 - **Inboxes.** About six addresses you can read (plus-addresses of one mailbox work): inbox 1 to 6
   in the steps. Invitations to `@example.com` can't be opened unless the dev worker logs emails
   (`DEBUG=true`, the `DEV EMAIL` line).
-- **Database access.** DEP-01, TEAM-10, UNR-05 and UNR-06 need the Render shell or Supabase SQL.
+- **Database access.** DEP-01, DEP-08, TEAM-10, UNR-05 and UNR-06 need the Render shell or Supabase SQL.
 - **Recording results.** Copy the cases into a sheet with a Result column (Pass, Fail, Blocked)
   and a bug link per case; a failure goes to `bugs.md` with its case id.
 
@@ -47,17 +47,17 @@ depends on.
 
 | Area | Cases | P1 | What it checks |
 |---|---|---|---|
-| Deployment and data (`DEP-`) | 7 | 6 | The new code, migrations, scheduled jobs and emails are really live on dev. |
-| Invitations and teams (`TEAM-`) | 15 | 7 | Owners invite, change roles and remove members; the last-owner rule. |
-| Login and profile (`AUTH-`) | 5 | 4 | Each account's permissions, where it lands, deactivation, sessions ending on a role change. |
-| Permissions in the UI (`PERM-`) | 13 | 11 | What each account sees and may do; typed URLs; another company's records. |
-| The one console (F5) (`CON-`) | 17 | 11 | Old URL redirects, the admin's company picker, platform products, cancel and draw. |
-| Admin users and companies (`ADM-`) | 11 | 7 | Users page, company deactivation, a new company's first owner, the deprecated routes. |
-| Audit log (`AUD-`) | 6 | 3 | The owner's activity, the admin's whole log, each audited action. |
-| API refusals (`API-`) | 7 | 5 | Refusal codes and the permission named in a 403, checked in Swagger. |
-| Regression (`REG-`) | 12 | 6 | The fan flows and the rest of the app still work. |
-| Other unreleased changes (`UNR-`) | 8 | 4 | Analytics, the unpaid-win sweep, #37, #38 and the busy message. |
-| **Total** | **101** | **64** | |
+| Deployment and data (`DEP-`) | 10 | 6 | The new code, migrations, scheduled jobs and emails are really live on dev. |
+| Invitations and teams (`TEAM-`) | 21 | 9 | Owners invite, change roles and remove members; the last-owner rule. |
+| Login and profile (`AUTH-`) | 8 | 5 | Each account's permissions, where it lands, deactivation, sessions ending on a role change. |
+| Permissions in the UI (`PERM-`) | 19 | 16 | What each account sees and may do, each domain's writes as an editor, typed URLs, another company's records. |
+| The one console (F5) (`CON-`) | 22 | 11 | Old URL redirects, the admin's company picker, platform products, cancel and draw. |
+| Admin users and companies (`ADM-`) | 15 | 8 | Users page, company deactivation, a new company's first owner, the deprecated routes. |
+| Audit log (`AUD-`) | 10 | 3 | The owner's activity, the admin's whole log, each audited action. |
+| API refusals (`API-`) | 18 | 12 | Refusals in every domain (viewer, another company, platform-only routes, #41, #43), checked in Swagger. |
+| Regression (`REG-`) | 15 | 6 | The fan flows and the rest of the app still work. |
+| Other unreleased changes (`UNR-`) | 11 | 4 | Analytics, the unpaid-win sweep, #37, #38 and the busy message. |
+| **Total** | **149** | **80** | |
 
 ## 3. Cases
 
@@ -151,6 +151,42 @@ not localhost (FRONTEND_BASE_URL is set for dev).
 
 **Expected:** Still logged in (the refresh cookie works across the two dev domains). No CORS errors
 in the browser console.
+
+#### DEP-08 · Data already on dev after the migrations
+
+`P2` · Ops · **Account:** — · **Needs:** Supabase SQL access
+
+**Steps**
+
+1. In Supabase SQL: select is_active, count(*) from management_companies group by 1;
+2. select role, company_role, is_admin, count(*) from users group by 1, 2, 3;
+
+**Expected:** Step 1: every existing company is active. Step 2: managers have a company_role (none
+null while they have a company); is_admin is true for admins only (the deprecated column is kept in
+step with role).
+
+#### DEP-09 · People logged in before the deploy
+
+`P2` · UI · **Account:** OWNER-A, FAN · **Needs:** Coordinate with the deploy
+
+**Steps**
+
+1. Before the frontend deploy, log in as OWNER-A and FAN in two browsers.
+2. After the deploy, reload each.
+
+**Expected:** Each page loads (no blank page or endless spinner). OWNER-A has the owner menu at
+/console/… (or is sent to login once and then has it); FAN keeps the fan menu.
+
+#### DEP-10 · Invitation email content
+
+`P2` · UI · **Account:** OWNER-A · **Needs:** TEAM-01
+
+**Steps**
+
+1. Open the email from TEAM-01.
+
+**Expected:** Subject "You're invited to join a team on I-Dolly". It names Nova Entertainment and
+the role, has the link, and says it expires in 7 days.
 
 ### 3.2 Invitations and teams
 
@@ -330,6 +366,78 @@ link. Step 3 puts the accounts back for later cases.
 
 **Expected:** The new account has the Team link and can invite.
 
+#### TEAM-16 · A pending invitation counts against the last-owner rule
+
+`P1` · UI · **Account:** IT Test Co's owner · **Needs:** ADM-09
+
+**Steps**
+
+1. As IT Test Co's owner (ADM-09), the only member, invite a fresh inbox.
+2. Change your own role to Editor.
+3. Revoke the invitation; change your role to Editor again.
+
+**Expected:** Step 2: refused, "Name another owner first (or revoke the pending invitations…)". Step
+3: allowed, since nobody else is left; the account loses Team. (ADMIN can make it owner again.)
+
+#### TEAM-17 · Email addresses are compared without case
+
+`P2` · UI · **Account:** OWNER-A · **Needs:** —
+
+**Steps**
+
+1. Invite Inbox7@… (capital I).
+2. Invite inbox7@… (lower case).
+
+**Expected:** Step 2 is refused as already pending: there is one row, in lower case.
+
+#### TEAM-18 · An invitation stops working while its company is deactivated
+
+`P1` · UI · **Account:** ADMIN, OWNER-C · **Needs:** —
+
+**Steps**
+
+1. OWNER-C invites a fresh inbox.
+2. ADMIN deactivates Kuroyuri Records; open the link.
+3. ADMIN reactivates it; open the link again; accept.
+
+**Expected:** Step 2: "invalid or has expired", no form. Step 3: the form shows and the account
+joins Kuroyuri (the invitation was never revoked).
+
+#### TEAM-19 · A removed member's open session ends
+
+`P2` · UI · **Account:** OWNER-A, a throwaway member · **Needs:** —
+
+**Steps**
+
+1. A throwaway member is logged in in browser 2.
+2. OWNER-A removes them.
+3. Browser 2: reload.
+
+**Expected:** Step 3: sent to login, and logging in fails as for a wrong password.
+
+#### TEAM-20 · Invite form validation
+
+`P3` · UI · **Account:** OWNER-A · **Needs:** —
+
+**Steps**
+
+1. Invite "not-an-email".
+2. Invite with the email field empty.
+
+**Expected:** Both refused before anything is sent; no row, no email.
+
+#### TEAM-21 · Accept page in Japanese
+
+`P2` · UI · **Account:** new user · **Needs:** TEAM-04, TEAM-09
+
+**Steps**
+
+1. Switch to 日本語; open a valid invitation link, then a used one, then accept with an email that
+   has an account.
+
+**Expected:** The company/role panel, the form and the invalid and email-in-use messages are all in
+Japanese; role names are translated.
+
 ### 3.3 Login and profile
 
 #### AUTH-01 · /profile/me lists each account's permissions
@@ -394,6 +502,45 @@ works.
 
 **Expected:** Step 3: the reload sends EDITOR-A to login (the session was ended). After logging in,
 only the viewer menu and no Add or Edit buttons.
+
+#### AUTH-06 · Company deactivated while its staff are logged in
+
+`P1` · UI · **Account:** ADMIN, OWNER-C · **Needs:** —
+
+**Steps**
+
+1. OWNER-C is on /console/events in browser 2.
+2. ADMIN deactivates Kuroyuri Records.
+3. Browser 2: click Idols, then reload.
+4. ADMIN reactivates; browser 2 reloads.
+
+**Expected:** Step 3: the console-closed page ("your company's account is deactivated"), not a
+logout and not a repeating error toast. Step 4: the console is back (a new login may be needed).
+
+#### AUTH-07 · Staff don't get the fan-only pages
+
+`P2` · UI · **Account:** OWNER-A, ADMIN · **Needs:** —
+
+**Steps**
+
+1. Open the header's More menu.
+2. Type /history, /contact, /about.
+3. Account settings.
+
+**Expected:** Step 1: no History, Contact or About. Step 2: each lands on the console home. Step 3:
+password change is there, the shipping-address form is not.
+
+#### AUTH-08 · A manager changes their password
+
+`P2` · UI · **Account:** EDITOR-A · **Needs:** TEAM-02
+
+**Steps**
+
+1. Account settings › change the password.
+2. Reload; log out; log in with the new password.
+
+**Expected:** Step 2: still logged in after the reload; the new password works and the editor menu
+is unchanged.
 
 ### 3.4 Permissions in the UI
 
@@ -547,6 +694,82 @@ lifetime (15 min by default)
 **Expected:** Step 3: a message naming the missing permission ("You need the … permission"); the
 console then refreshes the account and the edit buttons disappear. Step 4: the same message in
 Japanese.
+
+#### PERM-14 · Editor manages idols and groups (talent.manage)
+
+`P1` · UI · **Account:** EDITOR-A · **Needs:** TEAM-02
+
+**Steps**
+
+1. Add an idol with a photo, a group, a colour and a date of birth.
+2. Edit it; replace the photo.
+3. Deactivate it, then reactivate.
+4. Add a group; edit it; deactivate and reactivate it.
+
+**Expected:** Every step saves and the lists show the change; the public Members and Groups pages
+follow (deactivated ones hidden).
+
+#### PERM-15 · Editor manages events (event.manage)
+
+`P1` · UI · **Account:** EDITOR-A · **Needs:** TEAM-02
+
+**Steps**
+
+1. Add an event (venue, date, doors, capacity).
+2. Edit its title and date while it is Scheduled.
+3. Add a direct-sale ticket type with a campaign, and a lottery ticket type with a campaign.
+
+**Expected:** Each step saves; the event form lists the ticket types and their campaigns; the public
+event page shows the tiers.
+
+#### PERM-16 · An on-sale event locks its date and capacity
+
+`P2` · UI · **Account:** EDITOR-A · **Needs:** TEAM-02
+
+**Steps**
+
+1. Set a test event to On sale; save.
+2. Edit it again.
+3. In {API}/docs, PUT /concerts/update/{id} with a new event_datetime.
+
+**Expected:** Step 2: date, doors and capacity are disabled. Step 3: 403. Setting the status to
+Cancelled and saving unlocks them on the next edit.
+
+#### PERM-17 · Editor manages products (product.manage)
+
+`P1` · UI · **Account:** EDITOR-A · **Needs:** TEAM-02
+
+**Steps**
+
+1. Add a merch product for a Nova group, with an edition and a colour.
+2. Edit an album's release date, track count and format.
+3. Replace a product image.
+4. Deactivate and reactivate a product.
+
+**Expected:** Each step saves; the edit form opens with the saved details; the Store follows.
+
+#### PERM-18 · Only paid orders can be shipped
+
+`P1` · UI · **Account:** EDITOR-A, FAN · **Needs:** TEAM-02
+
+**Steps**
+
+1. FAN leaves one order unpaid (start PayPal checkout and close the tab) and pays another.
+2. EDITOR-A opens Orders.
+
+**Expected:** The paid order has Ship; the unpaid one shows "Awaiting payment" and no Ship.
+
+#### PERM-19 · Viewer reads sales but not buyers
+
+`P1` · UI · **Account:** VIEWER-A · **Needs:** TEAM-03, a few purchases
+
+**Steps**
+
+1. Events › View sales on an event with sales.
+2. Products › View sales on a sold product.
+
+**Expected:** Both pages load with the sales numbers (console.read). Neither shows a link to the
+lottery results or buyer details.
 
 ### 3.5 The one console (F5)
 
@@ -763,6 +986,62 @@ dropdown; nothing overflows the screen.
 **Expected:** Everything is in Japanese. No raw keys such as managerProductForm.ownerTypePlatform on
 screen.
 
+#### CON-18 · Admin edits another company's record by its URL
+
+`P2` · UI · **Account:** ADMIN · **Needs:** —
+
+**Steps**
+
+1. With Starlight Media picked, open /console/idols/{a Nova idol id}/edit.
+2. Change the hometown; Save.
+
+**Expected:** The form loads the Nova idol (an admin reads every company) and the save works; the
+idol stays in Nova (its company can't change).
+
+#### CON-19 · Search within the working company
+
+`P2` · UI · **Account:** ADMIN, OWNER-A · **Needs:** —
+
+**Steps**
+
+1. OWNER-A: search Events and Products for part of a title.
+2. ADMIN with Nova picked: search Events for a Starlight event's title.
+
+**Expected:** Step 1: only matching rows; clearing the search brings all back. Step 2: "no events
+match"; the Starlight event is not shown.
+
+#### CON-20 · Changing the picked company clears the product's owner
+
+`P2` · UI · **Account:** ADMIN · **Needs:** —
+
+**Steps**
+
+1. With Nova picked: Add product, category Merch, Owner = An idol, pick a Nova idol.
+2. Switch the picker to Starlight Media.
+
+**Expected:** The Idol field is cleared and now lists only Starlight's idols.
+
+#### CON-21 · Lottery results page
+
+`P2` · UI · **Account:** EDITOR-A, VIEWER-A · **Needs:** CON-13
+
+**Steps**
+
+1. EDITOR-A: Events › an event after its draw › Lottery results.
+2. VIEWER-A: the same URL.
+
+**Expected:** Step 1: entrants with their result and payment state. Step 2: sent to /console/events.
+
+#### CON-22 · Sales numbers match the purchases
+
+`P2` · UI · **Account:** OWNER-A · **Needs:** REG-03, REG-06
+
+**Steps**
+
+1. After REG-03 and REG-06, open View sales for that event and that product.
+
+**Expected:** Each purchase is listed with its date, quantity and price; totals add up.
+
 ### 3.6 Admin users and companies
 
 #### ADM-01 · Users: search, filters, paging
@@ -897,6 +1176,54 @@ deleted.
 **Expected:** Both still work in this release (they are removed in the next). Each shows in the
 audit log.
 
+#### ADM-12 · Make fan takes a manager off their company
+
+`P1` · UI · **Account:** ADMIN · **Needs:** —
+
+**Steps**
+
+1. On a throwaway Nova member: Make fan.
+2. Log in as them; check /profile/me.
+3. OWNER-A opens Team.
+4. Make fan on OWNER-A while Nova has other members.
+
+**Expected:** Step 2: the fan menu, company null, permissions empty. Step 3: they are no longer
+listed. Step 4: refused, "Name another owner first…".
+
+#### ADM-13 · Make admin on a manager
+
+`P2` · UI · **Account:** ADMIN · **Needs:** —
+
+**Steps**
+
+1. On a throwaway Nova member: Make admin; log in as them.
+2. As ADMIN: Make fan on them.
+
+**Expected:** Step 1: the admin console, no company; Nova's Team no longer lists them. Step 2: a
+fan.
+
+#### ADM-14 · Edit a company
+
+`P2` · UI · **Account:** ADMIN · **Needs:** ADM-09
+
+**Steps**
+
+1. Companies › IT Test Co › Edit: change the name; save.
+
+**Expected:** The new name shows in Companies, the company picker, the Users filter, and on its
+owner's Team and accept pages.
+
+#### ADM-15 · Admin invites to an existing company
+
+`P2` · UI · **Account:** ADMIN, OWNER-A · **Needs:** —
+
+**Steps**
+
+1. Companies › Nova › Invitations: invite a fresh inbox as Editor; resend it; accept the new link.
+
+**Expected:** The new member is an editor of Nova; OWNER-A's Team lists them. The audit log shows
+the invitation sent, resent and accepted with ADMIN as the sender.
+
 ### 3.7 Audit log
 
 #### AUD-01 · Owner reads the company's activity
@@ -969,6 +1296,50 @@ removal. Who did it, a readable action, and changes as "field: before → after"
 3. As ADMIN, open the Audit log.
 
 **Expected:** Their earlier rows show "Deleted account" as the actor.
+
+#### AUD-07 · What an invitation's audit rows say
+
+`P2` · UI · **Account:** OWNER-A · **Needs:** TEAM-02
+
+**Steps**
+
+1. Activity, filter Invitation sent, then Invitation accepted.
+
+**Expected:** Sent: actor OWNER-A, changes show the email and the role. Accepted: actor is the new
+account itself.
+
+#### AUD-08 · Company changes show in the company's activity
+
+`P3` · UI · **Account:** OWNER-C · **Needs:** ADM-07
+
+**Steps**
+
+1. After ADM-07, OWNER-C opens Team › Activity.
+
+**Expected:** Company deactivated and company reactivated rows, with ADMIN as the actor.
+
+#### AUD-09 · Paging through the log
+
+`P2` · UI · **Account:** ADMIN · **Needs:** Enough events from earlier cases
+
+**Steps**
+
+1. Audit log with more than 20 events; go to page 2 and back.
+2. Set a filter while on page 2.
+
+**Expected:** Step 1: 20 rows a page, newest first, the total matches. Step 2: back on page 1 of the
+filtered rows.
+
+#### AUD-10 · Audit log in Japanese
+
+`P3` · UI · **Account:** ADMIN, OWNER-A · **Needs:** —
+
+**Steps**
+
+1. Switch to 日本語; open Activity and the Audit log.
+
+**Expected:** Action names, field names, "System", "Deleted account" and "Platform" are translated;
+no raw action codes.
 
 ### 3.8 API refusals
 
@@ -1045,6 +1416,136 @@ removal. Who did it, a readable action, and changes as "field: before → after"
 1. As ADMIN: PATCH /admin/users/{a fan's id} with {"company_role":"editor"}.
 
 **Expected:** 400 with code not_company_staff.
+
+#### API-08 · Viewer is refused in every domain
+
+`P1` · API · **Account:** VIEWER-A · **Needs:** TEAM-03
+
+**Steps**
+
+1. As VIEWER-A call: POST /concerts/add, PUT /concerts/lottery-draw/{Nova concert}, POST
+   /products/add_with_detail, PATCH /order/{a Nova order}/ship, POST /idol_colors/add, GET
+   /lottery_entries/campaign/{a Nova campaign}.
+
+**Expected:** Each 403 with code forbidden and the permission: event.manage, lottery.draw,
+product.manage, order.fulfil, lookup.manage, buyer.read. Nothing changes.
+
+#### API-09 · Another company is refused in every domain
+
+`P1` · API · **Account:** OWNER-B · **Needs:** —
+
+**Steps**
+
+1. As OWNER-B, on Nova's records: PUT /concerts/update/{id}, PUT /ticket_types/update/{id}, PUT
+   /lottery_campaigns/update/{id}, PUT /products/update/{id}, PATCH /order/{id}/ship, PUT
+   /concerts/lottery-draw/{id}, GET /products/{id}/sales, GET /tickets/concert/{id}/sales, GET
+   /lottery_entries/concert/{id}/results, GET /analytics/concerts/{id}.
+
+**Expected:** Each 403 (forbidden, naming the permission). Nova's records are unchanged (check as
+OWNER-A).
+
+#### API-10 · Only the holder and admins read a ticket (#43)
+
+`P1` · API · **Account:** OWNER-A, ADMIN, FAN · **Needs:** REG-03
+
+**Steps**
+
+1. GET /tickets/{FAN's ticket id} as OWNER-A, as ADMIN, as FAN, and as another fan.
+
+**Expected:** OWNER-A: 403 (even for a ticket to Nova's event). ADMIN and FAN: 200. The other fan:
+403.
+
+#### API-11 · Platform-only routes refuse managers
+
+`P1` · API · **Account:** OWNER-A · **Needs:** —
+
+**Steps**
+
+1. As OWNER-A: POST /tickets/add, PATCH /order/update_shipping_status/{id}, POST
+   /products/add_product, POST /products/bulk_products, POST /venues/add, POST /categories/add,
+   DELETE /idol_colors/delete/{id}.
+
+**Expected:** Each 403 naming platform.tickets, platform.orders or platform.catalog. As ADMIN the
+same calls work.
+
+#### API-12 · Platform products are closed to managers (#41)
+
+`P1` · API · **Account:** OWNER-A · **Needs:** CON-10, REG-08
+
+**Steps**
+
+1. As OWNER-A, on the CON-10 product: PUT /products/update/{id}, PATCH /products/activate/{id}, POST
+   /products/{id}/image, POST /merch_details/add for it with a Nova idol.
+2. PATCH /order/{an order holding only that product}/ship.
+
+**Expected:** All 403: a manager can't change, claim or ship a platform product. As ADMIN they work.
+
+#### API-13 · Lookups: managers add, only admins delete
+
+`P2` · API · **Account:** EDITOR-A, ADMIN · **Needs:** TEAM-02
+
+**Steps**
+
+1. As EDITOR-A: POST /idol_colors/add, POST /positions/add, POST /genres/add.
+2. As EDITOR-A: DELETE each one.
+3. As ADMIN: DELETE each one.
+
+**Expected:** Step 1: created (lookup.manage). Step 2: 403 platform.catalog. Step 3: deleted.
+
+#### API-14 · The invitation link reveals nothing
+
+`P2` · API · **Account:** logged out · **Needs:** TEAM-04, TEAM-08, TEAM-10
+
+**Steps**
+
+1. GET /invitations/preview?token= with: a random string, a revoked invitation's token, an accepted
+   one's, an expired one's.
+
+**Expected:** All four: the same 400 with code invitation_invalid and the same message.
+
+#### API-15 · Rate limits on the public invitation routes
+
+`P3` · API · **Account:** logged out · **Needs:** —
+
+**Steps**
+
+1. From one IP, call POST /invitations/accept 11 times within a minute (any token).
+2. Call GET /invitations/preview 31 times within a minute.
+
+**Expected:** Accept: the 11th gets 429 (10 a minute). Preview: the 31st gets 429 (30 a minute).
+Both answer again after the minute.
+
+#### API-16 · An owner can't touch another company's member
+
+`P1` · API · **Account:** OWNER-A · **Needs:** —
+
+**Steps**
+
+1. As OWNER-A: PATCH /companies/me/members/{OWNER-B's id} with {"company_role":"viewer"}.
+2. DELETE /companies/me/members/{OWNER-B's id}.
+
+**Expected:** Both 404 (not a member of Nova). OWNER-B is unchanged.
+
+#### API-17 · An owner's audit log is their company's only
+
+`P1` · API · **Account:** OWNER-A · **Needs:** —
+
+**Steps**
+
+1. As OWNER-A: GET /companies/me/audit?company_id={Starlight's id}.
+2. GET /admin/audit?company_id={Starlight's id}.
+
+**Expected:** Step 1: only Nova's events (the parameter isn't used). Step 2: 403 platform.users.
+
+#### API-18 · The last owner can't delete their own account
+
+`P2` · API · **Account:** OWNER-A · **Needs:** TEAM-02
+
+**Steps**
+
+1. While OWNER-A is Nova's only owner and others are on the team: DELETE /profile/delete as OWNER-A.
+
+**Expected:** 409 with code last_owner. The account still works.
 
 ### 3.9 Regression
 
@@ -1190,6 +1691,39 @@ or used.
 
 **Expected:** The unread count matches; each notification opens the right page.
 
+#### REG-13 · Fan's account settings and fan-only pages
+
+`P2` · UI · **Account:** FAN · **Needs:** —
+
+**Steps**
+
+1. Account settings: add a shipping address; save.
+2. Open the More menu; open History, Contact, About.
+
+**Expected:** The address saves and is offered at checkout. History, Contact and About are in the
+menu and open.
+
+#### REG-14 · Uploaded images survive a redeploy
+
+`P2` · UI · **Account:** EDITOR-A · **Needs:** STORAGE_BACKEND=s3 on dev
+
+**Steps**
+
+1. Upload an idol photo and a product image.
+2. After the next dev redeploy, open them in the console and on the public pages.
+
+**Expected:** The images show before and after the redeploy (S3 storage, not the container's disk).
+
+#### REG-15 · Contact page FAQ answer
+
+`P3` · UI · **Account:** FAN · **Needs:** Claude API key configured on dev
+
+**Steps**
+
+1. Contact: ask a question the FAQ covers.
+
+**Expected:** An instant answer appears; the inquiry form still sends.
+
 ### 3.10 Other unreleased changes
 
 #### UNR-01 · Worker runs the three scheduled jobs, once
@@ -1298,6 +1832,40 @@ after at most ~10 s. Step 3: the API answers normally.
 **Expected:** If a request is refused as busy: "The site is very busy right now. Please try again in
 a moment." and no purchase retried on its own. (The mocked e2e suite covers this reliably; on dev it
 shows only if the burst queues your request.)
+
+#### UNR-09 · Analytics ignore what wasn't paid
+
+`P2` · API · **Account:** OWNER-A, FAN · **Needs:** —
+
+**Steps**
+
+1. Note GET /analytics/concerts/{id}.
+2. FAN makes a mock-declined ticket purchase and leaves a PayPal checkout unpaid.
+3. After 2 minutes call it again.
+
+**Expected:** tickets_sold and revenue are unchanged.
+
+#### UNR-10 · The sweep leaves wins within their deadline alone
+
+`P2` · UI · **Account:** FAN · **Needs:** CON-13
+
+**Steps**
+
+1. After a draw, keep one win unpaid but within its deadline, and pay another.
+2. Wait 10 minutes (two sweeps).
+
+**Expected:** The unpaid win can still be paid; the paid ticket stays paid.
+
+#### UNR-11 · Analytics use the Japan date
+
+`P3` · API · **Account:** OWNER-A, FAN · **Needs:** Testing at that time of day
+
+**Steps**
+
+1. Buy a ticket between 15:00 and 24:00 UTC (00:00–09:00 in Japan).
+2. After the ETL, read by_day.
+
+**Expected:** The sale is on the Japan date (the UTC date + 1).
 
 ## 4. What these cases don't cover
 
