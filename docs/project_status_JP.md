@@ -1571,6 +1571,30 @@ HTTP で機能を動かし（登録 → パスワードリセットを要求 →
     - **未対応:** フロントエンドの監査ログのページ（F3、`docs/frontend-tasks/rbac-phase-4_JP.md`）。`/profile/me` と
       403 の本文の権限（フェーズ 5）。
 
+78. **RBAC の再設計のフェーズ 5: フロントエンドとの契約**（`plans/rbac-redesign_JP.md` フェーズ 5、§3.9）。
+    マイグレーションなし。
+    - **`GET /profile/me`**（`MeOut`）に `company`（`{id, name, role, is_active}`、事務所のあるマネージャー以外は
+      `null`）と `permissions`（アカウントが今持つもの、`Permission` の順: 管理者はすべて、マネージャーは事務所のロール
+      のもの、ファンと無効化された事務所のマネージャーはなし）が加わる。`role`、`company_id`、`company_role` は残る。
+    - **403 の本文:** 権限がないことによる拒否には `permission` が加わる。ルートの入口
+      （`ApiHTTPException(..., permission=)`）が拒否しても、サービスの `authorize` / `authorize_shared`
+      （`ForbiddenError(..., permission=)`）が拒否しても付き、エラーハンドラーがどちらからでも写す。入口の拒否は
+      `code` `forbidden` を明示するようになった（以前ステータスから付いていたのと同じ値）。`no_company`、
+      `company_inactive`、`fan_only_purchase` など他の 403 には付かない。
+    - **ドキュメント:** `api-spec.md`（英語版と日本語版）の入口のあるすべてのルートの見出しは、ロールの名前ではなく
+      その権限を書く（``🔒 `talent.manage` ``）。認証の凡例はロール → 権限の表を持つ。`database-design.md` §4 の
+      ロールの表は、各権限でできることを書いた同じ表と、アカウントの種類だけで決まることに置き換えた。
+      `architecture.md` は契約と新しいルートのチェックリストを扱う。
+    - **テスト:** `tests/integration/test_api_contract.py`（9 件: ロールごとと無効化された事務所の `/profile/me`。
+      入口とサービスからの 403 の本文、他の 403 にはないこと）。`tests/unit/test_route_permissions.py` は仕様書ごと
+      （英語版、日本語版）に 2 つの確認を加える: 入口のあるルートの見出しが入口の権限を書いていること、表が
+      `app/authz/roles.py` と一致すること。`test_authz.py` は入口と `authorize` の拒否の権限を確認する。ハンドラー、
+      `authorize`、プロフィール、見出し、表のセル、ロールの表のミューテーションはどれもテストを失敗させる。
+    - 確認: ユニットテスト 878 件と結合テスト 657 件が成功、ruff も問題なし。
+    - **再設計はリリースを待つ 2 つの削除を除いて完了した:** `users.is_admin`（M7）と、非推奨の
+      `POST /profile/make-admin` / `POST /profile/create-manager`。フロントエンドの作業は F0〜F4 で、
+      `docs/frontend-tasks/rbac-handoff_JP.md` で引き継ぐ（詳細は `rbac-phase-0_JP.md` 〜 `rbac-phase-5_JP.md`）。
+
 ## 5. 意図的に延期したもの — 次のフェーズで、忘れてはいない
 
 - ~~**グループ／アイドルの CRUD の成功の経路の結合テストのカバレッジ**~~ — **完了**:

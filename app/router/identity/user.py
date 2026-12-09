@@ -16,6 +16,7 @@ from app.schema.identity import (
     ForgotPasswordRequest,
     MakeAdminRequest,
     ManagerCreate,
+    MeOut,
     SetPasswordRequest,
     UserOut,
 )
@@ -24,9 +25,9 @@ from app.services.identity.user_service import UserService
 
 router = APIRouter(prefix="/profile", tags=["Profile"])
 
-@router.get("/me", response_model=UserOut)
-def me(user:Users=Depends(get_current_user), _:None=Depends(rate_limit(60,60,user_key))) -> Users:
-    return user
+@router.get("/me", response_model=MeOut)
+def me(user:Users=Depends(get_current_user), _:None=Depends(rate_limit(60,60,user_key))) -> MeOut:
+    return UserService.profile(user)
 
 @router.put("/change-password")
 def change_password(payload:ChangePasswordRequest, user:Users=Depends(get_current_user), _:None=Depends(rate_limit(5,60,user_key)), db:Session=Depends(get_db)) -> JSONResponse:

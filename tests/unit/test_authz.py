@@ -230,20 +230,34 @@ def test_the_gate_lets_holders_through_and_returns_the_user():
     assert gate(P.platform_catalog, admin) is admin
 
 
-@pytest.mark.parametrize("permission, who, detail, code", [
-    (P.platform_catalog, user("manager", COMPANY), "Admin access required", None),
-    (P.platform_catalog, user("manager"), "Admin access required", None),
-    (P.talent_manage, user("fan"), "Manager or admin access required", None),
-    (P.talent_manage, user("manager"), "This manager account is not attached to a company", "no_company"),
-    (P.talent_manage, user("manager", COMPANY, company_active=False), "This manager's company is deactivated", "company_inactive"),
-    (P.talent_manage, user("manager", COMPANY, company_role="viewer"), "Missing permission: talent.manage", None),
+@pytest.mark.parametrize("permission, who, detail, code, missing", [
+    (P.platform_catalog, user("manager", COMPANY), "Admin access required", "forbidden", "platform.catalog"),
+    (P.platform_catalog, user("manager"), "Admin access required", "forbidden", "platform.catalog"),
+    (P.talent_manage, user("fan"), "Manager or admin access required", "forbidden", "talent.manage"),
+    (P.talent_manage, user("manager"), "This manager account is not attached to a company", "no_company", None),
+    (P.talent_manage, user("manager", COMPANY, company_active=False), "This manager's company is deactivated", "company_inactive", None),
+    (P.talent_manage, user("manager", COMPANY, company_role="viewer"), "Missing permission: talent.manage", "forbidden", "talent.manage"),
 ])
-def test_the_gate_keeps_the_refusals_it_replaced(permission, who, detail, code):
+def test_the_gate_keeps_its_refusals_and_names_the_missing_permission(permission, who, detail, code, missing):
     with pytest.raises(HTTPException) as exc:
         gate(permission, who)
     assert exc.value.status_code == 403
     assert exc.value.detail == detail
-    assert getattr(exc.value, "code", None) == code
+    assert exc.value.code == code
+    assert exc.value.permission == missing
+
+
+def test_authorize_names_the_permission_it_refused():
+    viewer = user("manager", COMPANY, company_role="viewer")
+    editor = user("manager", COMPANY)
+    with pytest.raises(ForbiddenError) as missing:
+        authorize(viewer, P.talent_manage, COMPANY)
+    with pytest.raises(ForbiddenError) as other_company:
+        authorize(editor, P.talent_manage, OTHER)
+    with pytest.raises(ForbiddenError) as shared:
+        authorize_shared(viewer, P.lookup_manage)
+    assert (missing.value.permission, other_company.value.permission, shared.value.permission) == (
+        "talent.manage", "talent.manage", "lookup.manage")
 
 
 def test_one_gate_per_permission_marked_for_the_coverage_test():

@@ -14,10 +14,12 @@ from .team import (
 )
 from .user import (
     ChangePasswordRequest,
+    CompanyMembership,
     CompanyRole,
     ForgotPasswordRequest,
     MakeAdminRequest,
     ManagerCreate,
+    MeOut,
     SetPasswordRequest,
     User,
     UserCreate,
@@ -33,6 +35,8 @@ __all__ = [
     "UserOut",
     "UserRole",
     "CompanyRole",
+    "CompanyMembership",
+    "MeOut",
     "ChangePasswordRequest",
     "ForgotPasswordRequest",
     "SetPasswordRequest",

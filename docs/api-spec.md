@@ -28,22 +28,43 @@ and attaching the access token. The **refresh token** is different: login and `/
 set it as an `httponly; secure; samesite=none` cookie named `refresh_token`, so the frontend never
 sees it and must call `/account/refresh` with credentials included (`fetch(..., {credentials:
 "include"})` / `withCredentials`) to rotate it. A request to a 🔒 endpoint with a
-missing/invalid/expired token gets `401`; a valid token but wrong role gets `403` (see role
-legend). The route gate (`require(Permission.X)`, `app/authz`) only checks that the caller holds
+missing/invalid/expired token gets `401`; a valid token without the route's permission gets `403`
+(see the auth legend). The route gate (`require(Permission.X)`, `app/authz`) only checks that the caller holds
 the permission for *some* company — services additionally 403 when a manager acts outside their own
 company's resources (noted per-endpoint as "company-scoped").
 
-**Role legend** (`app/authz`: each route requires one permission; the matrix is in
-`plans/rbac-redesign.md` §3.4, and `tests/unit/test_route_permissions.py` lists every route's):
+**Auth legend** (`app/authz`). Each route requires one permission, named in its heading;
+`tests/unit/test_route_permissions.py` checks every route's gate against a table and that this file
+names it, and this section's matrix against `app/authz/roles.py`.
 - 🔓 — no auth required (public)
-- 🔒 fan — any authenticated user (`get_current_user`); no role restriction beyond being logged in
-- 🔒 manager+ — a company or shared permission (`console.read`, `buyer.read`, `talent.manage`,
-  `event.manage`, `lottery.draw`, `product.manage`, `order.fulfil`, `lookup.manage`): an `admin`, or
-  a `manager` attached to a company (a manager without one gets `403` `no_company`)
-- 🔒 owner — `members.manage`: a manager whose `company_role` is `owner`. Admins pass the gate,
-  but the `/companies/me` routes act on the caller's own company, so an admin gets `403`
-  `no_company` there and uses `/admin/companies/{id}` instead
-- 🔒 admin — a `platform.*` permission: `admin` only
+- 🔒 fan — any authenticated user (`get_current_user`); the route acts on the caller's own data
+- 🔒 `<permission>` — the caller must hold it. A company permission is also checked against the
+  resource's company ("company-scoped"): a manager acts on their own company only. A manager without
+  a company gets `403` `no_company`; one of a deactivated company, `403` `company_inactive`. The
+  `/companies/me` routes act on the caller's own company, so an admin gets `403` `no_company` there
+  and uses `/admin/companies/{id}` instead.
+
+Who holds what (`plans/rbac-redesign.md` §3.4). A manager's column is their `company_role`;
+`GET /profile/me` returns the list for the signed-in account, so the frontend checks
+`permissions.includes("buyer.read")` rather than comparing roles:
+
+| Permission | owner | editor | viewer | admin |
+|---|---|---|---|---|
+| `console.read` | ✅ | ✅ | ✅ | ✅ |
+| `buyer.read` | ✅ | ✅ | ❌ | ✅ |
+| `talent.manage` | ✅ | ✅ | ❌ | ✅ |
+| `event.manage` | ✅ | ✅ | ❌ | ✅ |
+| `lottery.draw` | ✅ | ✅ | ❌ | ✅ |
+| `product.manage` | ✅ | ✅ | ❌ | ✅ |
+| `order.fulfil` | ✅ | ✅ | ❌ | ✅ |
+| `members.manage` | ✅ | ❌ | ❌ | ✅ |
+| `audit.read` | ✅ | ❌ | ❌ | ✅ |
+| `lookup.manage` | ✅ | ✅ | ❌ | ✅ |
+| `platform.companies` | ❌ | ❌ | ❌ | ✅ |
+| `platform.users` | ❌ | ❌ | ❌ | ✅ |
+| `platform.catalog` | ❌ | ❌ | ❌ | ✅ |
+| `platform.tickets` | ❌ | ❌ | ❌ | ✅ |
+| `platform.orders` | ❌ | ❌ | ❌ | ✅ |
 
 **Error shape.** Every error body is `{"detail": ..., "code": "<snake_case>"}`.
 - `detail` is a human-readable English string — except for a `422` from request validation, where
@@ -51,6 +72,10 @@ company's resources (noted per-endpoint as "company-scoped").
   parse it.
 - `code` is stable: branch on it (and translate it) in the UI. Unlisted codes may be added later —
   fall back to the status code.
+- A `403` `forbidden` for a missing permission adds `permission`, the one the caller would need,
+  e.g. `{"detail": "Missing permission: buyer.read", "code": "forbidden", "permission":
+  "buyer.read"}`. It's there whether the route gate refused or the service did (another company's
+  resource). Other 403s (`no_company`, `company_inactive`, `fan_only_purchase`, …) have none.
 
 | Code | Status | When |
 |---|---|---|
@@ -63,9 +88,9 @@ company's resources (noted per-endpoint as "company-scoped").
 | `incorrect_password` | 400 | `PUT /profile/change-password`: old password wrong |
 | `email_taken` | 400 | Register / create manager with an existing email |
 | `already_verified` | 409 | `GET /account/verify` on a verified account |
-| `forbidden` | 403 | Wrong role, or a manager acting outside their company |
-| `no_company` | 403 | 🔒 manager+ route called by a manager account that isn't attached to a company, or a `/companies/me` route called by an admin |
-| `company_inactive` | 403 / 409 | 🔒 manager+ route called by a manager of a deactivated company (403); inviting to, or re-sending an invitation of, a deactivated company (409) |
+| `forbidden` | 403 | A permission the caller lacks (named in `permission`), or a manager acting outside their company |
+| `no_company` | 403 | A staff route called by a manager account that isn't attached to a company, or a `/companies/me` route called by an admin |
+| `company_inactive` | 403 / 409 | A staff route called by a manager of a deactivated company (403); inviting to, or re-sending an invitation of, a deactivated company (409) |
 | `last_owner` | 409 | A change that would take away a company's last active owner while the company still has other active members or a live invitation, or while that owner stays on with another role (role change, removal, deactivation, promote/demote, `DELETE /profile/delete`) |
 | `invitation_invalid` | 400 | `/invitations/preview` or `/invitations/accept`: the token is unknown, expired, revoked or already used, or the company was deactivated |
 | `invitation_pending` | 409 | Inviting an email that already has a live invitation to the company: resend that one |
@@ -138,7 +163,7 @@ same on every page, so the last page is `ceil(count / limit)`. Every other list 
 everything the page needs in one response (e.g. `GET /products/store-page`,
 `GET /concerts/{id}/detail`). They're Redis-cached (5-minute TTL, invalidated on writes), so
 prefer them over stitching together the per-resource CRUD reads below. The `manager-*-page`
-reads are 🔒 manager+ and **company-scoped on the server**: a manager only ever receives their own
+reads need `console.read` and are **company-scoped on the server**: a manager only ever receives their own
 company's rows, and only an admin can pass `company_id` to choose one. Ownerless products (no
 album/merch detail) belong to the platform: only an admin sees them, listed with whichever company
 is picked. The frontend doesn't need to filter them by company.
@@ -207,7 +232,7 @@ so a UI can be scaffolded before every endpoint is wired in.
   come from the lottery draw or direct-sale checkout)
 - Update an order's shipping status — §6 `Order` (`/update_shipping_status`)
 - Delete any idol color / genre / position / venue / management company — admin-only across the
-  board even where manager+ can create/update (see role column per section)
+  board (`platform.catalog`) even where staff can create/update (`lookup.manage`)
 
 ---
 
@@ -254,12 +279,15 @@ Confirm an email via the token from the verification link.
 - UI: the landing page a verification-email link opens
 
 ### `GET /profile/me` 🔒 fan
-- Response (`UserOut`): same shape as register's response — `role`/`company_id`/`company_role`
-  included, so the frontend can read `currentUser.role`/`currentUser.company_id` directly.
-  `company_role` (`"owner"|"editor"|"viewer"`, `null` unless a manager with a company) says what the
-  manager may do: a `viewer` reads the console and sales numbers but never a buyer, and changes
-  nothing (`plans/rbac-redesign.md` §3.4)
-- UI: profile page, header user menu
+- Response (`MeOut`): register's response (`UserOut`, with `role`, `company_id`, `company_role`)
+  plus:
+  - `company`: `{"id", "name", "role", "is_active"}` for a manager with a company, else `null`.
+    `role` is the company role; `is_active: false` means the company is deactivated
+  - `permissions`: what the account may do now, in the matrix's order (§0): every permission for an
+    admin, the company role's for a manager, `[]` for a fan or a deactivated company's manager
+- Show and hide staff pages, menu entries and buttons from `permissions` (e.g. no Orders entry
+  without `buyer.read`), not from `role`. `role` still says the account type (only fans buy)
+- UI: profile page, header user menu, route guards
 
 ### `PUT /profile/change-password` 🔒 fan
 - Request (`ChangePasswordRequest`): `old_password` (str), `new_password` (str, 6–128 chars)
@@ -286,7 +314,7 @@ Complete a password reset using the token from the emailed link.
   change are also rejected. `404` if the account no longer exists
 - UI: "Forgot password?" flow, step 2 (the link target). On `401`, offer to send a new link
 
-### `POST /profile/make-admin` 🔒 admin — deprecated
+### `POST /profile/make-admin` 🔒 `platform.users` — deprecated
 Use `PATCH /admin/users/{id}` with `{"role": "admin"}`; this alias goes after one release.
 A promoted manager leaves their company (`company_id` becomes `null`): admins act on every company.
 The promoted user's sessions end.
@@ -294,7 +322,7 @@ The promoted user's sessions end.
 - Response: `{"msg": "user <id> promoted to admin successfully"}`
 - Errors: `404`; `400` already an admin; `409` `last_owner`
 
-### `POST /profile/create-manager` 🔒 admin — deprecated
+### `POST /profile/create-manager` 🔒 `platform.users` — deprecated
 Managers now join through an invitation (`POST /admin/companies/{id}/invitations`, or an owner's
 `POST /companies/me/invitations`); this route goes after one release. Creates a brand-new `role="manager"` account tied to a company in one call — distinct from
 `/make-admin`, which only *promotes an existing user* and has no company concept. Use this for
@@ -319,7 +347,7 @@ Deletes the caller's own account.
   invitation: they name another owner first
 - UI: "Delete my account" in account settings, behind a confirmation
 
-### `POST /management_companies/add` 🔒 admin
+### `POST /management_companies/add` 🔒 `platform.companies`
 - Request (`ManagementCompanyCreate`): `name` (str), `description` (str, optional), `contact_email`
   (str, optional)
 - Response (`ManagementCompanyRead`): adds `id` and `is_active` (bool)
@@ -334,24 +362,24 @@ Deletes the caller's own account.
 - Response: `ManagementCompanyRead`
 - UI: company detail (admin)
 
-### `PUT /management_companies/update/{id}` 🔒 admin
+### `PUT /management_companies/update/{id}` 🔒 `platform.companies`
 - Request (`ManagementCompanyBase`): `name`, `description`, `contact_email`
 - Response: `ManagementCompanyRead`
 - UI: admin — edit company
 
-### `PATCH /management_companies/deactivate/{id}` 🔒 admin
+### `PATCH /management_companies/deactivate/{id}` 🔒 `platform.companies`
 Deactivates the company: its managers get `403` `company_inactive` on every staff route until it
 is reactivated. Public pages (idols, groups, events, store) are unchanged.
 - Response: `ManagementCompanyRead` with `is_active: false`
 - Errors: `404`
 - UI: admin — company list
 
-### `PATCH /management_companies/activate/{id}` 🔒 admin
+### `PATCH /management_companies/activate/{id}` 🔒 `platform.companies`
 - Response: `ManagementCompanyRead` with `is_active: true`
 - Errors: `404`
 - UI: admin — company list
 
-### `DELETE /management_companies/delete/{id}` 🔒 admin
+### `DELETE /management_companies/delete/{id}` 🔒 `platform.companies`
 - Response: `{"msg": "Management company deleted successfully"}`
 - Errors: `404`; `409` `company_not_empty` while the company has concerts, idols, groups or
   managers. Soft-deleted idols and groups and cancelled concerts count too, so a company that ever
@@ -360,12 +388,12 @@ is reactivated. Public pages (idols, groups, events, store) are unchanged.
 
 ### Company team
 
-An owner's own company (`plans/rbac-redesign.md` phase 3). Every route is 🔒 owner
-(`members.manage`); an admin gets `403` `no_company` and uses the `/admin/companies/{id}` routes
+An owner's own company (`plans/rbac-redesign.md` phase 3). Every route needs `members.manage`
+(owners); an admin gets `403` `no_company` and uses the `/admin/companies/{id}` routes
 below. Every change to a member ends that member's sessions (their refresh tokens are revoked; the
 next request already sees the new role).
 
-### `POST /companies/me/invitations` 🔒 owner
+### `POST /companies/me/invitations` 🔒 `members.manage`
 Emails an invitation to join the company with a role. The answer is the same whether or not the
 email already has an account (accepting is what checks), so this can't be used to discover
 registered emails. The email links to `{FRONTEND_BASE_URL}/invite/accept?token=…`; the invitation
@@ -378,33 +406,33 @@ lasts 7 days. An owner may invite another owner.
   expired one is replaced)
 - UI: team page — "Invite member" form
 
-### `GET /companies/me/invitations` 🔒 owner
+### `GET /companies/me/invitations` 🔒 `members.manage`
 - Response: `List[InvitationRead]`, newest first: every invitation not yet accepted or revoked,
   expired ones included (`is_expired: true`, offer "Resend")
 - UI: team page — pending invitations
 
-### `POST /companies/me/invitations/{invitation_id}/resend` 🔒 owner
+### `POST /companies/me/invitations/{invitation_id}/resend` 🔒 `members.manage`
 Revokes the invitation and emails a new one (new token, new 7 days) to the same email with the same
 role. The new invitation has a new `id`.
 - Response: `InvitationRead`
 - Errors: `404` (not a pending invitation of this company)
 
-### `DELETE /companies/me/invitations/{invitation_id}` 🔒 owner
+### `DELETE /companies/me/invitations/{invitation_id}` 🔒 `members.manage`
 - Response: `{"msg": "Invitation revoked"}`; the link stops working
 - Errors: `404` (not a pending invitation of this company)
 
-### `GET /companies/me/members` 🔒 owner
+### `GET /companies/me/members` 🔒 `members.manage`
 - Response (`List[MemberRead]`), oldest first: `id`, `name`, `email`, `company_role`, `is_active`,
   `created_at`. Removed members stay listed with `is_active: false`
 - UI: team page — member list
 
-### `PATCH /companies/me/members/{user_id}` 🔒 owner
+### `PATCH /companies/me/members/{user_id}` 🔒 `members.manage`
 - Request (`MemberUpdate`): `company_role` (`"owner"|"editor"|"viewer"`)
 - Response: `MemberRead`
 - Errors: `404` (not a member of this company); `409` `last_owner`
 - UI: team page — role dropdown
 
-### `DELETE /companies/me/members/{user_id}` 🔒 owner
+### `DELETE /companies/me/members/{user_id}` 🔒 `members.manage`
 Removes a member: deactivates the account (it can't log in, its sessions end) and keeps it on the
 company, listed as inactive. Its email stays taken; an admin can reactivate it.
 - Response: `MemberRead` with `is_active: false`
@@ -432,16 +460,16 @@ Creates the invitee's account: a `manager` on the company with the invited role,
 
 ### Admin users
 
-🔒 admin (`platform.users`).
+Every route needs `platform.users` (admins).
 
-### `GET /admin/users` 🔒 admin
+### `GET /admin/users` 🔒 `platform.users`
 - Query: `q` (part of the name or email, any case, ≤100 chars), `role` (`admin|manager|fan`),
   `company_id`, `page` (default 1), `limit` (default 20, max 100)
 - Response (`AdminUsersPage`): `page`, `limit`, `count` (total matching), `data` (`List[UserOut]`,
   newest first)
 - UI: admin — users page (search box, role and company filters)
 
-### `PATCH /admin/users/{user_id}` 🔒 admin
+### `PATCH /admin/users/{user_id}` 🔒 `platform.users`
 Changes an account. Fields left out (or `null`) stay as they are. Any change ends the user's
 sessions.
 - Request (`AdminUserUpdate`): `is_active` (bool), `company_role` (`"owner"|"editor"|"viewer"`,
@@ -454,13 +482,13 @@ sessions.
 - UI: admin — users page (activate/deactivate, "Make owner", promote/demote). After phase 2's
   migration no company has an owner: name one per company here
 
-### `POST /admin/companies/{company_id}/invitations` 🔒 admin
+### `POST /admin/companies/{company_id}/invitations` 🔒 `platform.users`
 How a new company gets its first owner. Same as `POST /companies/me/invitations`, for any company.
 - Errors: `404` (no such company); `409` `company_inactive`; `409` `invitation_pending`
 
-### `GET /admin/companies/{company_id}/invitations` 🔒 admin
-### `POST /admin/companies/{company_id}/invitations/{invitation_id}/resend` 🔒 admin
-### `DELETE /admin/companies/{company_id}/invitations/{invitation_id}` 🔒 admin
+### `GET /admin/companies/{company_id}/invitations` 🔒 `platform.users`
+### `POST /admin/companies/{company_id}/invitations/{invitation_id}/resend` 🔒 `platform.users`
+### `DELETE /admin/companies/{company_id}/invitations/{invitation_id}` 🔒 `platform.users`
 The `/companies/me/invitations` routes above, for any company.
 
 ### Audit log
@@ -487,7 +515,7 @@ the same transaction as its change, so a refused or unchanged request writes non
 `changes` is `{"<field>": {"before": …, "after": …}}` for the changed fields only; `before` is `null`
 for a creation and `after` for a deletion. Events are kept 90 days.
 
-### `GET /companies/me/audit` 🔒 owner
+### `GET /companies/me/audit` 🔒 `audit.read`
 The caller's company's events, including those an admin made. Requires `audit.read` (owners);
 an admin gets `403` `no_company` and uses `/admin/audit`.
 - Query: `action` (one of the table's), `target_type`, `target_id`, `actor_id`, `page` (default 1),
@@ -498,7 +526,7 @@ an admin gets `403` `no_company` and uses `/admin/audit`.
 - Errors: `422` (an unknown `action` or `target_type`)
 - UI: team page — "Activity" tab
 
-### `GET /admin/audit` 🔒 admin
+### `GET /admin/audit` 🔒 `platform.users`
 Every event, platform-wide ones (`company_id: null`) included. Same query as above plus
 `company_id`, same response.
 - UI: admin — audit log page (filters: company, action, target, actor)
@@ -507,7 +535,7 @@ Every event, platform-wide ones (`company_id: null`) included. Same query as abo
 
 ## 3. Talent — Idols, Groups, Positions, Colors
 
-### `POST /idol_colors/add` 🔒 manager+
+### `POST /idol_colors/add` 🔒 `lookup.manage`
 Idol "brand color" (used for theming an idol's profile/lightstick — see `database-design.md`).
 - Request (`IdolColorCreate`): `name` (str), `hex_code` (str, `^#[0-9A-Fa-f]{6}$`)
 - Response (`IdolColorRead`): adds `id`
@@ -517,15 +545,15 @@ Idol "brand color" (used for theming an idol's profile/lightstick — see `datab
 - Response: `List[IdolColorRead]`
 - UI: color-select dropdown wherever an idol is created/edited
 
-### `PUT /idol_colors/update/{id}` 🔒 manager+
+### `PUT /idol_colors/update/{id}` 🔒 `lookup.manage`
 - Request (`IdolColorBase`): `name`, `hex_code`
 - UI: manager — edit color
 
-### `DELETE /idol_colors/delete/{id}` 🔒 admin
+### `DELETE /idol_colors/delete/{id}` 🔒 `platform.catalog`
 - Response: `{"msg": "Idol color deleted successfully"}`
 - UI: admin only, despite colors otherwise being manager-editable
 
-### `POST /positions/add` 🔒 manager+
+### `POST /positions/add` 🔒 `lookup.manage`
 Position/role catalog (e.g. "Leader", "Main Vocalist") — shared across all groups, not
 per-company.
 - Request (`PositionCreate`): `name` (str)
@@ -536,13 +564,13 @@ per-company.
 - Response: `List[PositionRead]`
 - UI: position picker when assigning a member to a group
 
-### `PUT /positions/update/{id}` 🔒 manager+
+### `PUT /positions/update/{id}` 🔒 `lookup.manage`
 - Request (`PositionBase`): `name`
 
-### `DELETE /positions/delete/{id}` 🔒 admin
+### `DELETE /positions/delete/{id}` 🔒 `platform.catalog`
 - Response: `{"msg": "Position deleted successfully"}`
 
-### `POST /positions/idol_positions/assign` 🔒 manager+
+### `POST /positions/idol_positions/assign` 🔒 `talent.manage`
 Assign a position to an idol.
 - Request (`IdolPositionAssign`): `idol_id` (uuid), `position_id` (uuid), `is_primary` (bool,
   default `false`)
@@ -559,17 +587,17 @@ Not used by the frontend.
 - Response: `List[IdolPositionRead]` (`idol_id`, `position_id`, `is_primary`, `position`)
 - Errors: `404` if no idol has a position yet
 
-### `PUT /positions/idol_positions/{idol_id}/{position_id}` 🔒 manager+
+### `PUT /positions/idol_positions/{idol_id}/{position_id}` 🔒 `talent.manage`
 Toggle whether this position is the idol's primary one.
 - Request: query/body param `is_primary` (bool) — no request schema, plain param
 - Response (`IdolPositionRead`)
 - UI: idol edit page — "set as primary role"
 
-### `DELETE /positions/idol_positions/{idol_id}/{position_id}` 🔒 manager+
+### `DELETE /positions/idol_positions/{idol_id}/{position_id}` 🔒 `talent.manage`
 - Response: `{"msg": "Position unassigned from idol successfully"}`
 - UI: idol edit page — remove a role
 
-### `POST /groups/add` 🔒 manager+
+### `POST /groups/add` 🔒 `talent.manage`
 - Request (`GroupCreate`): `name` (str), `debut_date` (date, optional), `description` (str,
   optional, ≤2000 chars), `company_id` (uuid)
 - Response (`GroupRead`): adds `id`, `is_active` (always `true` on create), `created_at`, `updated_at`
@@ -596,27 +624,27 @@ Everything the public groups page needs, cached.
 - Errors: `404` if the group doesn't exist
 - UI: group profile page
 
-### `GET /groups/manager-groups-page` 🔒 manager+ (company-scoped)
+### `GET /groups/manager-groups-page` 🔒 `console.read` (company-scoped)
 - Response (`ManagerGroupsPageRead`): `groups` (`List[GroupRead]`) — a manager's own company's
   groups; every company's for an admin. Inactive groups are included (`is_active`)
 - Errors: `401` without a token, `403` for a fan
 - UI: manager — groups table
 
-### `PUT /groups/update/{id}` 🔒 manager+ (company-scoped)
+### `PUT /groups/update/{id}` 🔒 `talent.manage` (company-scoped)
 - Request (`GroupUpdate`): `name`, `debut_date`, `description` — `is_active` is **not** settable
   here; use the delete/activate endpoints below
 - UI: manager — edit group
 
-### `DELETE /groups/delete/{id}` 🔒 manager+ (company-scoped)
+### `DELETE /groups/delete/{id}` 🔒 `talent.manage` (company-scoped)
 Soft delete — sets `is_active = false`, does not remove the row (database-design.md §3.3).
 - Response: `{"msg": "Group deleted successfully"}`
 
-### `PATCH /groups/activate/{id}` 🔒 manager+ (company-scoped)
+### `PATCH /groups/activate/{id}` 🔒 `talent.manage` (company-scoped)
 Reverses the delete above — sets `is_active = true`.
 - Response (`GroupRead`): full reactivated group
 - UI: manager — settings page, "reactivate" on a deactivated group
 
-### `POST /idols/add` 🔒 manager+ — **multipart/form-data**, not JSON
+### `POST /idols/add` 🔒 `talent.manage` — **multipart/form-data**, not JSON
 - Request (form fields): `name` (str, required), `company_id` (uuid, required), `group_id` (uuid,
   optional), `date_of_birth` (date, optional), `hometown` (str, optional), `color_id` (uuid,
   optional), `short_intro` (str, optional, ≤500 chars), `long_description` (str, optional),
@@ -648,14 +676,14 @@ Reverses the delete above — sets `is_active = true`.
 - Errors: `404` if the idol doesn't exist
 - UI: idol profile page
 
-### `GET /idols/manager-idols-page` 🔒 manager+ (company-scoped)
+### `GET /idols/manager-idols-page` 🔒 `console.read` (company-scoped)
 - Response (`ManagerIdolsPageRead`): `idols` (`List[IdolRead]`, inactive included), `groups`
   (`id`, `name` — the groups those idols belong to, for the table's "Group" column). A manager gets
   their own company's; an admin gets every company's
 - Errors: `401` without a token, `403` for a fan
 - UI: manager — idols table
 
-### `GET /idols/manager-idol-form-page` 🔒 manager+ (company-scoped)
+### `GET /idols/manager-idol-form-page` 🔒 `console.read` (company-scoped)
 - Response (`ManagerIdolFormPageRead`): `idols`, `groups` (`id`, `name`, `company_id`,
   `is_active` — for the group picker), `colors` (`List[IdolColorRead]`, shared by every company).
   `idols`/`groups` are the manager's own company's; an admin gets every company's and filters the
@@ -663,7 +691,7 @@ Reverses the delete above — sets `is_active = true`.
 - Errors: `401` without a token, `403` for a fan
 - UI: manager — create/edit idol form
 
-### `PUT /idols/update/{id}` 🔒 manager+ (company-scoped) — **JSON**, not multipart
+### `PUT /idols/update/{id}` 🔒 `talent.manage` (company-scoped) — **JSON**, not multipart
 Updates every field except the image — use the dedicated image endpoint below for that.
 - Request (`IdolUpdate`): same fields as `IdolCreate` minus `company_id` (ownership is immutable)
   — `is_active` is **not** settable here; use the delete/activate endpoints below
@@ -672,16 +700,16 @@ Updates every field except the image — use the dedicated image endpoint below 
   an inactive group is rejected (database-design.md §3.3)
 - UI: manager — edit idol (text fields)
 
-### `DELETE /idols/delete/{id}` 🔒 manager+ (company-scoped)
+### `DELETE /idols/delete/{id}` 🔒 `talent.manage` (company-scoped)
 Soft delete — sets `is_active = false`, does not remove the row (database-design.md §3.4).
 - Response: `{"msg": "Idol deleted successfully"}`
 
-### `PATCH /idols/activate/{id}` 🔒 manager+ (company-scoped)
+### `PATCH /idols/activate/{id}` 🔒 `talent.manage` (company-scoped)
 Reverses the delete above — sets `is_active = true`.
 - Response (`IdolRead`): full reactivated idol
 - UI: manager — settings page, "reactivate" on a deactivated idol
 
-### `POST /idols/{id}/image` 🔒 manager+ (company-scoped)
+### `POST /idols/{id}/image` 🔒 `talent.manage` (company-scoped)
 Replace an idol's photo only, without touching any other field.
 - Request: `multipart/form-data`, `image` (file, required)
 - Response (`IdolRead`): full updated idol
@@ -691,7 +719,7 @@ Replace an idol's photo only, without touching any other field.
 
 ## 4. Events & Ticketing
 
-### `POST /venues/add` 🔒 admin
+### `POST /venues/add` 🔒 `platform.catalog`
 - Request (`VenueCreate`): `name`, `address`, `city`, `country` (all str, required), `total_capacity`
   (int, >0), `contact_info` (str, optional)
 - Response (`VenueRead`): adds `id`, `size` (derived label), `created_at`
@@ -705,13 +733,13 @@ Replace an idol's photo only, without touching any other field.
 - Response: `VenueRead`
 - UI: venue detail (rarely its own page — usually inline on a concert page)
 
-### `PUT /venues/update/{id}` 🔒 admin
+### `PUT /venues/update/{id}` 🔒 `platform.catalog`
 - Request (`VenueUpdate`): same fields as create
 
-### `DELETE /venues/delete/{id}` 🔒 admin
+### `DELETE /venues/delete/{id}` 🔒 `platform.catalog`
 - Response: `{"msg": "Venue deleted successfully"}`
 
-### `POST /concerts/add` 🔒 manager+
+### `POST /concerts/add` 🔒 `event.manage`
 - Request (`ConcertCreate`): `venue_id` (uuid), `title` (str), `description` (str, optional),
   `capacity` (int, >0), `event_datetime` (datetime), `doors_open_at` (datetime, optional),
   `company_id` (uuid)
@@ -744,20 +772,20 @@ computed per request and are `false`/empty for guests.
 - UI: concert detail page — pick "apply to lottery" vs. "buy now" per tier from the campaign
   lists, and hide actions the fan can't take from the per-viewer fields
 
-### `GET /concerts/manager-events-page` 🔒 manager+ (company-scoped)
+### `GET /concerts/manager-events-page` 🔒 `console.read` (company-scoped)
 - Response (`ManagerEventsPageRead`): `concerts` (`List[ConcertRead]` — a manager's own company's,
   every company's for an admin), `venues` (`List[VenueRead]`, every venue — venues are shared)
 - Errors: `401` without a token, `403` for a fan
 - UI: manager — concerts table and create form
 
-### `PUT /concerts/update/{id}` 🔒 manager+ (company-scoped)
+### `PUT /concerts/update/{id}` 🔒 `event.manage` (company-scoped)
 - Request (`ConcertUpdate`): same as create, plus `status` (str, optional)
 - UI: manager — edit concert
 
-### `DELETE /concerts/delete/{id}` 🔒 manager+ (company-scoped)
+### `DELETE /concerts/delete/{id}` 🔒 `event.manage` (company-scoped)
 - Response: `{"msg": "Concert deleted successfully"}`
 
-### `POST /concerts/performers/assign` 🔒 manager+
+### `POST /concerts/performers/assign` 🔒 `event.manage`
 Attach an idol or group as a performer at a concert.
 - Request (`ConcertPerformerAssign`): `concert_id` (uuid), `idol_id` (uuid, optional), `group_id`
   (uuid, optional) — exactly one of `idol_id`/`group_id` in practice
@@ -773,11 +801,11 @@ Not used by the frontend.
 - Response: `List[ConcertPerformerRead]`
 - Errors: `404` if no concert has performers
 
-### `DELETE /concerts/performers/{id}` 🔒 manager+
+### `DELETE /concerts/performers/{id}` 🔒 `event.manage`
 - Response: `{"msg": "Performer unassigned from concert successfully"}`
 - UI: manager — remove a lineup entry
 
-### `PUT /concerts/lottery-draw/{id}` 🔒 manager+ (company-scoped)
+### `PUT /concerts/lottery-draw/{id}` 🔒 `lottery.draw` (company-scoped)
 Run the lottery draw for every tier of one concert. The request only schedules it: the draw runs in
 the Celery worker, and managers at the concert's company get `lottery_draw_triggered` now and
 `lottery_draw_completed` or `lottery_draw_failed` when it finishes (§7). Fans get
@@ -789,7 +817,7 @@ the Celery worker, and managers at the concert's company get `lottery_draw_trigg
 - Errors: `403` outside the manager's company, `404` unknown concert
 - UI: manager — "Draw lottery" button on the concert edit page, disabled until entries close
 
-### `POST /ticket_types/add` 🔒 manager+
+### `POST /ticket_types/add` 🔒 `event.manage`
 A ticket tier for a concert (e.g. "VIP", "General") — `sale_method` decides whether it's sold via
 lottery or (once built — see `project_status.md` §5) direct purchase.
 - Request (`TicketTypeCreate`): `tier` (str), `price` (float, ≥0), `total_quantity` (int, ≥0),
@@ -805,15 +833,15 @@ lottery or (once built — see `project_status.md` §5) direct purchase.
 - Response: `TicketTypeRead`
 - UI: ticket tier detail / lottery-application confirmation step
 
-### `PUT /ticket_types/update/{id}` 🔒 manager+
+### `PUT /ticket_types/update/{id}` 🔒 `event.manage`
 - Request (`TicketTypeUpdate`): `price` (optional), `total_quantity` (optional) — only these two
   are editable post-creation
 - UI: manager — edit a ticket tier
 
-### `DELETE /ticket_types/delete/{id}` 🔒 manager+
+### `DELETE /ticket_types/delete/{id}` 🔒 `event.manage`
 - Response: `{"msg": "Ticket type deleted successfully"}`
 
-### `POST /lottery_campaigns/add` 🔒 manager+
+### `POST /lottery_campaigns/add` 🔒 `event.manage`
 - Request (`LotteryCampaignCreate`): `entry_start_at`, `entry_end_at` (both datetime),
   `payment_deadline_hours` (int, default 48), `ticket_type_id` (uuid). `max_entries_per_user` is
   not accepted (ignored if sent) — pinned to 1 server-side for now.
@@ -830,13 +858,13 @@ lottery or (once built — see `project_status.md` §5) direct purchase.
 - Response: `LotteryCampaignRead`
 - UI: lottery application page
 
-### `PUT /lottery_campaigns/update/{id}` 🔒 manager+
+### `PUT /lottery_campaigns/update/{id}` 🔒 `event.manage`
 - Request (`LotteryCampaignUpdate`): same as create, plus `status` (optional)
 
-### `DELETE /lottery_campaigns/delete/{id}` 🔒 manager+
+### `DELETE /lottery_campaigns/delete/{id}` 🔒 `event.manage`
 - Response: `{"msg": "Lottery campaign deleted successfully"}`
 
-### `POST /direct_sale_campaigns/add` 🔒 manager+ (company-scoped)
+### `POST /direct_sale_campaigns/add` 🔒 `event.manage` (company-scoped)
 The on-sale window for a `sale_method="direct"` ticket type (`database-design.md` §3.21). A direct
 tier can only be bought while one of its campaigns is `open` and now is inside the window.
 - Request (`DirectSaleCampaignCreate`): `ticket_type_id` (uuid, must be a direct-sale tier),
@@ -855,13 +883,13 @@ Not used by the frontend (the concert detail page already includes the campaigns
 Not used by the frontend.
 - Response: `DirectSaleCampaignRead`
 
-### `PUT /direct_sale_campaigns/update/{id}` 🔒 manager+ (company-scoped)
+### `PUT /direct_sale_campaigns/update/{id}` 🔒 `event.manage` (company-scoped)
 Not used by the frontend.
 - Request (`DirectSaleCampaignUpdate`): `sale_start_at`, `sale_end_at` (both required), `status`
   (optional — `cancelled` stops sales early)
 - Response: `DirectSaleCampaignRead`
 
-### `DELETE /direct_sale_campaigns/delete/{id}` 🔒 manager+ (company-scoped)
+### `DELETE /direct_sale_campaigns/delete/{id}` 🔒 `event.manage` (company-scoped)
 Not used by the frontend.
 - Response: `{"msg": "Direct sale campaign deleted successfully"}`
 
@@ -889,11 +917,11 @@ uses one rate-limit slot (3/min).
 - Response: `List[LotteryEntryRead]`
 - UI: "My lottery entries" page — show `status` (pending/won/lost) and `drawn_at`
 
-### `GET /lottery_entries/campaign/{campaign_id}` 🔒 manager+
+### `GET /lottery_entries/campaign/{campaign_id}` 🔒 `buyer.read`
 - Response: `List[LotteryEntryRead]`
 - UI: manager — view entrants for a campaign (pre-draw or post-draw audit)
 
-### `GET /lottery_entries/concert/{concert_id}/results` 🔒 manager+
+### `GET /lottery_entries/concert/{concert_id}/results` 🔒 `buyer.read`
 Draw outcome for a whole concert at once (every ticket tier's campaign together, matching the
 draw's own per-concert granularity — see `PUT /concerts/lottery-draw/{id}`), not raw entry rows
 like `/campaign/{campaign_id}` above: only decided (`won`/`lost`) entries, each already folded
@@ -954,7 +982,7 @@ Pay for a ticket won in the lottery (status `pending_payment`, created by the dr
   ticket is then marked `expired` and its seat released); `409` for a reused idempotency key
 - UI: "My tickets" / lottery result page — "Pay now" before the deadline
 
-### `POST /tickets/add` 🔒 admin
+### `POST /tickets/add` 🔒 `platform.tickets`
 Manual issuance — a support/testing tool. Normal tickets come from the lottery draw
 (`PUT /concerts/lottery-draw/{id}`) or direct-sale checkout (`POST /tickets/checkout`). The
 recipient must be a fan with no live ticket for that concert.
@@ -973,26 +1001,26 @@ Only the ticket's holder or an admin; anyone else, managers included, gets `403`
 - Response: `TicketRead`
 - UI: ticket detail (e.g. to show `issued_code` as a QR/barcode payload)
 
-### `GET /tickets/concert/{concert_id}/sales` 🔒 manager+ (company-scoped)
+### `GET /tickets/concert/{concert_id}/sales` 🔒 `console.read` (company-scoped)
 Not used by the frontend.
 - Request: query params `page` (default 1), `limit` (default 10, max 50)
 - Response (`TicketSalesPageRead`): paged `data` of `ticket_id`, `tier`, `status`, `price`,
   `source` (`lottery` | `direct`), `created_at`
 - Errors: `403` outside the manager's company, `404` unknown concert
 
-### `PUT /tickets/update/{id}` 🔒 admin
+### `PUT /tickets/update/{id}` 🔒 `platform.tickets`
 - Request (`TicketUpdate`): `status`, `issued_code`, `payment_id`, `payment_deadline_at` (all
   optional)
 - UI: admin — edit a ticket record
 
-### `DELETE /tickets/delete/{id}` 🔒 admin
+### `DELETE /tickets/delete/{id}` 🔒 `platform.tickets`
 - Response: `{"msg": "Ticket deleted successfully"}`
 
 ---
 
 ## 5. Marketplace — Products, Categories, Album/Merch Details, Genres
 
-### `POST /categories/add` 🔒 admin
+### `POST /categories/add` 🔒 `platform.catalog`
 - Request (`CategoryBase`): `name` (str, 1–100 chars)
 - Response: `{"msg": "Category added successfully"}` — **not** the created category; refetch
   `/categories/all` to get its `id`
@@ -1002,13 +1030,13 @@ Not used by the frontend.
 - Response: `List[CategoryRead]` (`id`, `name`, `is_resale_capped`)
 - UI: category filter/nav on the merch catalog page; category picker on the product form
 
-### `PUT /categories/update` 🔒 admin
+### `PUT /categories/update` 🔒 `platform.catalog`
 Note: `id` is a query param here, not a path segment.
 - Request: query param `id` (uuid) + body (`CategoryUpdate`): `name`, `is_resale_capped`
   (optional)
 - Response: `{"msg": "Category updated successfully"}`
 
-### `DELETE /categories/delete/{id}` 🔒 admin
+### `DELETE /categories/delete/{id}` 🔒 `platform.catalog`
 - Response: `{"msg": "Category deleted successfully"}`
 - Errors: `400` `category_in_use` while the category has any product, including deactivated ones
 
@@ -1035,7 +1063,7 @@ Note: `id` is a query param here, not a path segment.
   left out of `recommendations` too
 - UI: product detail page
 
-### `GET /products/manager-products-page` 🔒 manager+ (company-scoped)
+### `GET /products/manager-products-page` 🔒 `console.read` (company-scoped)
 - Request: query param `company_id` (uuid, optional, **admins only** — a manager always gets their
   own company and the param is ignored; an admin omitting it gets every product)
 - Response (`ManagerProductsPageRead`): `products` (`List[ProductRead]`) — the company's products;
@@ -1044,7 +1072,7 @@ Note: `id` is a query param here, not a path segment.
 - Errors: `401` without a token, `403` for a fan
 - UI: manager — products table
 
-### `GET /products/manager-product-form-page` 🔒 manager+ (company-scoped)
+### `GET /products/manager-product-form-page` 🔒 `console.read` (company-scoped)
 - Request: query param `company_id` (uuid, optional, **admins only** — as above)
 - Response (`ManagerProductFormPageRead`): `products` (scoped as above, `is_active` included), `categories`, `idols`,
   `groups`, `colors` — everything the create/edit form's pickers need. For a manager, `idols` and
@@ -1052,7 +1080,7 @@ Note: `id` is a query param here, not a path segment.
 - Errors: `401` without a token, `403` for a fan
 - UI: manager — create/edit product form
 
-### `GET /products/{id}/sales` 🔒 manager+ (company-scoped)
+### `GET /products/{id}/sales` 🔒 `console.read` (company-scoped)
 - Request: query params `page` (default 1), `limit` (default 10, max 50)
 - Response (`ProductSalesPageRead`): paged `data` of `order_id`, `order_status`,
   `order_created_at`, `quantity`, `price`, `line_total`
@@ -1076,7 +1104,7 @@ Not used by the frontend (use `GET /products/{id}/detail`).
 - Response: same shape as `/pagination`
 - UI: merch catalog with filters/search applied
 
-### `POST /products/add_product` 🔒 admin — **multipart/form-data**, not JSON
+### `POST /products/add_product` 🔒 `platform.catalog` — **multipart/form-data**, not JSON
 The product gets no album/merch detail, so it is ownerless and belongs to the platform; managers
 create their company's products with `POST /products/add_with_detail`.
 - Request (form fields): `name` (str), `price` (float), `description` (str), `quantity` (int),
@@ -1086,7 +1114,7 @@ create their company's products with `POST /products/add_with_detail`.
   `project_status.md` §4 item 10) — a bare product has no idol/group tie until an album/merch
   detail is attached to it (below)
 
-### `POST /products/add_with_detail` 🔒 manager+ (company-scoped) — **multipart/form-data**
+### `POST /products/add_with_detail` 🔒 `product.manage` (company-scoped) — **multipart/form-data**
 Creates a product and its album or merch detail row in one transaction, so a product is never left
 without an owner. This is what the manager product form uses.
 - Request (form fields): the `add_product` fields (`name`, `price`, `description`, `quantity`,
@@ -1097,7 +1125,7 @@ without an owner. This is what the manager product form uses.
 - Errors: `422` for a bad field combination, `400` for a rejected image, `403` for an idol/group
   outside the manager's company
 
-### `PUT /products/update/{id}` 🔒 manager+ — **company-scoped once the product has album/merch
+### `PUT /products/update/{id}` 🔒 `product.manage` — **company-scoped once the product has album/merch
 details attached**
 - Request (`ProductCreate`): `name`, `price`, `description`, `quantity`, `image_url`,
   `category_id`
@@ -1106,32 +1134,32 @@ details attached**
 - UI: manager — edit product. `403` if the product is tied (via album/merch details) to a
   different company than the manager's
 
-### `POST /products/{id}/image` 🔒 manager+ (same company-scoping as update)
+### `POST /products/{id}/image` 🔒 `product.manage` (same company-scoping as update)
 Replace a product's image only.
 - Request: `multipart/form-data`, `image` (file, required)
 - Response: `{"msg": "Product image updated successfully"}`
 - UI: manager — edit product, "change photo"
 
-### `DELETE /products/delete/{id}` 🔒 manager+ (same company-scoping as update)
+### `DELETE /products/delete/{id}` 🔒 `product.manage` (same company-scoping as update)
 Soft delete — sets `is_active = false`; the row and every order line that references it stay. The
 product disappears from the store and from every cart, and can no longer be bought.
 - Response: `{"msg": "Product Deleted successfully"}`
 - UI: manager — products table, "delete" (shown as "deactivate" is more accurate)
 
-### `PATCH /products/activate/{id}` 🔒 manager+ (same company-scoping as update)
+### `PATCH /products/activate/{id}` 🔒 `product.manage` (same company-scoping as update)
 Reverses the delete above — sets `is_active = true`. Carts emptied by the delete are not refilled.
 - Response: `{"msg": "Product activated successfully"}`
 - Errors: `404` (no such product), `403` (another company's product)
 - UI: manager — products table, "reactivate" on a deactivated product
 
-### `POST /products/bulk_products` 🔒 admin
+### `POST /products/bulk_products` 🔒 `platform.catalog`
 The products get no album/merch detail, so they are ownerless and belong to the platform.
 - Request: `List[ProductCreate]` (JSON array; each item needs `category_id` — no image support
   in bulk)
 - Response: `{"msg": "<n> bulk products added successfully"}`
 - UI: manager — CSV/bulk import tool, if built
 
-### `POST /album_details/add` 🔒 manager+
+### `POST /album_details/add` 🔒 `product.manage`
 Attaches album-specific data to an existing product, and is what establishes that product's
 company ownership.
 - Request (`AlbumDetailCreate`): `product_id` (uuid, must already exist), `idol_id` (uuid,
@@ -1154,14 +1182,14 @@ company ownership.
 - Response: `AlbumDetailRead`
 - UI: product detail page (album variant)
 
-### `PUT /album_details/update/{product_id}` 🔒 manager+ (company-scoped)
+### `PUT /album_details/update/{product_id}` 🔒 `product.manage` (company-scoped)
 - Request (`AlbumDetailUpdate`): `release_date`, `track_count`, `format`
   (`idol_id`/`group_id` immutable after creation)
 
-### `DELETE /album_details/delete/{product_id}` 🔒 manager+ (company-scoped)
+### `DELETE /album_details/delete/{product_id}` 🔒 `product.manage` (company-scoped)
 - Response: `{"msg": "Album details deleted successfully"}`
 
-### `POST /genres/add` 🔒 manager+
+### `POST /genres/add` 🔒 `lookup.manage`
 - Request (`GenreCreate`): `name` (str, 1–100 chars)
 - Response (`GenreRead`): adds `id`
 - UI: manager — genre catalog (shared, not per-company)
@@ -1170,10 +1198,10 @@ company ownership.
 - Response: `List[GenreRead]`
 - UI: genre picker on an album's edit form
 
-### `DELETE /genres/delete/{id}` 🔒 admin
+### `DELETE /genres/delete/{id}` 🔒 `platform.catalog`
 - Response: `{"msg": "Genre deleted successfully"}`
 
-### `POST /genres/album_genres/assign` 🔒 manager+
+### `POST /genres/album_genres/assign` 🔒 `product.manage`
 - Request (`AlbumGenreAssign`): `product_id` (uuid), `genre_id` (uuid)
 - Response (`AlbumGenreRead`): `product_id`, `genre_id`
 - UI: album edit page — "genres" multi-select
@@ -1187,11 +1215,11 @@ Not used by the frontend.
 - Response: `List[AlbumGenreRead]` (`product_id`, `genre_id`)
 - Errors: `404` if no album has a genre
 
-### `DELETE /genres/album_genres/{product_id}/{genre_id}` 🔒 manager+
+### `DELETE /genres/album_genres/{product_id}/{genre_id}` 🔒 `product.manage`
 - Response: `{"msg": "Genre unassigned from album successfully"}`
 - UI: album edit page — remove a genre tag
 
-### `POST /merch_details/add` 🔒 manager+
+### `POST /merch_details/add` 🔒 `product.manage`
 Same pattern as album details, for official merch tied to one idol or one group — a lightstick, a
 tour hoodie, anything sold under one clear banner. (Originally `/lightstick_details/*`, scoped to
 lightsticks only; generalized when the `Lightstick` category was merged into `Merch` — see
@@ -1214,10 +1242,10 @@ rename.)
 - Response: `MerchDetailRead`
 - UI: product detail page (merch variant)
 
-### `PUT /merch_details/update/{product_id}` 🔒 manager+ (company-scoped)
+### `PUT /merch_details/update/{product_id}` 🔒 `product.manage` (company-scoped)
 - Request (`MerchDetailUpdate`): `edition`, `color_id`
 
-### `DELETE /merch_details/delete/{product_id}` 🔒 manager+ (company-scoped)
+### `DELETE /merch_details/delete/{product_id}` 🔒 `product.manage` (company-scoped)
 - Response: `{"msg": "Merch details deleted successfully"}`
 
 ---
@@ -1299,7 +1327,7 @@ follow up with `GET /payment/status/order/{order_id}` (below) to fetch the payme
   `status`, `updated_at` (when `status` last changed)
 - UI: order detail page — shipping tracker
 
-### `PATCH /order/update_shipping_status/{order_id}` 🔒 admin
+### `PATCH /order/update_shipping_status/{order_id}` 🔒 `platform.orders`
 Free-form override — sets any status, including going backwards. A manual-correction tool, not the
 everyday fulfillment path; see `PATCH /order/{order_id}/ship` below for that.
 - Request (`ShippingStatus` enum): `"pending" | "processing" | "shipped" | "delivered" |
@@ -1310,7 +1338,7 @@ everyday fulfillment path; see `PATCH /order/{order_id}/ship` below for that.
   and the new status is anything other than `"cancelled"`
 - UI: admin — fulfillment/shipping dashboard, manual override
 
-### `PATCH /order/{order_id}/ship` 🔒 manager+ (company-scoped)
+### `PATCH /order/{order_id}/ship` 🔒 `order.fulfil` (company-scoped)
 The everyday "mark shipped" action — one button, no status picker. Only moves `pending`/`processing`
 → `shipped`, and only for a paid (`confirmed`) order; a manager may only ship an order containing at least one of their own company's
 products (ownerless products count for no company; an admin isn't scoped). Writes an `order_shipped` in-app notification to the buyer in the
@@ -1324,7 +1352,7 @@ same commit as the status flip.
 - UI: manager orders page — a "Ship" button per order row, or on the order detail page. Show it
   only when the order's `status` is `"confirmed"`
 
-### `GET /order/manager-orders-page` 🔒 manager+ (company-scoped)
+### `GET /order/manager-orders-page` 🔒 `buyer.read` (company-scoped)
 - Request: query params `page` (default 1), `limit` (default 10, max 50), `company_id` (uuid,
   admins only — a manager always gets their own company)
 - Response (`ManagerOrdersPageRead`): paged `data` of `id`, `buyer_name`, `buyer_email`, `status`,
@@ -1487,7 +1515,7 @@ form. Nothing is saved. Logged-in users are rate-limited per account, guests per
 
 ## 9. Analytics (manager/admin)
 
-### `GET /analytics/concerts/{concert_id}` 🔒 manager (own company) / admin
+### `GET /analytics/concerts/{concert_id}` 🔒 `console.read` (company-scoped)
 Sales and lottery funnel for one concert, read from the analytics facts. Numbers lag real
 purchases by up to one ETL interval (60 s by default).
 - Response (`ConcertAnalyticsRead`): `concert_id`, `tickets_sold`, `revenue` (yen, tax included),

@@ -36,6 +36,19 @@ class UserOut(User):
     created_at : datetime
     updated_at : datetime
 
+class CompanyMembership(BaseModel):
+    """The manager's company and their role in it (plans/rbac-redesign.md §3.9)."""
+    id : uuid.UUID
+    name : str
+    role : CompanyRole
+    is_active : bool  # false: deactivated, so `permissions` is empty
+
+class MeOut(UserOut):
+    """GET /profile/me: the account, its company and what it may do. The frontend checks
+    `permissions` (e.g. "buyer.read") instead of comparing role strings."""
+    company : CompanyMembership | None = None
+    permissions : list[str] = Field(default_factory=list)  # Permission values, in a fixed order
+
 class ChangePasswordRequest(BaseModel):
     old_password: str = Field(..., min_length=1)
     new_password: str = Field(..., min_length=6, max_length=128)

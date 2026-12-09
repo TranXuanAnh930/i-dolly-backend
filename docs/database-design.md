@@ -896,26 +896,40 @@ Migration: `1a6d3f8c2b47`.
 
 ## 4. Role-based access
 
+Two axes (`plans/rbac-redesign.md` §3.1): the account type (`users.role`: `admin`, `manager`,
+`fan`) and, for a manager, a company role (`users.company_role`: `owner`, `editor`, `viewer`).
+Code checks permissions, never role strings (`app/authz`, `project_status.md` §4 items 74–78).
+This matrix is `app/authz/roles.py`; `api-spec.md` §0 carries the same table, and a test keeps it
+in step. A company permission only reaches the manager's own company's rows; a deactivated
+company's managers hold none.
+
+| Permission | What it allows | owner | editor | viewer | admin |
+|---|---|---|---|---|---|
+| `console.read` | staff pages, sales numbers, analytics; no buyer's identity | ✅ | ✅ | ✅ | ✅ |
+| `buyer.read` | anything carrying a buyer's identity (orders to ship, lottery entrants) | ✅ | ✅ | ❌ | ✅ |
+| `talent.manage` | idols, groups, idol positions | ✅ | ✅ | ❌ | ✅ |
+| `event.manage` | concerts, performers, ticket types, lottery and direct-sale campaigns | ✅ | ✅ | ❌ | ✅ |
+| `lottery.draw` | run a concert's lottery draw | ✅ | ✅ | ❌ | ✅ |
+| `product.manage` | products, album/merch details, album genres | ✅ | ✅ | ❌ | ✅ |
+| `order.fulfil` | ship orders holding the company's products | ✅ | ✅ | ❌ | ✅ |
+| `members.manage` | invite, re-role and remove the company's members | ✅ | ❌ | ❌ | ✅ |
+| `audit.read` | the company's audit log | ✅ | ❌ | ❌ | ✅ |
+| `lookup.manage` | create/update the shared lookups (idol colours, positions, genres) | ✅ | ✅ | ❌ | ✅ |
+| `platform.companies` | create, update, deactivate, delete companies | ❌ | ❌ | ❌ | ✅ |
+| `platform.users` | every account, any company's invitations, the whole audit log | ❌ | ❌ | ❌ | ✅ |
+| `platform.catalog` | categories, venues, lookup deletes, ownerless products | ❌ | ❌ | ❌ | ✅ |
+| `platform.tickets` | issue, edit, delete tickets by hand | ❌ | ❌ | ❌ | ✅ |
+| `platform.orders` | override an order's shipping status | ❌ | ❌ | ❌ | ✅ |
+
+What the account type decides on its own:
+
 | Action | admin | manager | fan |
 |---|---|---|---|
-| CRUD own company's idols/groups | ✅ | ✅ (own `company_id` only) | ❌ |
-| CRUD another company's idols/groups | ✅ | ❌ | ❌ |
-| CRUD concerts/ticket types/lottery + direct-sale campaigns (own company) | ✅ | ✅ | ❌ |
-| CRUD albums/singles/EPs/merch (own company's idols/groups) | ✅ | ✅ | ❌ |
-| Manage users / assign roles | ✅ | ✅ owners only: their company's members and invitations | ❌ |
-| Manage `categories` (name, is_resale_capped) | ✅ | ❌ | ❌ |
+| Buy albums/singles/EPs/merch, enter a lottery, pay for a won ticket, buy a direct-sale ticket | ❌ | ❌ | ✅ (§4.1) |
 | View idol/group/concert/album/merch listings | ✅ | ✅ | ✅ |
-| Buy albums/singles/EPs/merch (cart → checkout) | ❌ | ❌ | ✅ |
-| Apply to a lottery directly (no purchase required) | ❌ | ❌ | ✅ |
-| Pay for a won ticket slot | ❌ | ❌ | ✅ |
-| Buy a direct-sale ticket (inside an open campaign window) | ❌ | ❌ | ✅ |
 | View/mark-read own notifications | ✅ | ✅ (e.g. lottery draw status) | ✅ |
-| Read the audit log | ✅ every event | ✅ owners only: their company's | ❌ |
 
-**Now `app/authz`** (`project_status.md` §4 item 74): every route declares a permission
-(`require(Permission.X)`) and services check the company with `authorize`; the role table above
-becomes the permission matrix in `plans/rbac-redesign.md` §3.4 as company roles land. The rest of
-this section is how the first version was built, kept for its reasoning.
+The rest of this section is how the first version was built, kept for its reasoning.
 
 **`require_manager_or_admin` is now built** (`app/deps/auth.py`, alongside a matching
 `require_admin`) — replaces the inline `if not current_user.is_admin: raise HTTPException(...)`

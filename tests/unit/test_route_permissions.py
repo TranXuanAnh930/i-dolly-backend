@@ -1,6 +1,12 @@
+import re
+from pathlib import Path
+
+import pytest
 from fastapi.routing import APIRoute
 
 from app.authz import Permission
+from app.authz.roles import ROLE_PERMISSIONS
+from app.schema.identity import CompanyRole
 from main import app
 
 # ───────────────────────────────────────────────────────────────
@@ -188,3 +194,50 @@ def test_the_users_own_routes_carry_no_gate():
     for key in USER_ROUTES:
         assert key in by_key, f"{key} no longer exists: drop it from USER_ROUTES"
         assert _gate(by_key[key]) is None
+
+
+# ─── docs/api-spec.md names each route's permission ────────────
+# The frontend plans against the spec, so a gate that changes without its heading fails here.
+
+ROOT = Path(__file__).resolve().parents[2]
+SPECS = ["docs/api-spec.md", "docs/api-spec_JP.md"]
+HEADING = re.compile(r"^### `(?P<method>GET|POST|PUT|PATCH|DELETE) (?P<path>[^`?]+)(?:\?[^`]*)?` (?P<auth>.*)$")
+MATRIX_ROW = re.compile(r"^\| `(?P<permission>[a-z_.]+)` \| (?P<cells>.*) \|$")
+
+
+def _shape(path):
+    return re.sub(r"\{[^}]+\}", "{}", path)
+
+
+def _headings(doc):
+    found = {}
+    for line in (ROOT / doc).read_text().splitlines():
+        match = HEADING.match(line)
+        if match:
+            found[(match["method"], _shape(match["path"]))] = match["auth"]
+    return found
+
+
+@pytest.mark.parametrize("doc", SPECS)
+def test_the_api_spec_names_each_gated_routes_permission(doc):
+    headings = _headings(doc)
+    wrong = []
+    for (method, path), permission in GATED.items():
+        auth = headings.get((method, _shape(path)))
+        if auth is None or not auth.startswith(f"🔒 `{permission.value}`"):
+            wrong.append(f"{method} {path}: needs 🔒 `{permission.value}`, has {auth!r}")
+    assert wrong == [], f"{doc} headings out of step with the route gates:\n" + "\n".join(wrong)
+
+
+@pytest.mark.parametrize("doc", SPECS)
+def test_the_api_spec_matrix_matches_the_roles(doc):
+    rows = {}
+    for line in (ROOT / doc).read_text().splitlines():
+        match = MATRIX_ROW.match(line)
+        if match and match["permission"] in {p.value for p in Permission}:
+            rows[match["permission"]] = [cell.strip() for cell in match["cells"].split("|")]
+    expected = {
+        p.value: ["✅" if p in ROLE_PERMISSIONS[role] else "❌" for role in (CompanyRole.owner, CompanyRole.editor, CompanyRole.viewer)] + ["✅"]
+        for p in Permission
+    }
+    assert rows == expected

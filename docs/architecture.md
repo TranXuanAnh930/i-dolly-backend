@@ -224,8 +224,14 @@ The `FOR UPDATE` locking in checkout and the lottery draw is what keeps that saf
   column + service-layer checks, not per-tenant Postgres schemas or row-level security.
   - **A new staff route** declares one permission: `current_user: Users =
     Depends(require(Permission.X))` (`app/authz/deps.py`). The gate only asks "holds X for some
-    company". Then add the route to `tests/unit/test_route_permissions.py`'s table; a route that
-    needs a user and has no gate fails that test unless it's on the list of the user's own routes.
+    company". Then add the route to `tests/unit/test_route_permissions.py`'s table and name the
+    permission in its `api-spec.md` heading (EN and JP: ``🔒 `talent.manage` ``); that test fails on
+    a route that needs a user and has no gate (unless it's one of the user's own routes), and on a
+    heading that doesn't name its gate's permission.
+  - **What the frontend sees:** `GET /profile/me` lists the account's `permissions` (and its
+    `company`), and a 403 for a missing permission carries `permission` in the body: the gate sets
+    it on its `ApiHTTPException`, `authorize` on its `ForbiddenError`, and the error handler copies
+    it from either. The frontend shows and hides staff UI from those, not from role strings.
   - **The service checks the company**: `authorize(current_user, Permission.X, company_id,
     message)` raises `ForbiddenError`; admins pass, anyone else needs the permission and their own
     company, and a resource with no company (`None`: an ownerless product) is the platform's.

@@ -3,11 +3,12 @@ from typing import Literal
 
 from sqlalchemy.orm import Session
 
+from app.authz import Permission, Principal
 from app.config.settings import settings
 from app.db.models.identity import RefreshToken, Users
 from app.db.models.talent import ManagementCompany
 from app.exception.common import BadRequestError, NotFoundError
-from app.schema.identity import ManagerCreate, UserRole
+from app.schema.identity import CompanyMembership, ManagerCreate, MeOut, UserOut, UserRole
 from app.schema.shared import AuditAction, AuditTarget, NotificationType
 from app.services.identity.membership import ensure_owner_remains, revoke_sessions
 from app.services.shared import audit
@@ -23,6 +24,21 @@ from app.utils.jwt_manager import (
 
 
 class UserService:
+
+    @staticmethod
+    def profile(user: Users) -> MeOut:
+        """The account with its company and the permissions it holds now (none for a deactivated
+        company), listed in Permission's order."""
+        principal = Principal.from_user(user)
+        company = None
+        if user.company_id is not None and user.company is not None:
+            company = CompanyMembership(id=user.company.id, name=user.company.name, role=user.company_role,
+                                        is_active=user.company.is_active)
+        return MeOut(
+            **UserOut.model_validate(user, from_attributes=True).model_dump(),
+            company=company,
+            permissions=[permission.value for permission in Permission if principal.has(permission)],
+        )
 
     @staticmethod
     def change_password_process(db: Session, user:Users, old_password: str, new_password: str) -> bool | None:

@@ -2,9 +2,9 @@
 
 English | [日本語](rbac-redesign_JP.md)
 
-**Status:** v3 (2026-12-08). Phases 0–3 are built (`project_status.md` §4 items 73–76, M7 still to
-come), and phase 4 on `feat/rbac-phase-4-audit-log` (item 77); phase 5 and F0–F5 are not built
-yet. v2 recorded the product decisions (§2.1) and the fixes from reviewing v1 against the code; v3
+**Status:** v3 (2026-12-08). Phases 0–4 are built (`project_status.md` §4 items 73–77), and phase 5
+on `feat/rbac-phase-5-contract` (item 78): the backend is done except M7 and removing the two
+deprecated routes, both waiting a release. F0–F5 (frontend) are not built yet. v2 recorded the product decisions (§2.1) and the fixes from reviewing v1 against the code; v3
 adds what a second review found while starting phase 0 (§9, items 14–16). Phase 0 fixes five bugs
 found while surveying (`bugs.md` #39–#43) and ships on its own, before the redesign.
 
@@ -408,7 +408,15 @@ Decided while building (2026-12-09):
 - `architecture.md`: the `app/authz` module and how a new endpoint declares its permission.
 - `project_status.md`: one item per phase as it lands.
 
+Decided while building (2026-12-09): `company` also carries `is_active`, so the frontend can tell
+"no permissions because the company is deactivated" from "no permissions". The gate's refusals
+carry `permission` too (not only the services'). `api-spec.md` headings name the permission
+instead of a role label, and a test checks them (EN and JP) against the route gates and the
+legend's matrix against `app/authz/roles.py`.
+
 ## 5. Frontend plan (`i-dolly-frontend`)
+
+The handoff to the frontend, with the backend done, is `docs/frontend-tasks/rbac-handoff.md`.
 
 ### F0: follow phase 0
 
