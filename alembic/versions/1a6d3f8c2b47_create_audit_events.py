@@ -28,6 +28,8 @@ def upgrade() -> None:
         "audit_events",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
         sa.Column("occurred_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        # Write order: events of one transaction share occurred_at (now() is the transaction's start).
+        sa.Column("seq", sa.BigInteger(), sa.Identity(), nullable=False),
         sa.Column("actor_id", postgresql.UUID(as_uuid=True), nullable=True),
         sa.Column("action", sa.String(64), nullable=False),
         sa.Column("company_id", postgresql.UUID(as_uuid=True), nullable=True),

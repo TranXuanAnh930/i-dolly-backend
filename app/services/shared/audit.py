@@ -66,7 +66,7 @@ def _page(db: Session, filters: list, page: int, limit: int) -> AuditPage:
         .filter(*filters)
     )
     count = query.order_by(None).count()
-    rows = query.order_by(AuditEvent.occurred_at.desc(), AuditEvent.id).offset((page - 1) * limit).limit(limit).all()
+    rows = query.order_by(AuditEvent.occurred_at.desc(), AuditEvent.seq.desc()).offset((page - 1) * limit).limit(limit).all()
     data = [
         AuditEventRead(
             id=event.id, occurred_at=event.occurred_at, actor_id=event.actor_id, actor_name=actor_name,

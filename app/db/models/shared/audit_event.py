@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import Column, DateTime, Index, String, func, text
+from sqlalchemy import BigInteger, Column, DateTime, Identity, Index, String, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 from app.db.base_class import Base
@@ -19,6 +19,8 @@ class AuditEvent(Base):
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     occurred_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    # Write order: events of one transaction share occurred_at (now() is the transaction's start).
+    seq = Column(BigInteger, Identity(), nullable=False)
     actor_id = Column(UUID(as_uuid=True), nullable=True)  # None: the system
     action = Column(String(64), nullable=False)
     company_id = Column(UUID(as_uuid=True), nullable=True)  # None: platform-wide
