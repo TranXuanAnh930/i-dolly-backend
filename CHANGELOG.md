@@ -15,6 +15,10 @@ Dates are the release commit dates (JST). Bug numbers refer to `docs/bugs.md`.
 
 ## Unreleased
 
+- **Added — permissions in `/profile/me` and in 403s.** `GET /profile/me` adds `company` (`id`, `name`,
+  `role`, `is_active`) and `permissions`, the list of what the account may do; show staff UI from it
+  instead of role strings. A 403 for a missing permission adds `permission` to the body. `api-spec.md`
+  names each staff route's permission and carries the role → permission matrix.
 - **Added — the audit log.** Changes to access and money (invitations, members, accounts, companies,
   ticket prices, the lottery draw, shipping overrides, admin ticket edits) write an event with the
   actor, the company and the changed fields, in the same transaction. Admins read every event at

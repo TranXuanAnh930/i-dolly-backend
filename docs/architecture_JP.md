@@ -203,8 +203,13 @@ FastAPI は `async def` のハンドラーをイベントループ上で直接�
   カラム + サービス層での確認。
   - **新しいスタッフ用のルート**は 1 つの権限を宣言する: `current_user: Users = Depends(require(Permission.X))`
     （`app/authz/deps.py`）。入口は「どこかの事務所で X を持つか」だけを問う。その後、ルートを
-    `tests/unit/test_route_permissions.py` の表に加える。ユーザーが必要なのに入口のないルートは、ユーザー自身のルートの
-    リストになければそのテストで失敗する。
+    `tests/unit/test_route_permissions.py` の表に加え、`api-spec.md` の見出し（英語版と日本語版）に権限を書く
+    （``🔒 `talent.manage` ``）。ユーザーが必要なのに入口のないルート（ユーザー自身のルートを除く）と、入口の権限を
+    書いていない見出しは、そのテストで失敗する。
+  - **フロントエンドに見えるもの:** `GET /profile/me` はアカウントの `permissions`（と `company`）を返し、権限がない
+    ことによる 403 は本文に `permission` を持つ: 入口は `ApiHTTPException` に、`authorize` は `ForbiddenError` に
+    それを設定し、エラーハンドラーがどちらからでも写す。フロントエンドはスタッフ用の UI の表示をロールの文字列では
+    なくこれらで決める。
   - **事務所はサービスが確認する**: `authorize(current_user, Permission.X, company_id, message)` は
     `ForbiddenError` を送出する。管理者は通り、それ以外は権限と自分の事務所が必要で、事務所のないリソース（`None`:
     所有者のない商品）はプラットフォームのもの。管理者のときに調べるのを省きたい場合、`company_id` には管理者以外の

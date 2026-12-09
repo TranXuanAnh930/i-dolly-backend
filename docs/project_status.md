@@ -1827,6 +1827,34 @@ newly introduced.
     - **Not done:** the audit pages in the frontend (F3, `docs/frontend-tasks/rbac-phase-4.md`);
       permissions in `/profile/me` and the 403 body (phase 5).
 
+78. **Phase 5 of the RBAC redesign: the contract with the frontend** (`plans/rbac-redesign.md`
+    phase 5, §3.9). No migration.
+    - **`GET /profile/me`** (`MeOut`) adds `company` (`{id, name, role, is_active}`, `null` unless a
+      manager with a company) and `permissions` (what the account holds now, in `Permission`'s
+      order: all for an admin, the company role's for a manager, none for a fan or a deactivated
+      company's manager). `role`, `company_id` and `company_role` stay.
+    - **403 body:** a refusal for a missing permission adds `permission`, whether the route gate
+      (`ApiHTTPException(..., permission=)`) or a service's `authorize` / `authorize_shared`
+      (`ForbiddenError(..., permission=)`) refused; the error handler copies it from either. The
+      gate's refusals now carry `code` `forbidden` explicitly (the same value the status gave
+      before). `no_company`, `company_inactive`, `fan_only_purchase` and other 403s have none.
+    - **Docs:** every gated route's heading in `api-spec.md` (EN and JP) names its permission
+      (``🔒 `talent.manage` ``) instead of a role label; the auth legend carries the role →
+      permission matrix; `database-design.md` §4's role table is replaced by the same matrix with
+      what each permission allows, plus what the account type alone decides. `architecture.md`
+      covers the contract and the new-route checklist.
+    - **Tests:** `tests/integration/test_api_contract.py` (9: `/profile/me` per role and for a
+      deactivated company; the 403 body from the gate, from a service, and its absence on other
+      403s); `tests/unit/test_route_permissions.py` adds two checks per spec (EN, JP): each gated
+      route's heading names its gate's permission, and the matrix matches `app/authz/roles.py`;
+      `test_authz.py` checks the permission on the gate's and `authorize`'s refusals. Mutations of
+      the handler, `authorize`, the profile, a heading, a matrix cell and the role table each fail a
+      test.
+    - Verified: 878 unit and 657 integration tests pass, ruff clean.
+    - **The redesign is complete** except two release-gated removals: `users.is_admin` (M7) and the
+      deprecated `POST /profile/make-admin` / `POST /profile/create-manager`. The frontend work is
+      F1–F4 (`docs/frontend-tasks/rbac-phase-2.md` … `rbac-phase-5.md`).
+
 ## 5. Deliberately deferred — next phase, not forgotten
 
 - ~~**Group/idol CRUD success-path integration coverage**~~ — **DONE**:
