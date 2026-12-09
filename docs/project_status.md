@@ -1852,9 +1852,10 @@ newly introduced.
       test.
     - Verified: 878 unit and 657 integration tests pass, ruff clean.
     - **The redesign is complete** except two release-gated removals: `users.is_admin` (M7) and the
-      deprecated `POST /profile/make-admin` / `POST /profile/create-manager`. The frontend work is
-      F0–F4, handed off in `docs/frontend-tasks/rbac-handoff.md` (detail in `rbac-phase-0.md` …
-      `rbac-phase-5.md`).
+      deprecated `POST /profile/make-admin` / `POST /profile/create-manager`. The frontend work,
+      F0–F5, is handed off in `docs/frontend-tasks/rbac-handoff.md` (detail in `rbac-phase-0.md` …
+      `rbac-phase-5.md`) and built on `i-dolly-frontend`'s `feat/rbac-permissions` branch (not merged yet), including the
+      optional F5: one console at `/console/*`, the old `/manager/*` and `/admin/*` URLs redirecting.
 
 79. **Payment test gaps closed: the order payment status and PayPal declines** (tests only).
     - `GET /payment/status/order/{id}` (`tests/integration/marketplace/test_payment.py`, 3 new):

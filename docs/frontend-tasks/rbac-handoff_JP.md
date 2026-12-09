@@ -7,6 +7,9 @@
 `docs/plans/rbac-redesign_JP.md`（§5 がフロントエンドのプラン、F0〜F5）。リクエスト／レスポンスの正確な形:
 `docs/api-spec_JP.md`。フェーズごとの詳細: このフォルダの `rbac-phase-0_JP.md` 〜 `rbac-phase-5_JP.md`。
 
+**ステータス（2026-12-09）:** F0〜F5 は `i-dolly-frontend` の `feat/rbac-permissions` ブランチで作った（まだマージして
+いない）。下の手順と違う点は、その手順に書いた。
+
 ## 1. 変わったこと、手短に
 
 - **1 つのロールの文字列ではなく 2 つの軸。** アカウントの種類は残る（`role`: `admin`、`manager`、`fan`）。
@@ -87,17 +90,19 @@
 `no_company` と `company_not_empty` の翻訳。それ以外はない。
 
 ### F1: ロールの文字列の代わりに権限（`rbac-phase-5_JP.md`）
-- `/profile/me` の `company` と `permissions` をストアに持つ。ゲッター `can(permission)` と `isStaff`
-  （`can("console.read")`）。
-- ルート: `meta.roles` の代わりに `meta.permission`、ルートガードが確認する。ファン専用のページは `excludeRoles`
-  のまま（アカウントの種類）。
+- `/profile/me` の `company` と `permissions` をストアに持つ。ゲッター `can(permission)` と `isStaff`。作った形では
+  `isStaff` は `can("console.read")` ではなくアカウントの種類（`role` が `manager` か `admin`）: 無効化された事務所の
+  マネージャーは権限を持たないがスタッフのまま（コンソールが閉じている理由のページを見て、ファン専用の流れには入らない）。
+- ルート: スタッフのルートすべてに `meta.permission`、ルートガードが確認する。作った形では `meta.roles` を
+  アカウントの種類の入口（`['manager', 'admin']`）としてその下に残した。ファン専用のページは `excludeRoles` のまま
+  （アカウントの種類）。
 - メニュー、ボタン、行の操作は `can(...)` で表示する。viewer には注文と抽選の結果のメニューも編集ボタンもなく、
   公演のコンソールに着く。
 - `forbidden` + `permission`、`company_inactive`、`company.is_active` を扱う。
 
 | ページ | 権限 |
 |---|---|
-| マネージャーのダッシュボード、アイドル／グループ／公演／商品の一覧、売上、分析 | `console.read` |
+| コンソール: アイドル／グループ／公演／商品の一覧、売上、分析 | `console.read` |
 | 発送する注文（`/order/manager-orders-page`）、抽選の結果 | `buyer.read` |
 | アイドル、グループ、ポジションの作成／編集 | `talent.manage` |
 | 公演、券種、キャンペーン、出演者の作成／編集 | `event.manage` |
@@ -134,6 +139,21 @@
 ### F4: エンドツーエンドのテスト
 viewer には購入者のデータも編集ボタンも見えない。オーナーが招待 → 招待された人が受諾 → 招待されたロールでログイン
 する。最後のオーナーは降りられない。管理者が事務所を無効化 → そのスタッフには無効化のメッセージが見える。
+
+### F5: `/console/*` の 1 つのコンソール（作った）
+マネージャーと管理者のコンソールは 1 組のページになった。`/manager/*` と `/admin/*` は `/console/` の同じパスに
+リダイレクトする。スタッフは自分の事務所で作業し、管理者は事務所を選ぶ（タブのセッションの間保持する）。メールや他の
+ドキュメントのリンクはこの URL を使う:
+
+| ページ | URL | 権限 |
+|---|---|---|
+| アイドル、グループ、公演、商品（一覧とフォーム） | `/console/idols`、`/console/groups`、`/console/events`、`/console/products`（`/new`、`/:id/edit`） | `console.read`（フォームは各 `*.manage`） |
+| 公演と商品の売上 | `/console/events/:id/sales`、`/console/products/:id/sales` | `console.read` |
+| 抽選の結果、注文 | `/console/events/:id/lottery-results`、`/console/orders` | `buyer.read` |
+| チーム、そのアクティビティ（自分の事務所のみ） | `/console/team`、`/console/activity` | `members.manage`、`audit.read` |
+| 事務所、事務所の招待 | `/console/companies`、`/console/companies/:id/invitations` | `platform.companies`、`platform.users` |
+| ユーザー、監査ログ | `/console/users`、`/console/audit` | `platform.users` |
+| コンソールが閉じている（事務所なし、または無効化） | `/console/unavailable` | — |
 
 ## 6. ローカルで試す
 

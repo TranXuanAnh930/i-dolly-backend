@@ -9,14 +9,16 @@ moves the UI off them. This is F1 of the plan.
 
 - **`/profile/me`** now also returns `company` (`{id, name, role, is_active}` or `null`) and
   `permissions` (e.g. `["console.read", "buyer.read", …]`). Keep both in `src/store/auth/user.js`;
-  add getters `can(permission)` (`permissions.includes(permission)`) and `isStaff`
-  (`permissions.includes("console.read")`).
-- **Routes:** `meta.permission` instead of `meta.roles` in `src/router/routes.js`, checked by
-  `checkAccessMiddleware` (`src/router/middlewares.js`). The staff pages map to: console pages,
-  sales, analytics `console.read`; orders to ship and lottery results `buyer.read`; idols/groups
-  `talent.manage`; concerts, ticket types, campaigns `event.manage`; products `product.manage`;
-  team `members.manage`; activity `audit.read`; every admin page its `platform.*` permission (see
-  the matrix). `excludeRoles` stays for the fan-only pages: buying depends on the account type.
+  add getters `can(permission)` (`permissions.includes(permission)`) and `isStaff`. As built,
+  `isStaff` is the account type (`role` is `manager` or `admin`): a deactivated company's manager
+  has no permissions but is still staff.
+- **Routes:** `meta.permission` in `src/router/routes.js`, checked by `checkAccessMiddleware`
+  (`src/router/middlewares.js`). As built, `meta.roles` stays under it as the account-type gate
+  (`['manager', 'admin']` on every `/console/*` route; see `rbac-handoff.md` F5). The staff pages
+  map to: console pages, sales, analytics `console.read`; orders to ship and lottery results
+  `buyer.read`; idols/groups `talent.manage`; concerts, ticket types, campaigns `event.manage`;
+  products `product.manage`; team `members.manage`; activity `audit.read`; every admin page its
+  `platform.*` permission (see the matrix). `excludeRoles` stays for the fan-only pages: buying depends on the account type.
 - **Components:** replace the role comparisons in `src/layout/Header.vue`,
   `src/components/UiHeaderDropdownMenu.vue`, `src/pages/auth/Login.vue`,
   `src/pages/account/AccountSettingsPage.vue`, `src/services/auth/auth.service.js` and
