@@ -18,7 +18,8 @@ moves the UI off them. This is F1 of the plan.
   map to: console pages, sales, analytics `console.read`; orders to ship and lottery results
   `buyer.read`; idols/groups `talent.manage`; concerts, ticket types, campaigns `event.manage`;
   products `product.manage`; team `members.manage`; activity `audit.read`; every admin page its
-  `platform.*` permission (see the matrix). `excludeRoles` stays for the fan-only pages: buying depends on the account type.
+  `platform.*` permission (see the matrix). `excludeRoles` stays for the fan-only pages: buying
+  depends on the account type.
 - **Components:** replace the role comparisons in `src/layout/Header.vue`,
   `src/components/UiHeaderDropdownMenu.vue`, `src/pages/auth/Login.vue`,
   `src/pages/account/AccountSettingsPage.vue`, `src/services/auth/auth.service.js` and

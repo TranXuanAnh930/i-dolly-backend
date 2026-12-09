@@ -4,8 +4,9 @@ English | [日本語](rbac-redesign_JP.md)
 
 **Status:** v3 (2026-12-08). Phases 0–5 are built (`project_status.md` §4 items 73–78): the
 backend is done except M7 and removing the two deprecated routes, both waiting a release. F0–F5
-(frontend) are built on `i-dolly-frontend`'s `feat/rbac-permissions` branch (not merged yet); §5 notes where they differ from this plan. v2 recorded the product decisions (§2.1) and the fixes from reviewing v1 against the code; v3
-adds what a second review found while starting phase 0 (§9, items 14–16). Phase 0 fixes five bugs
+(frontend) are built on `i-dolly-frontend`'s `feat/rbac-permissions` branch (not merged yet); §5
+notes where they differ from this plan. v2 recorded the product decisions (§2.1) and the fixes from
+reviewing v1 against the code; v3 adds what a second review found while starting phase 0 (§9, items 14–16). Phase 0 fixes five bugs
 found while surveying (`bugs.md` #39–#43) and ships on its own, before the redesign.
 
 Covers both repositories: this backend and `i-dolly-frontend` (Vue 3 + Pinia).
