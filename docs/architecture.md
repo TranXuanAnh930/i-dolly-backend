@@ -239,6 +239,11 @@ The `FOR UPDATE` locking in checkout and the lottery draw is what keeps that saf
     album/merch detail's idol or group.
   - Rules about the account type stay in the services: only fans buy, managers can't change a
     price after creation.
+  - **A change to a company's staff** (role, deactivation, removal, promotion, deletion) goes
+    through `app/services/identity/membership.py`: call `ensure_owner_remains(db, user,
+    stays_owner=…, stays_member=…)` before changing the user (it takes the company row lock and
+    raises 409 `last_owner`), and `revoke_sessions(db, user.id)` with the change. Lock an invitation
+    row before the company row, the order `accept` uses.
 - **`app/cache/rate_limit.py::rate_limit(limit, window, key_func)`** — a dependency factory
   (`Depends(rate_limit(5, 60, ip_key))`). Keys fold in the route path (`_route_key`) so endpoints
   sharing a `key_func` don't share a counter. Each request runs one `MULTI` transaction:

@@ -43,7 +43,8 @@ per table throughout this doc.
 Four clusters, three of them new:
 
 1. **Identity** (extends the existing `users` table) — role-based access: `admin`, `manager`,
-   `fan`.
+   `fan`; a manager's company role (`owner` / `editor` / `viewer`, §3.1) and `company_invitations`
+   (§3.23).
 2. **Talent** (new) — `management_companies`, `groups`, `idols`, an `idol_colors` lookup (each
    idol's signature/member color), and a `positions` lookup + `idol_positions` join (an idol can
    hold more than one position, e.g. "main vocalist and lead dancer" — modeled as a table, not a
@@ -78,12 +79,25 @@ erDiagram
         string email
         user_role_enum role
         uuid company_id FK "nullable, set for role=manager"
+        company_role_enum company_role "nullable, set with company_id"
     }
 
     MANAGEMENT_COMPANIES ||--o{ GROUPS : owns
     MANAGEMENT_COMPANIES ||--o{ IDOLS : owns
     MANAGEMENT_COMPANIES ||--o{ CONCERTS : organizes
     MANAGEMENT_COMPANIES ||--o{ USERS : employs
+    MANAGEMENT_COMPANIES ||--o{ COMPANY_INVITATIONS : "invites (§3.23)"
+    USERS |o--o{ COMPANY_INVITATIONS : "sends (nullable)"
+    COMPANY_INVITATIONS {
+        uuid id PK
+        uuid company_id FK
+        string email "lower-cased"
+        company_role_enum company_role
+        string token_hash "SHA-256, unique"
+        timestamptz expires_at
+        timestamptz accepted_at "nullable"
+        timestamptz revoked_at "nullable"
+    }
 
     GROUPS ||--o{ IDOLS : "has members (optional)"
     GROUPS {
@@ -835,6 +849,25 @@ blocks the rest.
 
 Migrations: `a1c5e7f9b3d2` (column), `b3d7f1a5c9e4` (order items FK), `c5e9a3b7d1f6` (category FK).
 
+### 3.23 `company_invitations` (new, `plans/rbac-redesign.md` §3.7)
+
+An email invitation to join a company with a role; accepting it creates the invitee's `manager`
+account. `id`, `company_id` (`ON DELETE CASCADE`: an invitation means nothing without its company),
+`email` (lower-cased), `company_role`, `token_hash` (SHA-256 of the emailed token, unique, the same
+approach as `refresh_tokens.token_hash`: the token itself is never stored), `invited_by` (FK `users`,
+`ON DELETE SET NULL`), `expires_at` (7 days after sending), `accepted_at`, `revoked_at`,
+`created_at`.
+
+- `ck_company_invitations_one_outcome`: at most one of `accepted_at` / `revoked_at` is set.
+- `uq_company_invitations_pending`: a partial unique index on `(company_id, email)` where neither
+  is set, so one person has at most one pending invitation per company. An expired one still holds
+  the slot until it's revoked, which inviting the email again does; re-sending revokes the old row
+  and inserts a new one.
+
+Accepting locks the invitation row (`FOR UPDATE`), so a token works once, then the company row,
+which the last-owner rule also locks; inviting and re-sending lock in the same order
+(`project_status.md` §4 item 76). Migration: `0f0df8bcf162`.
+
 ## 4. Role-based access
 
 | Action | admin | manager | fan |
@@ -843,7 +876,7 @@ Migrations: `a1c5e7f9b3d2` (column), `b3d7f1a5c9e4` (order items FK), `c5e9a3b7d
 | CRUD another company's idols/groups | ✅ | ❌ | ❌ |
 | CRUD concerts/ticket types/lottery + direct-sale campaigns (own company) | ✅ | ✅ | ❌ |
 | CRUD albums/singles/EPs/merch (own company's idols/groups) | ✅ | ✅ | ❌ |
-| Manage users / assign roles | ✅ | ❌ | ❌ |
+| Manage users / assign roles | ✅ | ✅ owners only: their company's members and invitations | ❌ |
 | Manage `categories` (name, is_resale_capped) | ✅ | ❌ | ❌ |
 | View idol/group/concert/album/merch listings | ✅ | ✅ | ✅ |
 | Buy albums/singles/EPs/merch (cart → checkout) | ❌ | ❌ | ✅ |

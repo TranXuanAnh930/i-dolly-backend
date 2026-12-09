@@ -38,6 +38,9 @@
 - 🔒 manager+ — 事務所または共有の権限（`console.read`、`buyer.read`、`talent.manage`、`event.manage`、
   `lottery.draw`、`product.manage`、`order.fulfil`、`lookup.manage`）: `admin`、または事務所に紐付いた `manager`
   （事務所のないマネージャーは `403` `no_company`）
+- 🔒 owner — `members.manage`: `company_role` が `owner` のマネージャー。管理者もゲートは通るが、`/companies/me`
+  のルートは呼び出し元自身の事務所に対して動くので、管理者はそこで `403` `no_company` になり、代わりに
+  `/admin/companies/{id}` を使う
 - 🔒 admin — `platform.*` の権限: `admin` のみ
 
 **エラーの形。** すべてのエラーボディは `{"detail": ..., "code": "<snake_case>"}`。
@@ -58,8 +61,14 @@
 | `email_taken` | 400 | 既存のメールアドレスでの登録／マネージャーの作成 |
 | `already_verified` | 409 | 認証済みのアカウントでの `GET /account/verify` |
 | `forbidden` | 403 | ロールが違う、またはマネージャーが自分の事務所の外で操作した |
-| `no_company` | 403 | 事務所に紐付いていないマネージャーのアカウントが 🔒 manager+ のルートを呼んだ |
-| `company_inactive` | 403 | 無効化された事務所のマネージャーが 🔒 manager+ のルートを呼んだ |
+| `no_company` | 403 | 事務所に紐付いていないマネージャーのアカウントが 🔒 manager+ のルートを呼んだ、または管理者が `/companies/me` のルートを呼んだ |
+| `company_inactive` | 403 / 409 | 無効化された事務所のマネージャーが 🔒 manager+ のルートを呼んだ（403）。無効化された事務所への招待、またはその招待の再送（409） |
+| `last_owner` | 409 | 事務所に他の有効なメンバーか有効な招待がある間、またはそのオーナーが別のロールで残る場合に、事務所の最後の有効なオーナーを失わせる変更（ロールの変更、削除、無効化、昇格／降格、`DELETE /profile/delete`） |
+| `invitation_invalid` | 400 | `/invitations/preview` または `/invitations/accept`: トークンが不明、期限切れ、取り消し済み、使用済み、または事務所が無効化された |
+| `invitation_pending` | 409 | その事務所への有効な招待がすでにあるメールアドレスを招待した: そちらを再送する |
+| `email_in_use` | 409 | `POST /invitations/accept`: 招待されたメールアドレスのアカウントがすでにある |
+| `cannot_change_self` | 400 | `PATCH /admin/users/{id}`: 管理者が自分自身を降格または無効化しようとした |
+| `not_company_staff` | 400 | `PATCH /admin/users/{id}`: 事務所に属していないアカウントへの `company_role` |
 | `company_not_empty` | 409 | `DELETE /management_companies/delete/{id}`: 事務所にまだ公演、アイドル、グループ、マネージャーがある |
 | `fan_only_purchase` | 403 | マネージャーまたは管理者が購入、カートへの追加、抽選への参加を試みた |
 | `not_found` | 404 | 要求されたリソースが存在しない（または呼び出し元のものではない） |
@@ -157,6 +166,7 @@ Redis でキャッシュされている（TTL 5 分、書き込み時に無効�
 - ストア + 商品の詳細 — `GET /products/store-page`、`GET /products/{id}/detail`（§5）
 - お問い合わせページ — §8 `Inquiries`（FAQ の即時回答、その後フォーム）
 - ログイン／登録／メール認証／パスワード忘れ／パスワードリセット — §2
+- 招待の受諾 — `/invite/accept?token=…`、招待メールのリンク（§2 `Invitations`）
 
 **ファン（ログイン済み、任意のロール）:**
 - マイプロフィール — §2 `Profile`
@@ -178,11 +188,13 @@ Redis でキャッシュされている（TTL 5 分、書き込み時に無効�
 - 発送待ちの注文 — `GET /order/manager-orders-page`、`PATCH /order/{order_id}/ship`（§6）
 - 商品、アルバムの詳細、グッズの詳細、ジャンルの割り当ての管理 — §5（商品画像のアップロード／置き換え、更新、削除は
   事務所スコープあり — `Products` の下の 403 に関する注記を参照）
+- チーム（オーナーのみ）— メンバーと招待、§2 `Company team`
 
 **管理者（サイト全体）:**
 - 事務所の管理 — §2 `Management Companies`
 - カテゴリ、ジャンル（削除）、会場の管理 — §5、§4
-- ユーザーの管理者への昇格 — §2 `Profile`（`/make-admin`）
+- ユーザー — 検索、無効化、マネージャーの事務所ロールの変更、管理者への昇格／ファンへの降格（§2 `Admin users`）
+- 事務所の最初のオーナーの招待と、任意の事務所の招待の管理 — §2 `Admin users`
 - チケットの手動発行／編集／削除 — §4 `Tickets`（サポート／テスト用のツール。通常のチケットは抽選または一般販売の
   購入から生まれる）
 - 注文の発送ステータスの更新 — §6 `Order`（`/update_shipping_status`）
@@ -264,14 +276,17 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
   ままの間だけ使える。この変更より前にメールで送られたリンクも拒否される。アカウントがもう存在しなければ `404`
 - UI:「パスワードをお忘れですか？」のフロー、ステップ 2（リンクの遷移先）。`401` のときは新しいリンクの送信を促す
 
-### `POST /profile/make-admin` 🔒 admin
+### `POST /profile/make-admin` 🔒 admin — 非推奨
+`{"role": "admin"}` で `PATCH /admin/users/{id}` を使う。この別名は 1 リリース後に削除する。
 昇格したマネージャーは事務所を離れる（`company_id` は `null` になる）: 管理者はすべての事務所に対して操作する。
+昇格したユーザーのセッションは終了する。
 - リクエスト（`MakeAdminRequest`）: `user_id`（uuid）
 - レスポンス: `{"msg": "user <id> promoted to admin successfully"}`
-- UI: 管理者のユーザー管理画面
+- エラー: `404`。すでに管理者なら `400`。`409` `last_owner`
 
-### `POST /profile/create-manager` 🔒 admin
-事務所に紐づく新しい `role="manager"` のアカウントを 1 回の呼び出しで作成する — `/make-admin` は *既存のユーザーを
+### `POST /profile/create-manager` 🔒 admin — 非推奨
+マネージャーは招待で加わるようになった（`POST /admin/companies/{id}/invitations`、またはオーナーの
+`POST /companies/me/invitations`）。このルートは 1 リリース後に削除する。事務所に紐づく新しい `role="manager"` のアカウントを 1 回の呼び出しで作成する — `/make-admin` は *既存のユーザーを
 昇格させる* だけで事務所の概念を持たないので、それとは別物である。「事務所のユーザーアカウントを作成する」フローに
 はこれを使う。
 - リクエスト（`ManagerCreate`）: `name`（str）、`email`（str、検証済みのメールアドレス）、`password`（str、6〜128 文字）、
@@ -279,7 +294,6 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
   デフォルトは `"editor"`）
 - レスポンス（`UserOut`）: 登録のレスポンスと同じ形 — `role` は `"manager"`、`company_id` は指定した事務所
 - エラー: `400`（メールアドレスは登録済み）、`404`（company_id が存在しない）
-- UI: 管理者の「事務所のユーザーを作成」画面
 
 ### `POST /profile/logout` 🔓
 現在のリフレッシュトークンを無効にする。
@@ -290,6 +304,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 ### `DELETE /profile/delete` 🔒 fan
 呼び出し元自身のアカウントを削除する。
 - レスポンス: `{"msg": "user <id> deleted successfully"}`
+- エラー: 他のメンバーか有効な招待がある事務所の最後のオーナーには `409` `last_owner`: 先に別のオーナーを指名する
 - UI: アカウント設定の「アカウントを削除」、確認の後
 
 ### `POST /management_companies/add` 🔒 admin
@@ -325,9 +340,107 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 ### `DELETE /management_companies/delete/{id}` 🔒 admin
 - レスポンス: `{"msg": "Management company deleted successfully"}`
 - エラー: `404`。事務所に公演、アイドル、グループ、マネージャーがある間は `409` `company_not_empty`。論理削除された
-  アイドルとグループ、キャンセルされた公演も数えるので、一度でもそれらがあった事務所は削除できない。事務所の無効化は
-  `plans/rbac-redesign_JP.md` のフェーズ 2 で入る
+  アイドルとグループ、キャンセルされた公演も数えるので、一度でもそれらがあった事務所は削除できない: 代わりに無効化する
 - UI: 管理者 — 事務所一覧
+
+### Company team
+
+オーナー自身の事務所（`plans/rbac-redesign_JP.md` フェーズ 3）。すべてのルートは 🔒 owner（`members.manage`）。
+管理者は `403` `no_company` になり、下の `/admin/companies/{id}` のルートを使う。メンバーへのすべての変更は、
+そのメンバーのセッションを終了させる（リフレッシュトークンを失効させる。次のリクエストはもう新しいロールを見る）。
+
+### `POST /companies/me/invitations` 🔒 owner
+事務所にロール付きで加わる招待をメールで送る。メールアドレスにアカウントがあるかどうかに関係なく応答は同じ（確認する
+のは受諾のとき）なので、登録済みのメールアドレスを探るのには使えない。メールは
+`{FRONTEND_BASE_URL}/invite/accept?token=…` にリンクし、招待は 7 日間有効。オーナーは別のオーナーを招待できる。
+- リクエスト（`InvitationCreate`）: `email`（検証済みのメールアドレス、小文字で保存）、`company_role`
+  （`"owner"|"editor"|"viewer"`）
+- レスポンス `201`（`InvitationRead`）: `id`、`company_id`、`email`、`company_role`、`invited_by`（uuid または
+  `null`）、`expires_at`、`is_expired`（bool）、`created_at`
+- エラー: `409` `invitation_pending`（このメールアドレスへの有効な招待がある: 再送する。期限切れのものは置き換える）
+- UI: チームページ —「メンバーを招待」フォーム
+
+### `GET /companies/me/invitations` 🔒 owner
+- レスポンス: `List[InvitationRead]`、新しい順: まだ受諾も取り消しもされていないすべての招待。期限切れのものも含む
+  （`is_expired: true`、「再送」を出す）
+- UI: チームページ — 保留中の招待
+
+### `POST /companies/me/invitations/{invitation_id}/resend` 🔒 owner
+招待を取り消し、同じメールアドレスに同じロールで新しい招待（新しいトークン、新しい 7 日間）を送る。新しい招待は新しい
+`id` を持つ。
+- レスポンス: `InvitationRead`
+- エラー: `404`（この事務所の保留中の招待ではない）
+
+### `DELETE /companies/me/invitations/{invitation_id}` 🔒 owner
+- レスポンス: `{"msg": "Invitation revoked"}`。リンクは使えなくなる
+- エラー: `404`（この事務所の保留中の招待ではない）
+
+### `GET /companies/me/members` 🔒 owner
+- レスポンス（`List[MemberRead]`）、古い順: `id`、`name`、`email`、`company_role`、`is_active`、`created_at`。
+  外されたメンバーは `is_active: false` で一覧に残る
+- UI: チームページ — メンバー一覧
+
+### `PATCH /companies/me/members/{user_id}` 🔒 owner
+- リクエスト（`MemberUpdate`）: `company_role`（`"owner"|"editor"|"viewer"`）
+- レスポンス: `MemberRead`
+- エラー: `404`（この事務所のメンバーではない）。`409` `last_owner`
+- UI: チームページ — ロールのドロップダウン
+
+### `DELETE /companies/me/members/{user_id}` 🔒 owner
+メンバーを外す: アカウントを無効化し（ログインできず、セッションは終了する）、事務所には残したまま無効として一覧に
+出す。メールアドレスは使われたまま。管理者は再び有効化できる。
+- レスポンス: `is_active: false` の `MemberRead`
+- エラー: `404`。`409` `last_owner`
+- UI: チームページ —「外す」、確認の後
+
+### Invitations
+
+🔓 公開: 招待メールのトークンが資格情報になる。IP ごとにレート制限あり。
+
+### `GET /invitations/preview?token=…` 🔓
+- レスポンス（`InvitationPreview`）: `company_name`、`email`、`company_role`、`expires_at`
+- エラー: `400` `invitation_invalid`（不明、期限切れ、取り消し済み、使用済みのトークン、または無効化された事務所:
+  すべて同じ答え）
+- UI: 招待の受諾ページ、読み込み時
+
+### `POST /invitations/accept` 🔓
+招待された人のアカウントを作る: 招待されたロールでその事務所に属する `manager`、認証済み（リンクがアドレスを証明した）。
+その後 `POST /account/login` でログインする。
+- リクエスト（`InvitationAccept`）: `token`、`name`（1〜100 文字）、`password`（6〜128 文字）
+- レスポンス `201`（`UserOut`）
+- エラー: `400` `invitation_invalid`。`409` `email_in_use`（そのメールアドレスのアカウントがある: 既存のアカウントは
+  変換しない）
+- UI: 招待の受諾ページ — 名前とパスワードのフォーム。その後ログインへ
+
+### Admin users
+
+🔒 admin（`platform.users`）。
+
+### `GET /admin/users` 🔒 admin
+- クエリ: `q`（名前またはメールアドレスの一部、大文字小文字を区別しない、100 文字以内）、`role`（`admin|manager|fan`）、
+  `company_id`、`page`（デフォルト 1）、`limit`（デフォルト 20、最大 100）
+- レスポンス（`AdminUsersPage`）: `page`、`limit`、`count`（一致した総数）、`data`（`List[UserOut]`、新しい順）
+- UI: 管理者 — ユーザーページ（検索ボックス、ロールと事務所のフィルター）
+
+### `PATCH /admin/users/{user_id}` 🔒 admin
+アカウントを変更する。省いた（または `null` の）フィールドはそのまま。どの変更でもユーザーのセッションは終了する。
+- リクエスト（`AdminUserUpdate`）: `is_active`（bool）、`company_role`（`"owner"|"editor"|"viewer"`、事務所に属する
+  マネージャーのみ）、`role`（`"admin"|"fan"`: ユーザーを事務所から外す。`company_role` と一緒には送れない）。
+  マネージャーのアカウントは招待からしか生まれない。少なくとも 1 つのフィールド
+- レスポンス: `UserOut`
+- エラー: `404`。`400` `cannot_change_self`（管理者が自分自身を降格または無効化する）、`400` `not_company_staff`。
+  `409` `last_owner`。`422`（フィールドがない、`role` と `company_role` を一緒に送った、それ以外の `role`）
+- UI: 管理者 — ユーザーページ（有効化／無効化、「オーナーにする」、昇格／降格）。フェーズ 2 のマイグレーション後は
+  どの事務所にもオーナーがいない: ここで事務所ごとに 1 人指名する
+
+### `POST /admin/companies/{company_id}/invitations` 🔒 admin
+新しい事務所が最初のオーナーを得る方法。任意の事務所に対する `POST /companies/me/invitations` と同じ。
+- エラー: `404`（その事務所がない）。`409` `company_inactive`。`409` `invitation_pending`
+
+### `GET /admin/companies/{company_id}/invitations` 🔒 admin
+### `POST /admin/companies/{company_id}/invitations/{invitation_id}/resend` 🔒 admin
+### `DELETE /admin/companies/{company_id}/invitations/{invitation_id}` 🔒 admin
+上の `/companies/me/invitations` のルートを、任意の事務所に対して。
 
 ---
 

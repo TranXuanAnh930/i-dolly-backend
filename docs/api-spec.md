@@ -40,6 +40,9 @@ company's resources (noted per-endpoint as "company-scoped").
 - 🔒 manager+ — a company or shared permission (`console.read`, `buyer.read`, `talent.manage`,
   `event.manage`, `lottery.draw`, `product.manage`, `order.fulfil`, `lookup.manage`): an `admin`, or
   a `manager` attached to a company (a manager without one gets `403` `no_company`)
+- 🔒 owner — `members.manage`: a manager whose `company_role` is `owner`. Admins pass the gate,
+  but the `/companies/me` routes act on the caller's own company, so an admin gets `403`
+  `no_company` there and uses `/admin/companies/{id}` instead
 - 🔒 admin — a `platform.*` permission: `admin` only
 
 **Error shape.** Every error body is `{"detail": ..., "code": "<snake_case>"}`.
@@ -61,8 +64,14 @@ company's resources (noted per-endpoint as "company-scoped").
 | `email_taken` | 400 | Register / create manager with an existing email |
 | `already_verified` | 409 | `GET /account/verify` on a verified account |
 | `forbidden` | 403 | Wrong role, or a manager acting outside their company |
-| `no_company` | 403 | 🔒 manager+ route called by a manager account that isn't attached to a company |
-| `company_inactive` | 403 | 🔒 manager+ route called by a manager of a deactivated company |
+| `no_company` | 403 | 🔒 manager+ route called by a manager account that isn't attached to a company, or a `/companies/me` route called by an admin |
+| `company_inactive` | 403 / 409 | 🔒 manager+ route called by a manager of a deactivated company (403); inviting to, or re-sending an invitation of, a deactivated company (409) |
+| `last_owner` | 409 | A change that would take away a company's last active owner while the company still has other active members or a live invitation, or while that owner stays on with another role (role change, removal, deactivation, promote/demote, `DELETE /profile/delete`) |
+| `invitation_invalid` | 400 | `/invitations/preview` or `/invitations/accept`: the token is unknown, expired, revoked or already used, or the company was deactivated |
+| `invitation_pending` | 409 | Inviting an email that already has a live invitation to the company: resend that one |
+| `email_in_use` | 409 | `POST /invitations/accept`: an account with the invited email exists already |
+| `cannot_change_self` | 400 | `PATCH /admin/users/{id}`: an admin demoting or deactivating themselves |
+| `not_company_staff` | 400 | `PATCH /admin/users/{id}`: a `company_role` for an account that isn't on a company |
 | `company_not_empty` | 409 | `DELETE /management_companies/delete/{id}`: the company still has concerts, idols, groups or managers |
 | `fan_only_purchase` | 403 | A manager or admin tried to buy, add to cart or enter a lottery |
 | `not_found` | 404 | The requested resource doesn't exist (or isn't the caller's) |
@@ -161,6 +170,8 @@ so a UI can be scaffolded before every endpoint is wired in.
 - Store + product detail — `GET /products/store-page`, `GET /products/{id}/detail` (§5)
 - Contact page — §8 `Inquiries` (instant FAQ answer, then the form)
 - Login / register / email verify / forgot-password / reset-password — §2
+- Accept an invitation — `/invite/accept?token=…`, the link in the invitation email (§2
+  `Invitations`)
 
 **Fan (logged in, any role):**
 - My profile — §2 `Profile`
@@ -183,11 +194,14 @@ so a UI can be scaffolded before every endpoint is wired in.
 - Orders to ship — `GET /order/manager-orders-page`, `PATCH /order/{order_id}/ship` (§6)
 - Manage products, album details, merch details, genre assignments — §5 (product image
   upload/replace, update, delete are company-scoped — see the 403 note under `Products`)
+- Team (owners only) — members and invitations, §2 `Company team`
 
 **Admin (site-wide):**
 - Manage management companies — §2 `Management Companies`
 - Manage categories, genres (delete), venues — §5, §4
-- Promote a user to admin — §2 `Profile` (`/make-admin`)
+- Users — search, deactivate, change a manager's company role, promote to admin / demote to fan
+  (§2 `Admin users`)
+- Invite a company's first owner, and manage any company's invitations — §2 `Admin users`
 - Manually issue / edit / delete tickets — §4 `Tickets` (a support/testing tool; normal tickets
   come from the lottery draw or direct-sale checkout)
 - Update an order's shipping status — §6 `Order` (`/update_shipping_status`)
@@ -271,14 +285,17 @@ Complete a password reset using the token from the emailed link.
   change are also rejected. `404` if the account no longer exists
 - UI: "Forgot password?" flow, step 2 (the link target). On `401`, offer to send a new link
 
-### `POST /profile/make-admin` 🔒 admin
+### `POST /profile/make-admin` 🔒 admin — deprecated
+Use `PATCH /admin/users/{id}` with `{"role": "admin"}`; this alias goes after one release.
 A promoted manager leaves their company (`company_id` becomes `null`): admins act on every company.
+The promoted user's sessions end.
 - Request (`MakeAdminRequest`): `user_id` (uuid)
 - Response: `{"msg": "user <id> promoted to admin successfully"}`
-- UI: admin user-management screen
+- Errors: `404`; `400` already an admin; `409` `last_owner`
 
-### `POST /profile/create-manager` 🔒 admin
-Creates a brand-new `role="manager"` account tied to a company in one call — distinct from
+### `POST /profile/create-manager` 🔒 admin — deprecated
+Managers now join through an invitation (`POST /admin/companies/{id}/invitations`, or an owner's
+`POST /companies/me/invitations`); this route goes after one release. Creates a brand-new `role="manager"` account tied to a company in one call — distinct from
 `/make-admin`, which only *promotes an existing user* and has no company concept. Use this for
 "create a company user account" flows.
 - Request (`ManagerCreate`): `name` (str), `email` (str, validated email), `password` (str,
@@ -287,7 +304,6 @@ Creates a brand-new `role="manager"` account tied to a company in one call — d
 - Response (`UserOut`): same shape as register's response — `role` is `"manager"`, `company_id`
   is the given company
 - Errors: `400` (email already registered), `404` (company_id doesn't exist)
-- UI: admin "create company user" screen
 
 ### `POST /profile/logout` 🔓
 Invalidates the current refresh token.
@@ -298,6 +314,8 @@ Invalidates the current refresh token.
 ### `DELETE /profile/delete` 🔒 fan
 Deletes the caller's own account.
 - Response: `{"msg": "user <id> deleted successfully"}`
+- Errors: `409` `last_owner` for a company's last owner while it has other members or a live
+  invitation: they name another owner first
 - UI: "Delete my account" in account settings, behind a confirmation
 
 ### `POST /management_companies/add` 🔒 admin
@@ -336,8 +354,113 @@ is reactivated. Public pages (idols, groups, events, store) are unchanged.
 - Response: `{"msg": "Management company deleted successfully"}`
 - Errors: `404`; `409` `company_not_empty` while the company has concerts, idols, groups or
   managers. Soft-deleted idols and groups and cancelled concerts count too, so a company that ever
-  had any can't be deleted; deactivating a company comes with phase 2 of `plans/rbac-redesign.md`
+  had any can't be deleted: deactivate it instead
 - UI: admin — company list
+
+### Company team
+
+An owner's own company (`plans/rbac-redesign.md` phase 3). Every route is 🔒 owner
+(`members.manage`); an admin gets `403` `no_company` and uses the `/admin/companies/{id}` routes
+below. Every change to a member ends that member's sessions (their refresh tokens are revoked; the
+next request already sees the new role).
+
+### `POST /companies/me/invitations` 🔒 owner
+Emails an invitation to join the company with a role. The answer is the same whether or not the
+email already has an account (accepting is what checks), so this can't be used to discover
+registered emails. The email links to `{FRONTEND_BASE_URL}/invite/accept?token=…`; the invitation
+lasts 7 days. An owner may invite another owner.
+- Request (`InvitationCreate`): `email` (validated email, stored lower-cased), `company_role`
+  (`"owner"|"editor"|"viewer"`)
+- Response `201` (`InvitationRead`): `id`, `company_id`, `email`, `company_role`, `invited_by`
+  (uuid or `null`), `expires_at`, `is_expired` (bool), `created_at`
+- Errors: `409` `invitation_pending` (a live invitation for this email exists: resend it; an
+  expired one is replaced)
+- UI: team page — "Invite member" form
+
+### `GET /companies/me/invitations` 🔒 owner
+- Response: `List[InvitationRead]`, newest first: every invitation not yet accepted or revoked,
+  expired ones included (`is_expired: true`, offer "Resend")
+- UI: team page — pending invitations
+
+### `POST /companies/me/invitations/{invitation_id}/resend` 🔒 owner
+Revokes the invitation and emails a new one (new token, new 7 days) to the same email with the same
+role. The new invitation has a new `id`.
+- Response: `InvitationRead`
+- Errors: `404` (not a pending invitation of this company)
+
+### `DELETE /companies/me/invitations/{invitation_id}` 🔒 owner
+- Response: `{"msg": "Invitation revoked"}`; the link stops working
+- Errors: `404` (not a pending invitation of this company)
+
+### `GET /companies/me/members` 🔒 owner
+- Response (`List[MemberRead]`), oldest first: `id`, `name`, `email`, `company_role`, `is_active`,
+  `created_at`. Removed members stay listed with `is_active: false`
+- UI: team page — member list
+
+### `PATCH /companies/me/members/{user_id}` 🔒 owner
+- Request (`MemberUpdate`): `company_role` (`"owner"|"editor"|"viewer"`)
+- Response: `MemberRead`
+- Errors: `404` (not a member of this company); `409` `last_owner`
+- UI: team page — role dropdown
+
+### `DELETE /companies/me/members/{user_id}` 🔒 owner
+Removes a member: deactivates the account (it can't log in, its sessions end) and keeps it on the
+company, listed as inactive. Its email stays taken; an admin can reactivate it.
+- Response: `MemberRead` with `is_active: false`
+- Errors: `404`; `409` `last_owner`
+- UI: team page — "Remove", behind a confirmation
+
+### Invitations
+
+🔓 public: the token from the invitation email is the credential. Rate-limited per IP.
+
+### `GET /invitations/preview?token=…` 🔓
+- Response (`InvitationPreview`): `company_name`, `email`, `company_role`, `expires_at`
+- Errors: `400` `invitation_invalid` (unknown, expired, revoked or used token, or a deactivated
+  company: one answer for all)
+- UI: accept-invitation page, on load
+
+### `POST /invitations/accept` 🔓
+Creates the invitee's account: a `manager` on the company with the invited role, already verified
+(the link proved the address). The invitee then logs in with `POST /account/login`.
+- Request (`InvitationAccept`): `token`, `name` (1–100 chars), `password` (6–128 chars)
+- Response `201` (`UserOut`)
+- Errors: `400` `invitation_invalid`; `409` `email_in_use` (an account with that email exists:
+  existing accounts aren't converted)
+- UI: accept-invitation page — name and password form; then go to login
+
+### Admin users
+
+🔒 admin (`platform.users`).
+
+### `GET /admin/users` 🔒 admin
+- Query: `q` (part of the name or email, any case, ≤100 chars), `role` (`admin|manager|fan`),
+  `company_id`, `page` (default 1), `limit` (default 20, max 100)
+- Response (`AdminUsersPage`): `page`, `limit`, `count` (total matching), `data` (`List[UserOut]`,
+  newest first)
+- UI: admin — users page (search box, role and company filters)
+
+### `PATCH /admin/users/{user_id}` 🔒 admin
+Changes an account. Fields left out (or `null`) stay as they are. Any change ends the user's
+sessions.
+- Request (`AdminUserUpdate`): `is_active` (bool), `company_role` (`"owner"|"editor"|"viewer"`,
+  managers on a company only), `role` (`"admin"|"fan"`: takes the user off their company; can't be
+  sent with `company_role`). A manager account only comes from an invitation. At least one field
+- Response: `UserOut`
+- Errors: `404`; `400` `cannot_change_self` (an admin demoting or deactivating themselves), `400`
+  `not_company_staff`; `409` `last_owner`; `422` (no field, `role` with `company_role`, or another
+  `role`)
+- UI: admin — users page (activate/deactivate, "Make owner", promote/demote). After phase 2's
+  migration no company has an owner: name one per company here
+
+### `POST /admin/companies/{company_id}/invitations` 🔒 admin
+How a new company gets its first owner. Same as `POST /companies/me/invitations`, for any company.
+- Errors: `404` (no such company); `409` `company_inactive`; `409` `invitation_pending`
+
+### `GET /admin/companies/{company_id}/invitations` 🔒 admin
+### `POST /admin/companies/{company_id}/invitations/{invitation_id}/resend` 🔒 admin
+### `DELETE /admin/companies/{company_id}/invitations/{invitation_id}` 🔒 admin
+The `/companies/me/invitations` routes above, for any company.
 
 ---
 

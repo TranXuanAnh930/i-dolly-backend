@@ -40,7 +40,8 @@
 
 4 つのクラスターがあり、そのうち 3 つが新規:
 
-1. **Identity**（既存の `users` テーブルを拡張）— ロールベースのアクセス制御: `admin`、`manager`、`fan`。
+1. **Identity**（既存の `users` テーブルを拡張）— ロールベースのアクセス制御: `admin`、`manager`、`fan`。マネージャーの
+   事務所のロール（`owner` / `editor` / `viewer`、§3.1）と `company_invitations`（§3.23）。
 2. **Talent**（新規）— `management_companies`、`groups`、`idols`、`idol_colors` ルックアップ（各アイドルの
    シグネチャー／メンバーカラー）、`positions` ルックアップ + `idol_positions` 結合テーブル（アイドルは複数の
    ポジションを持てる。例:「メインボーカル兼リードダンサー」— このリストは増え続けるので、固定の enum ではなく
@@ -71,12 +72,25 @@ erDiagram
         string email
         user_role_enum role
         uuid company_id FK "nullable, set for role=manager"
+        company_role_enum company_role "nullable, set with company_id"
     }
 
     MANAGEMENT_COMPANIES ||--o{ GROUPS : owns
     MANAGEMENT_COMPANIES ||--o{ IDOLS : owns
     MANAGEMENT_COMPANIES ||--o{ CONCERTS : organizes
     MANAGEMENT_COMPANIES ||--o{ USERS : employs
+    MANAGEMENT_COMPANIES ||--o{ COMPANY_INVITATIONS : "invites (§3.23)"
+    USERS |o--o{ COMPANY_INVITATIONS : "sends (nullable)"
+    COMPANY_INVITATIONS {
+        uuid id PK
+        uuid company_id FK
+        string email "lower-cased"
+        company_role_enum company_role
+        string token_hash "SHA-256, unique"
+        timestamptz expires_at
+        timestamptz accepted_at "nullable"
+        timestamptz revoked_at "nullable"
+    }
 
     GROUPS ||--o{ IDOLS : "has members (optional)"
     GROUPS {
@@ -754,6 +768,22 @@ create_notification()` が加わった。これは別個の書き込みとして
 
 マイグレーション: `a1c5e7f9b3d2`（列）、`b3d7f1a5c9e4`（注文明細の外部キー）、`c5e9a3b7d1f6`（カテゴリの外部キー）。
 
+### 3.23 `company_invitations`（新規、`plans/rbac-redesign_JP.md` §3.7）
+
+事務所にロール付きで加わるためのメールの招待。受諾すると招待された人の `manager` アカウントが作られる。`id`、
+`company_id`（`ON DELETE CASCADE`: 招待は事務所なしでは意味がない）、`email`（小文字）、`company_role`、`token_hash`
+（メールで送るトークンの SHA-256、一意。`refresh_tokens.token_hash` と同じやり方で、トークンそのものは保存しない）、
+`invited_by`（FK `users`、`ON DELETE SET NULL`）、`expires_at`（送信の 7 日後）、`accepted_at`、`revoked_at`、
+`created_at`。
+
+- `ck_company_invitations_one_outcome`: `accepted_at` / `revoked_at` のうち設定されるのは多くとも 1 つ。
+- `uq_company_invitations_pending`: どちらも設定されていない行に対する `(company_id, email)` の部分一意インデックス。
+  1 人が 1 つの事務所に持てる保留中の招待は多くとも 1 つ。期限切れの招待も取り消されるまで枠を占めるが、同じメール
+  アドレスをもう一度招待すると取り消される。再送は古い行を取り消して新しい行を挿入する。
+
+受諾は招待の行をロックし（`FOR UPDATE`）、トークンが 1 回だけ使えるようにしてから、最後のオーナーの規則もロックする
+事務所の行をロックする。招待と再送も同じ順序でロックする（`project_status_JP.md` §4 項目 76）。マイグレーション: `0f0df8bcf162`。
+
 ## 4. ロールベースのアクセス制御
 
 | 操作 | admin | manager | fan |
@@ -762,7 +792,7 @@ create_notification()` が加わった。これは別個の書き込みとして
 | 他の事務所のアイドル／グループの CRUD | ✅ | ❌ | ❌ |
 | 公演／券種／抽選 + 一般販売キャンペーンの CRUD（自分の事務所） | ✅ | ✅ | ❌ |
 | アルバム／シングル／EP／グッズの CRUD（自分の事務所のアイドル／グループ） | ✅ | ✅ | ❌ |
-| ユーザーの管理／ロールの割り当て | ✅ | ❌ | ❌ |
+| ユーザーの管理／ロールの割り当て | ✅ | ✅ オーナーのみ: 自分の事務所のメンバーと招待 | ❌ |
 | `categories` の管理（name、is_resale_capped） | ✅ | ❌ | ❌ |
 | アイドル／グループ／公演／アルバム／グッズの一覧の閲覧 | ✅ | ✅ | ✅ |
 | アルバム／シングル／EP／グッズの購入（カート → 購入手続き） | ❌ | ❌ | ✅ |

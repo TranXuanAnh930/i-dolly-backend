@@ -15,6 +15,20 @@ Dates are the release commit dates (JST). Bug numbers refer to `docs/bugs.md`.
 
 ## Unreleased
 
+- **Added — invitations and company teams.** An owner invites people to their company by email
+  with a role (`/companies/me/invitations`, 7-day single-use links to `/invite/accept`), and lists,
+  re-roles and removes members (`/companies/me/members`). The invitee previews and accepts the
+  invitation (`/invitations/preview`, `/invitations/accept`, public, IP-limited), which creates a
+  verified manager account. The invite response doesn't reveal whether an email is registered.
+- **Added — admin user management.** `GET /admin/users` (search, filters, pages) and `PATCH
+  /admin/users/{id}` (activate/deactivate, company role, promote to admin / demote to fan); admins
+  invite a company's first owner with `/admin/companies/{id}/invitations`.
+- **Changed — a company with people in it keeps an owner.** Removing, demoting, deactivating,
+  promoting or deleting a company's last active owner is refused with 409 `last_owner` while it has
+  other active members or a live invitation; this includes `DELETE /profile/delete` and
+  `make-admin`. Any account change now ends that user's sessions.
+- **Deprecated — `POST /profile/make-admin` and `POST /profile/create-manager`.** Use `PATCH
+  /admin/users/{id}` and invitations; both go after one release. Migration `0f0df8bcf162`.
 - **Added — company roles.** A manager is now an `owner`, `editor` or `viewer` of their company
   (`users.company_role`, shown in `/profile/me`). A viewer reads the console and sales numbers but
   never a buyer, and changes nothing. Every existing manager becomes an editor (the same access as
