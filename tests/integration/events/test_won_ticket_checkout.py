@@ -333,3 +333,24 @@ def test_a_second_late_capture_does_not_release_the_seat_again(scenario):
     assert result is None
     capture.assert_not_called()
     assert reload(TicketType, ticket_type.id).sold_quantity == 0
+
+
+def test_a_declined_paypal_capture_keeps_the_won_ticket_payable(scenario, no_email_dispatch):
+    from app.services.marketplace.payment_service import PaymentService
+
+    fan = scenario.fan()
+    ticket_type = scenario.ticket_type(sold_quantity=1)
+    ticket = scenario.won_ticket(fan.id, ticket_type.id)
+    pg_order_id = f"PAYPAL-{uuid.uuid4()}"
+    start_paypal_payment(fan.id, ticket.id, pg_order_id)
+    declined = {"status": "COMPLETED", "purchase_units": [{"payments": {"captures": [{"id": "CAPTURE-D", "status": "DECLINED"}]}}]}
+
+    with patch(f"{PAYMENT_SERVICE}.capture_order", return_value=declined), db_session() as db:
+        result = PaymentService.finalize_paypal_payment(db, pg_order_id)
+
+    assert result.status.value == "failed"
+    # Unlike a direct-sale ticket, a win isn't cancelled: the seat stays the winner's until the deadline.
+    assert reload(Ticket, ticket.id).status == TicketStatus.pending_payment
+    assert reload(TicketType, ticket_type.id).sold_quantity == 1
+    assert pay(fan.id, ticket.id).status == TicketStatus.paid
+    assert sorted(p.status.value for p in payments_for(ticket.id)) == ["failed", "success"]

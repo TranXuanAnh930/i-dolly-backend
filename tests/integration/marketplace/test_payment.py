@@ -143,6 +143,49 @@ def test_status_order_not_found(factory):
     response = client.get(f"/payment/status/order/{FAKE_ID}", headers=factory.token(fan))
     assert response.status_code == 404
 
+
+def checkout_with_mock_gateway(seed, fan, product, succeed=True):
+    """A real cart → /order/checkout through the mock gateway; returns the order's id."""
+    headers = seed.headers(fan)
+    added = client.post("/cart/add_cart", json={"product_id": str(product.id), "quantity": 2}, headers=headers)
+    assert added.status_code == 200, added.json()
+    res = client.post("/order/checkout", headers=headers, json={
+        "amount": with_tax(product.price * 2), "shipping_address_id": str(seed.address(fan.id).id),
+        "gateway": "mock", "simulate_succ": succeed, "idempotency_key": str(uuid.uuid4()),
+    })
+    assert res.status_code == 200, res.json()
+    return res.json()["id"]
+
+
+def test_status_order_found_for_its_buyer(seed):
+    fan, product = seed.user("fan"), seed.product(seed.category().id, price=1000.0)
+    order_id = checkout_with_mock_gateway(seed, fan, product)
+
+    response = client.get(f"/payment/status/order/{order_id}", headers=seed.headers(fan))
+
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["order_id"], body["ticket_id"], body["user_id"]) == (order_id, None, str(fan.id))
+    assert (body["status"], body["is_paid"], body["payment_gateway"]) == ("success", True, "mock")
+    assert body["amount"] == with_tax(product.price * 2)
+
+
+def test_status_order_reports_a_declined_payment(seed):
+    fan, product = seed.user("fan"), seed.product(seed.category().id, price=1000.0)
+    order_id = checkout_with_mock_gateway(seed, fan, product, succeed=False)
+
+    body = client.get(f"/payment/status/order/{order_id}", headers=seed.headers(fan)).json()
+    assert (body["status"], body["is_paid"]) == ("failed", False)
+
+
+def test_status_order_is_hidden_from_another_fan(seed):
+    fan, product = seed.user("fan"), seed.product(seed.category().id, price=1000.0)
+    order_id = checkout_with_mock_gateway(seed, fan, product)
+
+    # Not 403: another fan can't even learn that the order exists.
+    response = client.get(f"/payment/status/order/{order_id}", headers=seed.headers(seed.user("fan")))
+    assert response.status_code == 404
+
 # ───────────────────────────────────────────────────────────────
 # GET /payment/status/ticket/{ticket_id}
 # ───────────────────────────────────────────────────────────────
