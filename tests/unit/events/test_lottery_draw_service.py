@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from app.db.models.events import Concert, LotteryCampaign, LotteryEntry, LotteryPreference, TicketType
-from app.db.models.shared import DomainEvent
+from app.db.models.shared import AuditEvent, DomainEvent
 from app.exception.common import BadRequestError, ForbiddenError, NotFoundError
 
 # ─────────────────────────────────────────────────────────────
@@ -37,8 +37,8 @@ def make_mock_user(role="fan", company_id=None, id=None):
     return user
 
 def business_adds(db):
-    """db.add calls other than analytics outbox events (counted separately, in the outbox tests)."""
-    return [c for c in db.add.call_args_list if not isinstance(c.args[0], DomainEvent)]
+    """db.add calls other than analytics outbox and audit events (counted separately)."""
+    return [c for c in db.add.call_args_list if not isinstance(c.args[0], (DomainEvent, AuditEvent))]
 
 
 

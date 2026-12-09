@@ -79,7 +79,7 @@ class TestUpdateShippingStatus:
         db = _db_returning(row)
 
         with pytest.raises(BadRequestError) as exc_info:
-            OrderService.update_shipping_status(db, new_status, row.order_id)
+            OrderService.update_shipping_status(db, new_status, row.order_id, _admin())
 
         assert exc_info.value.code == "order_not_paid"
         assert row.status == SchemaShippingStatus.pending
@@ -93,7 +93,7 @@ class TestUpdateShippingStatus:
         row.orderid.status = OrderStatus.pending
         db = _db_returning(row)
 
-        OrderService.update_shipping_status(db, SchemaShippingStatus.cancelled, row.order_id)
+        OrderService.update_shipping_status(db, SchemaShippingStatus.cancelled, row.order_id, _admin())
 
         assert row.status == SchemaShippingStatus.cancelled
         db.commit.assert_called_once()
@@ -106,7 +106,7 @@ class TestUpdateShippingStatus:
         row.orderid.status = OrderStatus.confirmed
         db = _db_returning(row)
 
-        OrderService.update_shipping_status(db, SchemaShippingStatus.delivered, row.order_id)
+        OrderService.update_shipping_status(db, SchemaShippingStatus.delivered, row.order_id, _admin())
 
         assert row.status == SchemaShippingStatus.delivered
         db.commit.assert_called_once()

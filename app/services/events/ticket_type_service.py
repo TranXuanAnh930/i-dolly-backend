@@ -10,6 +10,8 @@ from app.exception.db_triggers import commit_or_raise
 from app.schema.events import TicketTypeCreate, TicketTypeUpdate
 from app.schema.events.concert import ConcertStatus
 from app.schema.identity import UserRole
+from app.schema.shared import AuditAction, AuditTarget
+from app.services.shared import audit
 
 # While the parent concert is in one of these statuses, a ticket type's capacity can't change
 # (same rule as concert_service).
@@ -61,6 +63,10 @@ class TicketTypeService:
             # the DB value is a Decimal and the input is a float.
             if current_user.role == UserRole.manager and round(float(db_tt.price), 2) != round(data.price, 2):
                 raise ForbiddenError("Managers cannot change ticket price after creation — ask an admin")
+            changes = audit.diff({"price": round(float(db_tt.price), 2)}, {"price": round(data.price, 2)})
+            if changes:
+                audit.record(db, current_user, AuditAction.ticket_type_price_changed, AuditTarget.ticket_type, db_tt.id,
+                             company_id=concert.company_id, changes=changes)
             db_tt.price = data.price
         commit_or_raise(db)
         db.refresh(db_tt)

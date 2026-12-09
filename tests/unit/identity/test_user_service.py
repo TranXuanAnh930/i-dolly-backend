@@ -91,7 +91,7 @@ class TestUserService:
         mock_user = make_mock_user(role="fan")
         db.get.return_value = mock_user
 
-        result = UserService.promote_admin(db, DEFAULT_ID)
+        result = UserService.promote_admin(db, DEFAULT_ID, MagicMock())
         assert result is True
         # role is the actual source of truth for require_admin — is_admin is still
         # set too, since it isn't dropped yet, but role is what grants access.
@@ -105,7 +105,7 @@ class TestUserService:
         mock_user = make_mock_user(role="admin")
         db.get.return_value = mock_user
 
-        result = UserService.promote_admin(db, DEFAULT_ID)
+        result = UserService.promote_admin(db, DEFAULT_ID, MagicMock())
         assert result is False
 
     def test_promote_admin_user_not_found(self):
@@ -114,7 +114,7 @@ class TestUserService:
         db = MagicMock()
         db.get.return_value = None
 
-        result = UserService.promote_admin(db, MISSING_ID)
+        result = UserService.promote_admin(db, MISSING_ID, MagicMock())
         assert result is None
 
     def test_create_manager_success(self):
@@ -126,9 +126,11 @@ class TestUserService:
         db.get.return_value = MagicMock()  # company exists
         data = ManagerCreate(name="Manager", email="manager@example.com", password="pass123", company_id=DEFAULT_ID)
 
-        result = UserService.create_manager_user(db, data)
+        result = UserService.create_manager_user(db, data, MagicMock())
         assert result.role == "manager"
-        db.add.assert_called_once()
+        user, event = (c.args[0] for c in db.add.call_args_list)
+        assert user is result
+        assert (event.action, event.target_id, event.company_id) == ("user.created", result.id, DEFAULT_ID)
         db.commit.assert_called_once()
 
     def test_create_manager_email_taken(self):
@@ -141,7 +143,7 @@ class TestUserService:
         data = ManagerCreate(name="Manager", email="manager@example.com", password="pass123", company_id=DEFAULT_ID)
 
         with pytest.raises(BadRequestError):
-            UserService.create_manager_user(db, data)
+            UserService.create_manager_user(db, data, MagicMock())
 
     def test_create_manager_company_not_found(self):
         from app.exception.common import NotFoundError
@@ -154,7 +156,7 @@ class TestUserService:
         data = ManagerCreate(name="Manager", email="manager@example.com", password="pass123", company_id=MISSING_ID)
 
         with pytest.raises(NotFoundError):
-            UserService.create_manager_user(db, data)
+            UserService.create_manager_user(db, data, MagicMock())
 
     def test_revoke_token_success(self):
         from app.services.identity.user_service import UserService

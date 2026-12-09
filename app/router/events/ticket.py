@@ -74,7 +74,7 @@ def checkout_won_lottery_ticket(ticket_id: uuid.UUID, data: WonTicketCheckoutCre
 @router.post("/add", response_model=TicketRead)
 def add_new_ticket(data: TicketCreate, current_user: Users = Depends(require(Permission.platform_tickets)), db: Session = Depends(get_db)) -> Ticket:
     try:
-        return TicketService.add_ticket(db, data)
+        return TicketService.add_ticket(db, data, current_user)
     except TriggerViolationError as e:
         raise HTTPException(status_code=e.status_code, detail=str(e)) from e
     except ServiceError as e:
@@ -110,7 +110,7 @@ def get_ticket_by_id(id: uuid.UUID, current_user: Users = Depends(get_current_us
 @router.put("/update/{id}", response_model=TicketRead)
 def update_existing_ticket(id: uuid.UUID, data: TicketUpdate, current_user: Users = Depends(require(Permission.platform_tickets)), db: Session = Depends(get_db)) -> Ticket:
     try:
-        return TicketService.update_ticket(db, id, data)
+        return TicketService.update_ticket(db, id, data, current_user)
     except ServiceError as e:
         raise HTTPException(status_code=e.status_code, detail=str(e)) from e
 
@@ -118,7 +118,7 @@ def update_existing_ticket(id: uuid.UUID, data: TicketUpdate, current_user: User
 @router.delete("/delete/{id}", response_model=MessageResponse)
 def delete_existing_ticket(id: uuid.UUID, current_user: Users = Depends(require(Permission.platform_tickets)), db: Session = Depends(get_db)) -> MessageResponse:
     try:
-        TicketService.delete_ticket(db, id)
+        TicketService.delete_ticket(db, id, current_user)
     except ServiceError as e:
         raise HTTPException(status_code=e.status_code, detail=str(e)) from e
     return MessageResponse(msg="Ticket deleted successfully")
