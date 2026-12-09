@@ -5,8 +5,8 @@ Raise from a service; catch ServiceError once in the router:
     except ServiceError as e:
         raise HTTPException(status_code=e.status_code, detail=str(e)) from e
 
-The `from e` matters: app/exception/handlers.py reads `code` off the cause and adds it to the
-response body as {"detail": ..., "code": ...}.
+The `from e` matters: app/exception/handlers.py reads `code` (and a ForbiddenError's `permission`)
+off the cause and adds it to the response body as {"detail": ..., "code": ...}.
 """
 
 
@@ -35,9 +35,14 @@ class NotFoundError(ServiceError):
 
 
 class ForbiddenError(ServiceError):
-    """The caller isn't allowed to do this, e.g. wrong company or role (403)."""
+    """The caller isn't allowed to do this, e.g. wrong company or role (403). `permission`, when
+    given, is the one the caller would need; the response body carries it."""
     status_code = 403
     code = "forbidden"
+
+    def __init__(self, message: str = "", *, code: str | None = None, permission: str | None = None) -> None:
+        super().__init__(message, code=code)
+        self.permission = permission
 
 
 class BadRequestError(ServiceError):

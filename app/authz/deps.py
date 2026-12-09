@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from functools import cache
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends
 
 from app.authz.permissions import Permission, PermissionKind
 from app.authz.principal import Principal
@@ -28,14 +28,17 @@ def require(permission: Permission) -> Callable[..., Users]:
         if principal.has(permission):
             return current_user
         if permission.kind == PermissionKind.platform:
-            raise HTTPException(status_code=403, detail="Admin access required")
+            raise ApiHTTPException(status_code=403, detail="Admin access required", code="forbidden",
+                                   permission=permission.value)
         if principal.role == UserRole.manager and principal.company_id is None:
             raise ApiHTTPException(status_code=403, detail="This manager account is not attached to a company", code="no_company")
         if principal.role == UserRole.manager and not principal.company_active:
             raise ApiHTTPException(status_code=403, detail="This manager's company is deactivated", code="company_inactive")
         if principal.role == UserRole.fan:
-            raise HTTPException(status_code=403, detail="Manager or admin access required")
-        raise HTTPException(status_code=403, detail=f"Missing permission: {permission.value}")
+            raise ApiHTTPException(status_code=403, detail="Manager or admin access required", code="forbidden",
+                                   permission=permission.value)
+        raise ApiHTTPException(status_code=403, detail=f"Missing permission: {permission.value}", code="forbidden",
+                               permission=permission.value)
 
     dependency.__name__ = f"require_{permission.name}"
     dependency.authz_permission = permission

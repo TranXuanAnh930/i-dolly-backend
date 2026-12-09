@@ -24,11 +24,12 @@ def authorize(actor: Actor, permission: Permission, company_id: CompanyRef, mess
     if principal.is_admin:
         return
     if not principal.has(permission):
-        raise ForbiddenError(message or f"Missing permission: {permission.value}")
+        raise ForbiddenError(message or f"Missing permission: {permission.value}", permission=permission.value)
     if callable(company_id):
         company_id = company_id()
     if company_id is None or company_id != principal.company_id:
-        raise ForbiddenError(message or f"You can't do this for another company's resources ({permission.value})")
+        raise ForbiddenError(message or f"You can't do this for another company's resources ({permission.value})",
+                             permission=permission.value)
 
 
 def authorize_shared(actor: Actor, permission: Permission, message: str | None = None) -> None:
@@ -36,7 +37,7 @@ def authorize_shared(actor: Actor, permission: Permission, message: str | None =
     if permission.kind != PermissionKind.shared:
         raise ValueError(f"{permission.value} is not a shared permission")
     if not as_principal(actor).has(permission):
-        raise ForbiddenError(message or f"Missing permission: {permission.value}")
+        raise ForbiddenError(message or f"Missing permission: {permission.value}", permission=permission.value)
 
 
 def is_allowed(actor: Actor, permission: Permission, company_id: CompanyRef) -> bool:
