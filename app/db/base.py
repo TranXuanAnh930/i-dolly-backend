@@ -1,7 +1,7 @@
 from app.db.base_class import Base
 
 from app.db.models.marketplace import Cart, Product, Category, Order, OrderItem, Payment, ShippingAddress, ShippingStatus
-from app.db.models.identity import Users, RefreshToken
+from app.db.models.identity import Users, RefreshToken, CompanyInvitation
 from app.db.models.talent import ManagementCompany, IdolColor, Position, IdolPosition, Group, Idol
 
 # Import every model so SQLAlchemy can resolve string relationship targets in standalone scripts
