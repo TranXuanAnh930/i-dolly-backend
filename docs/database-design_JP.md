@@ -237,6 +237,12 @@ FK の関係を持つものがないので、ここでは描いていない。�
 `company_id` は `role = 'manager'` のときにだけ設定される — その組み合わせはサービス層（`user_service`）で強制する。
 コードベースがすでに `user_id` のスコープを DB 制約ではなくサービス関数で強制しているのと同じやり方である。
 
+**事務所のロール**（`project_status_JP.md` §4 項目 75）: `company_role company_role_enum NULL`（`owner` / `editor` /
+`viewer`、マネージャーが自分の事務所で何ができるか、`plans/rbac-redesign_JP.md` §3.4）。2 つの `CHECK` 制約が事務所と
+ロールを一緒に保ち、上で述べたサービス層での組み合わせの強制を置き換える: `ck_users_company_and_role_together`
+（`(company_id IS NULL) = (company_role IS NULL)`）と `ck_users_company_role_managers_only`（`company_role IS NULL OR
+role = 'manager'`）。`company_id` は `ON DELETE RESTRICT`: マネージャーのいる事務所は削除できない。
+
 **マイグレーションの進め方**（`project_status_JP.md` §4 の項目 3 と一致 — これの *前に* `base.py` の欠けている
 インポートを修正する）: 新しいマイグレーションで `role` を追加し、`is_admin = true` なら `role = 'admin'`、それ以外は
 `'fan'` でバックフィルし、どのコードも参照しなくなったら **別の後続のマイグレーション** で `is_admin` を削除する。
@@ -246,7 +252,9 @@ FK の関係を持つものがないので、ここでは描いていない。�
 ### 3.2 `management_companies`（新規）
 
 マネジメント／エンターテインメントの事務所 — `manager` アカウントのテナント境界。`id`、`name`、`description`、
-`contact_email`、`created_at`。
+`contact_email`、`is_active`、`created_at`。`is_active = false`（管理者が無効化）は、事務所のマネージャーをスタッフ用の
+すべてのルートで拒否する。公開のページはそのまま。削除には空の事務所が必要: `users.company_id` と `concerts.company_id`
+は `ON DELETE RESTRICT` で、サービスが先に 409 `company_not_empty` を返す。
 
 ### 3.3 `groups`（新規）
 

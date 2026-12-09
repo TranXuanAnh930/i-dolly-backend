@@ -198,7 +198,8 @@ FastAPI は `async def` のハンドラーをイベントループ上で直接�
   拒否する）、`request.state.user` を設定する（レートリミッターの `user_key` が読む）。
 - **認可: `app/authz`**（`plans/rbac-redesign_JP.md` §3.5）。`Permission` は事務所／共有／プラットフォームの印の付いた
   enum。`roles.py` が事務所のロールを権限に対応させる（管理者はすべて持つ）。`Principal.from_user(user)` が誰が操作して
-  いて何を持つかを表す。テナントごとの Postgres スキーマや行レベルセキュリティではなく、共有スキーマ + `company_id`
+  いて何を持つかを表す: マネージャーの権限は保存された `company_role` から来て、無効化された事務所やアカウントでは
+  何も持たない（`get_current_user` は同じクエリで事務所も読み込む）。テナントごとの Postgres スキーマや行レベルセキュリティではなく、共有スキーマ + `company_id`
   カラム + サービス層での確認。
   - **新しいスタッフ用のルート**は 1 つの権限を宣言する: `current_user: Users = Depends(require(Permission.X))`
     （`app/authz/deps.py`）。入口は「どこかの事務所で X を持つか」だけを問う。その後、ルートを

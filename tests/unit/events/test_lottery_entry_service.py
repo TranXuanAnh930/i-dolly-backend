@@ -31,18 +31,21 @@ def make_mock_fan(id=DEFAULT_ID):
     fan = MagicMock()
     fan.id = id
     fan.role = "fan"
+    fan.company_role = "editor" if fan.role == "manager" else None  # set with company_id
     fan.company_id = None
     return fan
 
 def make_mock_manager(company_id=DEFAULT_ID):
     manager = MagicMock()
     manager.role = "manager"
+    manager.company_role = "editor" if manager.role == "manager" else None  # set with company_id
     manager.company_id = company_id
     return manager
 
 def make_mock_admin():
     admin = MagicMock()
     admin.role = "admin"
+    admin.company_role = "editor" if admin.role == "manager" else None  # set with company_id
     admin.company_id = None
     return admin
 

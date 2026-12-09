@@ -15,6 +15,16 @@ Dates are the release commit dates (JST). Bug numbers refer to `docs/bugs.md`.
 
 ## Unreleased
 
+- **Added — company roles.** A manager is now an `owner`, `editor` or `viewer` of their company
+  (`users.company_role`, shown in `/profile/me`). A viewer reads the console and sales numbers but
+  never a buyer, and changes nothing. Every existing manager becomes an editor (the same access as
+  before); `POST /profile/create-manager` takes an optional `company_role`, default `editor`.
+- **Added — company deactivation.** `PATCH /management_companies/deactivate/{id}` and `/activate/{id}`
+  (admin). A deactivated company's managers get 403 `company_inactive` on every staff route; public
+  pages are unchanged. `ManagementCompanyRead` gains `is_active`.
+- **Changed — the database refuses deleting a company that has managers or concerts** (`ON DELETE
+  RESTRICT`), and refuses a company without a role, or a role on anyone but a manager (two `CHECK`
+  constraints). Migrations `33f46beaa058` to `cabcc08c0e0e`.
 - **Changed — one authorization module (`app/authz`).** Every staff route declares the permission
   it needs and services check the company in one place; no behaviour changes for any caller except
   the next item. A test fails when a route that needs a logged-in user has no permission.

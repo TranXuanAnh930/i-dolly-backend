@@ -41,6 +41,18 @@ class ManagementCompanyService:
         return db_company
 
     @staticmethod
+    def set_company_active(db: Session, id: uuid.UUID, is_active: bool) -> ManagementCompany:
+        """Deactivate or reactivate a company. A deactivated company's managers are refused on
+        every staff route; its public pages stay as they are."""
+        db_company = db.get(ManagementCompany, id)
+        if not db_company:
+            raise NotFoundError("Management company not found")
+        db_company.is_active = is_active
+        db.commit()
+        db.refresh(db_company)
+        return db_company
+
+    @staticmethod
     def delete_company(db: Session, id: uuid.UUID) -> bool:
         # The row lock makes the check and the delete atomic: adding a manager, concert, idol or
         # group references the company, which waits for this lock (and fails once it's deleted).

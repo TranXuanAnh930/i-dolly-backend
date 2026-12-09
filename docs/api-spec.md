@@ -62,6 +62,7 @@ company's resources (noted per-endpoint as "company-scoped").
 | `already_verified` | 409 | `GET /account/verify` on a verified account |
 | `forbidden` | 403 | Wrong role, or a manager acting outside their company |
 | `no_company` | 403 | 🔒 manager+ route called by a manager account that isn't attached to a company |
+| `company_inactive` | 403 | 🔒 manager+ route called by a manager of a deactivated company |
 | `company_not_empty` | 409 | `DELETE /management_companies/delete/{id}`: the company still has concerts, idols, groups or managers |
 | `fan_only_purchase` | 403 | A manager or admin tried to buy, add to cart or enter a lottery |
 | `not_found` | 404 | The requested resource doesn't exist (or isn't the caller's) |
@@ -238,8 +239,11 @@ Confirm an email via the token from the verification link.
 - UI: the landing page a verification-email link opens
 
 ### `GET /profile/me` 🔒 fan
-- Response (`UserOut`): same shape as register's response — `role`/`company_id` now included, so
-  the frontend can read `currentUser.role`/`currentUser.company_id` directly
+- Response (`UserOut`): same shape as register's response — `role`/`company_id`/`company_role`
+  included, so the frontend can read `currentUser.role`/`currentUser.company_id` directly.
+  `company_role` (`"owner"|"editor"|"viewer"`, `null` unless a manager with a company) says what the
+  manager may do: a `viewer` reads the console and sales numbers but never a buyer, and changes
+  nothing (`plans/rbac-redesign.md` §3.4)
 - UI: profile page, header user menu
 
 ### `PUT /profile/change-password` 🔒 fan
@@ -278,7 +282,8 @@ Creates a brand-new `role="manager"` account tied to a company in one call — d
 `/make-admin`, which only *promotes an existing user* and has no company concept. Use this for
 "create a company user account" flows.
 - Request (`ManagerCreate`): `name` (str), `email` (str, validated email), `password` (str,
-  6–128 chars), `company_id` (uuid, must reference an existing management company)
+  6–128 chars), `company_id` (uuid, must reference an existing management company), `company_role`
+  (`"owner"|"editor"|"viewer"`, optional, default `"editor"`)
 - Response (`UserOut`): same shape as register's response — `role` is `"manager"`, `company_id`
   is the given company
 - Errors: `400` (email already registered), `404` (company_id doesn't exist)
@@ -298,7 +303,7 @@ Deletes the caller's own account.
 ### `POST /management_companies/add` 🔒 admin
 - Request (`ManagementCompanyCreate`): `name` (str), `description` (str, optional), `contact_email`
   (str, optional)
-- Response (`ManagementCompanyRead`): adds `id`
+- Response (`ManagementCompanyRead`): adds `id` and `is_active` (bool)
 - UI: admin — manage companies
 
 ### `GET /management_companies/all` 🔓
@@ -314,6 +319,18 @@ Deletes the caller's own account.
 - Request (`ManagementCompanyBase`): `name`, `description`, `contact_email`
 - Response: `ManagementCompanyRead`
 - UI: admin — edit company
+
+### `PATCH /management_companies/deactivate/{id}` 🔒 admin
+Deactivates the company: its managers get `403` `company_inactive` on every staff route until it
+is reactivated. Public pages (idols, groups, events, store) are unchanged.
+- Response: `ManagementCompanyRead` with `is_active: false`
+- Errors: `404`
+- UI: admin — company list
+
+### `PATCH /management_companies/activate/{id}` 🔒 admin
+- Response: `ManagementCompanyRead` with `is_active: true`
+- Errors: `404`
+- UI: admin — company list
 
 ### `DELETE /management_companies/delete/{id}` 🔒 admin
 - Response: `{"msg": "Management company deleted successfully"}`

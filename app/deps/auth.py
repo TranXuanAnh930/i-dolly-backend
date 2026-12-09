@@ -2,7 +2,7 @@ import uuid
 
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import OAuth2PasswordBearer
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.db.models.identity import Users
 from app.deps.db import get_db
@@ -23,7 +23,8 @@ def _user_from_token(token: str, db: Session) -> Users | None:
         user_id = uuid.UUID(str(payload["sub"]))
     except (KeyError, ValueError):
         return None
-    user = db.get(Users, user_id)
+    # The company comes in the same query: authorization reads whether it's active.
+    user = db.get(Users, user_id, options=[joinedload(Users.company)])
     if not user or not user.is_active:
         return None
     return user

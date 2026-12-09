@@ -26,6 +26,7 @@ def make_mock_fan(id=DEFAULT_ID):
     fan = MagicMock()
     fan.id = id
     fan.role = "fan"
+    fan.company_role = "editor" if fan.role == "manager" else None  # set with company_id
     return fan
 
 def make_mock_concert(id=DEFAULT_ID):

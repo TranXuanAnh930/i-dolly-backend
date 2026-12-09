@@ -60,13 +60,14 @@ class Factory:
     def company(self):
         return self._save(ManagementCompany(name=f"Company {uuid.uuid4()}"))
 
-    def user(self, role="fan", company_id=None):
+    def user(self, role="fan", company_id=None, company_role="editor"):
         user = Users(
             name="Test User",
             email=f"{uuid.uuid4()}@example.com",
             hashed_password=hash_password("password123"),
             role=role,
             company_id=company_id,
+            company_role=company_role if company_id else None,
             is_verified=True,
         )
         return self._save(user)

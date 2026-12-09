@@ -25,12 +25,14 @@ NOW = datetime.now(timezone.utc)
 def make_mock_manager(company_id=DEFAULT_ID):
     manager = MagicMock()
     manager.role = "manager"
+    manager.company_role = "editor" if manager.role == "manager" else None  # set with company_id
     manager.company_id = company_id
     return manager
 
 def make_mock_admin():
     admin = MagicMock()
     admin.role = "admin"
+    admin.company_role = "editor" if admin.role == "manager" else None  # set with company_id
     admin.company_id = None
     return admin
 

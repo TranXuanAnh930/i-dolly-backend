@@ -96,3 +96,36 @@ def test_hashing_keeps_existing_sessions_and_downgrade_clears_them(scratch_db):
     columns = {row[0] for row in query(engine, "SELECT column_name FROM information_schema.columns WHERE table_name = 'refresh_tokens'")}
     assert "token" in columns and "token_hash" not in columns
     assert query(engine, "SELECT count(*) FROM refresh_tokens")[0][0] == 0  # raw tokens can't be restored
+
+
+BEFORE_COMPANY_ROLES = "c9e3a7b1d5f4"
+
+
+def test_company_roles_backfill_keeps_everyones_access(scratch_db):
+    # Rows as they could be before company roles: a manager with a company, a manager whose
+    # company was deleted, and an admin promoted from manager who kept company_id.
+    url, engine = scratch_db
+    alembic(url, "upgrade", BEFORE_COMPANY_ROLES)
+    with engine.begin() as conn:
+        company = conn.execute(text("INSERT INTO management_companies (name) VALUES ('c') RETURNING id")).scalar()
+        def user(email, role, company_id):
+            return conn.execute(text(
+                "INSERT INTO users (name, email, hashed_password, role, company_id, is_verified) "
+                "VALUES ('u', :e, 'x', :r, :c, true) RETURNING id"
+            ), {"e": email, "r": role, "c": company_id}).scalar()
+        manager = user("m@example.com", "manager", company)
+        orphan = user("o@example.com", "manager", None)
+        admin = user("a@example.com", "admin", company)
+
+    alembic(url, "upgrade", "head")
+
+    rows = dict((r[0], (r[1], r[2])) for r in query(engine, "SELECT id, company_id, company_role FROM users"))
+    assert rows[manager] == (company, "editor")  # exactly the access a manager had
+    assert rows[orphan] == (None, None)            # still refused (no_company)
+    assert rows[admin] == (None, None)             # an admin's leftover company is cleared
+    assert query(engine, "SELECT is_active FROM management_companies") == [(True,)]
+
+    alembic(url, "downgrade", BEFORE_COMPANY_ROLES)
+    columns = {r[0] for r in query(engine, "SELECT column_name FROM information_schema.columns WHERE table_name = 'users'")}
+    assert "company_role" not in columns
+    assert query(engine, "SELECT count(*) FROM pg_type WHERE typname = 'company_role_enum'") == [(0,)]

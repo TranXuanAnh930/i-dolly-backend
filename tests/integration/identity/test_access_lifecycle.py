@@ -1,12 +1,11 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from app.db.models.talent import ManagementCompany
 from main import app
 
 # ───────────────────────────────────────────────────────────────
 # Accounts that lost their standing (plans/rbac-redesign.md, phase 0):
-# - bugs.md #39: a manager whose company is gone is refused with 403 no_company, instead of their
+# - bugs.md #39: a manager without a company is refused with 403 no_company, instead of their
 #   company_id None being read as "every company" by the manager pages.
 # - bugs.md #42: a deactivated account can't use a token, log in or refresh.
 # ───────────────────────────────────────────────────────────────
@@ -25,18 +24,15 @@ MANAGER_PAGES = [
 
 @pytest.fixture
 def two_companies(seed):
-    """Company A's manager; company B's album, bought by a fan."""
+    """Company A's manager; company B's album, bought by a fan; and a manager with no company,
+    the state a deleted company used to leave behind (it can't be deleted with managers any more,
+    but rows from before stay)."""
     a, b = seed.company(), seed.company()
     manager = seed.user("manager", company_id=a.id)
     product_b = seed.product(seed.category().id, name="company-b-album")
     seed.album(product_b.id, idol_id=seed.idol(b.id).id)
     seed.order(seed.user("fan").id, [(product_b, 1)])
-    return {"seed": seed, "a": a, "manager": manager}
-
-
-def delete_company(seed, company_id):
-    seed.db.delete(seed.db.get(ManagementCompany, company_id))
-    seed.db.commit()
+    return {"seed": seed, "a": a, "manager": manager, "orphan": seed.user("manager")}
 
 
 @pytest.mark.parametrize("path", MANAGER_PAGES)
@@ -47,11 +43,10 @@ def test_a_manager_with_a_company_still_gets_the_manager_pages(two_companies, pa
 
 
 @pytest.mark.parametrize("path", MANAGER_PAGES)
-def test_a_manager_whose_company_was_deleted_is_refused(two_companies, path):
+def test_a_manager_without_a_company_is_refused(two_companies, path):
     seed = two_companies["seed"]
-    delete_company(seed, two_companies["a"].id)
 
-    res = client.get(path, headers=seed.headers(two_companies["manager"]))
+    res = client.get(path, headers=seed.headers(two_companies["orphan"]))
 
     assert res.status_code == 403
     assert res.json()["code"] == "no_company"

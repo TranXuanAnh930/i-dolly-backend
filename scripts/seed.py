@@ -249,6 +249,7 @@ def seed(db):
         hashed_password=hash_password(SEED_PASSWORD),
         role="manager",
         company_id=nova.id,
+        company_role="owner",  # each company's only manager is its owner
         is_active=True,
         is_verified=True,
     )
@@ -258,6 +259,7 @@ def seed(db):
         hashed_password=hash_password(SEED_PASSWORD),
         role="manager",
         company_id=starlight.id,
+        company_role="owner",  # each company's only manager is its owner
         is_active=True,
         is_verified=True,
     )
@@ -267,6 +269,7 @@ def seed(db):
         hashed_password=hash_password(SEED_PASSWORD),
         role="manager",
         company_id=kuroyuri.id,
+        company_role="owner",  # each company's only manager is its owner
         is_active=True,
         is_verified=True,
     )

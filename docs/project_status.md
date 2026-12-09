@@ -1698,6 +1698,38 @@ newly introduced.
       invitations and team management (phase 3), the audit log (phase 4), permissions in
       `/profile/me` and the 403 body (phase 5). Until phase 2 every manager is an editor.
 
+75. **Phase 2 of the RBAC redesign: company roles stored, company deletes restricted, companies
+    deactivatable** (`plans/rbac-redesign.md` phase 2).
+    - **Migrations** (one concern each): `33f46beaa058` `company_role_enum` + `users.company_role`;
+      `5923efdf2e5a` backfill (every manager with a company becomes `editor`, exactly a manager's
+      old powers; non-managers lose a leftover `company_id`); `7844a3f619ea` the two `CHECK`
+      constraints (company and role together, only on a manager); `108c4483375a`
+      `users.company_id` and `cabcc08c0e0e` `concerts.company_id` → `ON DELETE RESTRICT`;
+      `4dec1d3469bc` `management_companies.is_active`.
+    - **Code:** `Principal.from_user` reads the stored role (owner / editor / viewer), and a manager
+      of a deactivated company holds nothing; the route gate answers 403 `company_inactive`.
+      `get_current_user` loads the company in the same query. `PATCH
+      /management_companies/deactivate|activate/{id}` (admin); public pages are unchanged.
+      `create-manager` takes an optional `company_role` (default `editor`); `make-admin` clears both
+      company columns; `/profile/me` shows `company_role`. `ManagementCompany.staff` / `.concerts`
+      are `passive_deletes="all"`, so the database's `RESTRICT` is the backstop.
+    - **Fixtures:** the test seeds and the dev seed scripts set `company_role` (the seeded managers
+      are their companies' owners). The concert scenario cleanup deletes concerts before the
+      company; the #39 test builds its company-less manager directly, since deleting a company with
+      managers is now refused by the database.
+    - **Tests:** `tests/integration/identity/test_company_roles.py` (21: viewer, owner, editor on
+      real routes; create-manager's role; `/profile/me`; the `CHECK` constraints; raw deletes hitting
+      `RESTRICT`; deactivation and reactivation), the backfill migration on pre-phase-2 rows and its
+      downgrade, and the unit matrix reading stored roles. Ignoring the stored role or the company's
+      state fails them.
+    - Verified: 867 unit and 560 integration tests pass, ruff clean, the migration chain goes down
+      to base and up again.
+    - **Rollout:** after `alembic upgrade head`, every manager is an `editor` and no company has an
+      owner; owners can be created with `create-manager` now, and existing editors promoted once
+      phase 3 adds `PATCH /admin/users/{id}`.
+    - **Not done:** M7 (drop `users.is_admin`) waits for a later release; invitations and team
+      management (phase 3); the frontend's use of `company_role` (F1).
+
 ## 5. Deliberately deferred — next phase, not forgotten
 
 - ~~**Group/idol CRUD success-path integration coverage**~~ — **DONE**:

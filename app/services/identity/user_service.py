@@ -85,7 +85,9 @@ class UserService:
             return False
         user.role = UserRole.admin
         user.is_admin = True
-        user.company_id = None  # admins act on every company; a company is a manager's attribute
+        # Admins act on every company; a company and its role are a manager's attributes.
+        user.company_id = None
+        user.company_role = None
         db.commit()
         db.refresh(user)
         return True
@@ -105,6 +107,7 @@ class UserService:
             hashed_password=hash_password(data.password),
             role=UserRole.manager,
             company_id=data.company_id,
+            company_role=data.company_role,
             is_verified=False,
         )
         db.add(new_user)

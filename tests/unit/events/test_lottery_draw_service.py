@@ -32,6 +32,7 @@ def make_mock_user(role="fan", company_id=None, id=None):
     user = MagicMock()
     user.id = id or uuid.uuid4()
     user.role = role
+    user.company_role = "editor" if user.role == "manager" else None  # set with company_id
     user.company_id = company_id
     return user
 

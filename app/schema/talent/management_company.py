@@ -13,5 +13,6 @@ class ManagementCompanyCreate(ManagementCompanyBase):
 
 class ManagementCompanyRead(ManagementCompanyBase):
     id: uuid.UUID
+    is_active: bool = True  # false: deactivated, its managers are refused on every staff route
 
     model_config = {"from_attributes": True}
