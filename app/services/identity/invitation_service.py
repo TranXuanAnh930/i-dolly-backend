@@ -201,7 +201,8 @@ class InvitationService:
 
         The invitation row is locked, so the same token can't be accepted twice, and then the
         company row, so the last-owner rule (membership.ensure_owner_remains) sees this member or
-        this invitation, never neither."""
+        this invitation, never neither. (The new user's foreign key check takes a KEY SHARE lock
+        on the company row that would order the two as well; the explicit lock doesn't rely on it.)"""
         invitation = _usable(db, token, lock=True)
         company = lock_company(db, invitation.company_id)
         if not company.is_active:
