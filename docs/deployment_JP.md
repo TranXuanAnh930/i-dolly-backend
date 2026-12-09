@@ -90,7 +90,9 @@ Supabase、キャッシュ／レートリミッターは Render 自身の Redis 
 `docs/project_status_JP.md` §8）と、すべてのトランザクションメールの送信（`app.tasks.email.send_email`）— なので、
 デプロイに必須の要素である。定期ジョブである未払いの抽選の当選の失効スイープ（`app.tasks.maintenance`、
 `LOTTERY_SWEEP_INTERVAL_SECONDS` ごと、デフォルト 300）と分析の ETL（`app.tasks.analytics`、
-`ANALYTICS_ETL_INTERVAL_SECONDS` ごと、デフォルト 60）も、**ワーカーに内蔵した** Celery Beat（`/start-worker.sh` の
+`ANALYTICS_ETL_INTERVAL_SECONDS` ごと、デフォルト 60）、監査ログの 90 日の削除
+（`app.tasks.maintenance.prune_audit_events`、`AUDIT_PRUNE_INTERVAL_SECONDS` ごと、デフォルト 86400。
+`AUDIT_RETENTION_DAYS`、デフォルト 90）も、**ワーカーに内蔵した** Celery Beat（`/start-worker.sh` の
 `--beat`）で実行するので、デプロイが必要な 2 つ目のスケジューラープロセスはない。このワーカーは 1 インスタンスのままに
 すること: インスタンスを増やすとそれぞれがスケジューラーを動かす（スイープは 2 回実行しても安全だが、その理由はない）。
 

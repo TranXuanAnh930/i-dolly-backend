@@ -33,5 +33,9 @@ celery_app.conf.update(
             "task": "app.tasks.analytics.run_etl",
             "schedule": float(settings.ANALYTICS_ETL_INTERVAL_SECONDS),
         },
+        "prune-audit-events": {
+            "task": "app.tasks.maintenance.prune_audit_events",
+            "schedule": float(settings.AUDIT_PRUNE_INTERVAL_SECONDS),
+        },
     },
 )

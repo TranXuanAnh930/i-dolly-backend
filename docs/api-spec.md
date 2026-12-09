@@ -485,7 +485,7 @@ the same transaction as its change, so a refused or unchanged request writes non
 | `ticket.created`, `.updated`, `.deleted` | `ticket` | the concert's company | the ticket's changed fields |
 
 `changes` is `{"<field>": {"before": …, "after": …}}` for the changed fields only; `before` is `null`
-for a creation and `after` for a deletion.
+for a creation and `after` for a deletion. Events are kept 90 days.
 
 ### `GET /companies/me/audit` 🔒 owner
 The caller's company's events, including those an admin made. Requires `audit.read` (owners);

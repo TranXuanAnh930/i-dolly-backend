@@ -303,3 +303,44 @@ def test_a_deleted_actor_has_no_name(world):
     client.delete("/profile/delete", headers=seed.headers(world["editor"]))
     event, = client.get("/companies/me/audit", params={"action": "user.deleted"}, headers=world["owner_h"]).json()["data"]
     assert (event["actor_id"], event["actor_name"]) == (str(editor_id), None)
+
+
+# ─── retention ─────────────────────────────────────────────────
+
+def test_events_older_than_the_retention_are_pruned(seed):
+    from app.config.settings import settings
+    from app.schema.shared import AuditAction, AuditTarget
+    from app.services.shared import audit
+    from app.services.shared.audit import AuditService
+
+    now = datetime.now(timezone.utc)
+    old_target, kept_target = uuid.uuid4(), uuid.uuid4()
+    for target, age in ((old_target, settings.AUDIT_RETENTION_DAYS + 1), (kept_target, settings.AUDIT_RETENTION_DAYS - 1)):
+        event = audit.record(seed.db, None, AuditAction.company_updated, AuditTarget.company, target, company_id=None)
+        event.occurred_at = now - timedelta(days=age)
+    seed.db.commit()
+
+    with db_session() as db:
+        assert AuditService.prune(db, now=now) >= 1
+    assert events_for(seed, old_target) == []
+    assert len(events_for(seed, kept_target)) == 1
+
+
+def test_the_prune_job_is_scheduled_daily_by_beat():
+    from unittest.mock import patch
+
+    from app.celery_app import celery_app
+    from app.config.settings import settings
+    from app.tasks import maintenance
+
+    entry = celery_app.conf.beat_schedule["prune-audit-events"]
+    assert entry["task"] == "app.tasks.maintenance.prune_audit_events"
+    assert entry["schedule"] == float(settings.AUDIT_PRUNE_INTERVAL_SECONDS) == 86400.0
+    assert settings.AUDIT_RETENTION_DAYS == 90
+
+    fake_db = object.__new__(type("S", (), {"close": lambda self: setattr(self, "closed", True)}))
+    with patch.object(maintenance, "session", return_value=fake_db), \
+         patch.object(maintenance.AuditService, "prune", return_value=3) as prune:
+        assert maintenance.prune_audit_events() == 3
+    prune.assert_called_once_with(fake_db)
+    assert fake_db.closed

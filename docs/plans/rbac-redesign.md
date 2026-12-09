@@ -396,7 +396,8 @@ Decided while building (2026-12-09):
   account isn't recorded; a shipping override is platform-wide (`company_id` null), since an order
   can hold several companies' products. The reads also filter by actor, and owners see an admin's
   changes to their company.
-- Left open: enforcing append-only in the database (a trigger), and a retention policy.
+- Retention: 90 days, pruned by a daily job on the worker's Beat. Append-only is not enforced by
+  the database (both decided 2026-12-09).
 
 ### Phase 5: contract and docs
 

@@ -2,17 +2,18 @@
 
 `record` adds an event to the caller's session and never commits, so the event commits with the
 change or not at all. Authorization-relevant actions only, not every edit. `AuditService` reads
-it: admins every event, owners their company's."""
+it: admins every event, owners their company's. Events are kept AUDIT_RETENTION_DAYS (90)."""
 
 import uuid
 from collections.abc import Mapping
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 
 from sqlalchemy.orm import Session
 
 from app.authz import Permission, authorize
+from app.config.settings import settings
 from app.db.models.identity import Users
 from app.db.models.shared import AuditEvent
 from app.schema.shared.audit import AuditAction, AuditEventRead, AuditPage, AuditTarget
@@ -115,3 +116,11 @@ class AuditService:
         authorize(actor, Permission.audit_read, company_id)
         filters = [AuditEvent.company_id == company_id, *_filters(action, target_type, target_id, actor_id)]
         return _page(db, filters, page, limit)
+
+    @staticmethod
+    def prune(db: Session, now: datetime | None = None) -> int:
+        """Delete the events older than AUDIT_RETENTION_DAYS and commit; returns how many."""
+        cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=settings.AUDIT_RETENTION_DAYS)
+        deleted = db.query(AuditEvent).filter(AuditEvent.occurred_at < cutoff).delete(synchronize_session=False)
+        db.commit()
+        return deleted

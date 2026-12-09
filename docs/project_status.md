@@ -1813,13 +1813,19 @@ newly introduced.
       fail a test.
     - **Found while testing:** events of one transaction share `occurred_at`, so their read order
       was arbitrary; the `seq` column fixes it.
-    - Verified: 873 unit and 646 integration tests pass, ruff clean, the migration chain goes down to
+    - **Retention (decided 2026-12-09): 90 days.** `AuditService.prune` deletes older events; the
+      worker's Beat runs it daily (`app.tasks.maintenance.prune_audit_events`,
+      `AUDIT_RETENTION_DAYS` 90, `AUDIT_PRUNE_INTERVAL_SECONDS` 86400). Two tests: an event a day
+      past the limit goes, one a day inside stays; the job is scheduled and closes its session.
+    - **Append-only is not enforced by the database (decided 2026-12-09).** Nothing in the app
+      updates an event or deletes one younger than 90 days. If it's wanted later: a trigger refusing
+      `UPDATE` and `TRUNCATE`, and `DELETE` of rows inside the retention window, so the prune job
+      still works. It guards against accidents only: the app's database user owns the table and
+      could drop the trigger.
+    - Verified: 873 unit and 648 integration tests pass, ruff clean, the migration chain goes down to
       base and up again.
-    - **Not done:** append-only isn't enforced by the database (nothing in the app updates or
-      deletes an event; a trigger refusing it is a cheap follow-up, at the cost of never pruning
-      without a migration); no retention policy; the audit pages in the frontend (F3,
-      `docs/frontend-tasks/rbac-phase-4.md`); permissions in `/profile/me` and the 403 body
-      (phase 5).
+    - **Not done:** the audit pages in the frontend (F3, `docs/frontend-tasks/rbac-phase-4.md`);
+      permissions in `/profile/me` and the 403 body (phase 5).
 
 ## 5. Deliberately deferred — next phase, not forgotten
 

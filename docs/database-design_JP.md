@@ -799,8 +799,11 @@ create_notification()` が加わった。これは別個の書き込みとして
   その名前を出さない。
 - 2 つの読み取りと 1 つの対象の履歴のためのインデックス: `(company_id, occurred_at DESC)`、`(occurred_at DESC)`、
   `(target_type, target_id)`。
-- 強制していないこと: 追記専用。アプリは行を更新も削除もしないが、データベースはそれを拒否しない
-  （`project_status_JP.md` §4 項目 77）。
+- **90 日間保持する**（`AUDIT_RETENTION_DAYS`）: ワーカーの Celery Beat の日次ジョブ
+  （`app.tasks.maintenance.prune_audit_events`）が、`occurred_at` のインデックスを使ってそれより古いイベントを削除する。
+  2026-12-09 に決定。
+- 追記専用はデータベースで強制しない（2026-12-09 に決定）: アプリは行を更新せず、90 日より新しい行を削除しないが、
+  トリガーがそれを拒否するわけではない（`project_status_JP.md` §4 項目 77）。
 
 マイグレーション: `1a6d3f8c2b47`。
 

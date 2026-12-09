@@ -465,7 +465,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 | `ticket.created`、`.updated`、`.deleted` | `ticket` | 公演の事務所 | チケットの変わったフィールド |
 
 `changes` は変わったフィールドだけの `{"<field>": {"before": …, "after": …}}`。作成では `before`、削除では `after` が
-`null`。
+`null`。イベントは 90 日間保持する。
 
 ### `GET /companies/me/audit` 🔒 owner
 呼び出し元の事務所のイベント。管理者による変更も含む。`audit.read`（オーナー）が必要。管理者は `403` `no_company` に

@@ -885,8 +885,12 @@ the changed fields only).
   deleted actor's events keep `actor_id`; the read API shows no name for it.
 - Indexes for the two reads and one target's history: `(company_id, occurred_at DESC)`,
   `(occurred_at DESC)`, `(target_type, target_id)`.
-- Not enforced: append-only. Nothing in the app updates or deletes a row, but the database doesn't
-  refuse it (`project_status.md` §4 item 77).
+- **Kept 90 days** (`AUDIT_RETENTION_DAYS`): a daily job on the worker's Celery Beat
+  (`app.tasks.maintenance.prune_audit_events`) deletes older events, through the `occurred_at`
+  index. Decided 2026-12-09.
+- Append-only is not enforced by the database (decided 2026-12-09): nothing in the app updates a
+  row or deletes one younger than 90 days, but a trigger doesn't refuse it
+  (`project_status.md` §4 item 77).
 
 Migration: `1a6d3f8c2b47`.
 
