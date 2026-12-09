@@ -8,6 +8,9 @@ while this lands. Plan: `docs/plans/rbac-redesign.md` (§5 is the frontend plan,
 request/response shapes: `docs/api-spec.md`. Per-phase detail: `rbac-phase-0.md` …
 `rbac-phase-5.md` in this folder.
 
+**Status (2026-12-09):** F0–F5 are built on `i-dolly-frontend`'s `feat/rbac-permissions` branch, not merged yet. Where it differs from
+the steps below, the step says so.
+
 ## 1. What changed, in short
 
 - **Two axes instead of one role string.** The account type stays (`role`: `admin`, `manager`,
@@ -91,17 +94,20 @@ Each step is independent of the backend now; the order is what the screens depen
 Translations for `no_company` and `company_not_empty`; nothing else.
 
 ### F1: permissions instead of role strings (`rbac-phase-5.md`)
-- Store `company` and `permissions` from `/profile/me`; getters `can(permission)` and `isStaff`
-  (`can("console.read")`).
-- Routes: `meta.permission` instead of `meta.roles`, checked by the route guard. Fan-only pages keep
-  `excludeRoles` (account type).
+- Store `company` and `permissions` from `/profile/me`; getters `can(permission)` and `isStaff`.
+  As built, `isStaff` is the account type (`role` is `manager` or `admin`), not
+  `can("console.read")`: a deactivated company's manager holds no permission but is still staff
+  (they get the page saying why the console is closed, and stay out of the fan-only flows).
+- Routes: `meta.permission` on every staff route, checked by the route guard. As built,
+  `meta.roles` stays as the account-type gate (`['manager', 'admin']`) under it. Fan-only pages
+  keep `excludeRoles` (account type).
 - Menus, buttons and row actions render from `can(...)`. A viewer has no Orders or Lottery results
   entries and no edit buttons, and lands on the events console.
 - Handle `forbidden` + `permission`, `company_inactive`, `company.is_active`.
 
 | Page | Permission |
 |---|---|
-| Manager dashboard, idols/groups/concerts/products lists, sales, analytics | `console.read` |
+| Console: idols/groups/concerts/products lists, sales, analytics | `console.read` |
 | Orders to ship (`/order/manager-orders-page`), lottery results | `buyer.read` |
 | Create/edit idols, groups, positions | `talent.manage` |
 | Create/edit concerts, ticket types, campaigns, performers | `event.manage` |
@@ -140,6 +146,21 @@ Translations for `no_company` and `company_not_empty`; nothing else.
 Viewer sees no buyer data and no edit buttons; owner invites → invitee accepts → logs in with the
 invited role; last owner can't step down; admin deactivates a company → its staff see the
 deactivated message.
+
+### F5: one console at `/console/*` (built)
+The manager and admin consoles are one set of pages; `/manager/*` and `/admin/*` redirect to the
+same path under `/console/`. A staff member works on their own company; an admin picks one,
+kept for the tab's session. Links in emails or other docs should use these URLs:
+
+| Page | URL | Permission |
+|---|---|---|
+| Idols, groups, events, products (lists and forms) | `/console/idols`, `/console/groups`, `/console/events`, `/console/products` (`/new`, `/:id/edit`) | `console.read` (forms: the `*.manage`) |
+| Event and product sales | `/console/events/:id/sales`, `/console/products/:id/sales` | `console.read` |
+| Lottery results, orders | `/console/events/:id/lottery-results`, `/console/orders` | `buyer.read` |
+| Team, its activity (own company only) | `/console/team`, `/console/activity` | `members.manage`, `audit.read` |
+| Companies, a company's invitations | `/console/companies`, `/console/companies/:id/invitations` | `platform.companies`, `platform.users` |
+| Users, audit log | `/console/users`, `/console/audit` | `platform.users` |
+| Console closed (no company, or a deactivated one) | `/console/unavailable` | — |
 
 ## 6. Trying it locally
 

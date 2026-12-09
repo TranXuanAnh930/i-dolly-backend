@@ -9,9 +9,11 @@
 
 - **`/profile/me`** は `company`（`{id, name, role, is_active}` または `null`）と `permissions`（例:
   `["console.read", "buyer.read", …]`）も返す。どちらも `src/store/auth/user.js` に持つ。ゲッター `can(permission)`
-  （`permissions.includes(permission)`）と `isStaff`（`permissions.includes("console.read")`）を加える。
-- **ルート:** `src/router/routes.js` で `meta.roles` の代わりに `meta.permission` を使い、`checkAccessMiddleware`
-  （`src/router/middlewares.js`）が確認する。スタッフ用のページの対応: コンソール、売上、分析は `console.read`。発送する
+  （`permissions.includes(permission)`）と `isStaff` を加える。作った形では `isStaff` はアカウントの種類（`role` が
+  `manager` か `admin`）: 無効化された事務所のマネージャーは権限を持たないがスタッフのまま。
+- **ルート:** `src/router/routes.js` で `meta.permission` を使い、`checkAccessMiddleware`
+  （`src/router/middlewares.js`）が確認する。作った形では `meta.roles` をアカウントの種類の入口としてその下に残した
+  （`/console/*` のルートはすべて `['manager', 'admin']`。`rbac-handoff_JP.md` の F5 を参照）。スタッフ用のページの対応: コンソール、売上、分析は `console.read`。発送する
   注文と抽選の結果は `buyer.read`。アイドル／グループは `talent.manage`。公演、券種、キャンペーンは `event.manage`。商品は
   `product.manage`。チームは `members.manage`。アクティビティは `audit.read`。管理者のページはそれぞれの `platform.*` の
   権限（表を参照）。ファン専用のページの `excludeRoles` は残す: 購入はアカウントの種類で決まる。

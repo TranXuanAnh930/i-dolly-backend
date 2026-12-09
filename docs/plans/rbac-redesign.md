@@ -2,11 +2,13 @@
 
 English | [日本語](rbac-redesign_JP.md)
 
-**Status:** v3 (2026-12-08). Phases 0–4 are built (`project_status.md` §4 items 73–77), and phase 5
-on `feat/rbac-phase-5-contract` (item 78): the backend is done except M7 and removing the two
-deprecated routes, both waiting a release. F0–F5 (frontend) are not built yet. v2 recorded the product decisions (§2.1) and the fixes from reviewing v1 against the code; v3
-adds what a second review found while starting phase 0 (§9, items 14–16). Phase 0 fixes five bugs
-found while surveying (`bugs.md` #39–#43) and ships on its own, before the redesign.
+**Status:** v3 (2026-12-08). Phases 0–5 are built (`project_status.md` §4 items 73–78): the
+backend is done except M7 and removing the two deprecated routes, both waiting a release. F0–F5
+(frontend) are built on `i-dolly-frontend`'s `feat/rbac-permissions` branch (not merged yet); §5
+notes where they differ from this plan. v2 recorded the product decisions (§2.1) and the fixes from
+reviewing v1 against the code; v3 adds what a second review found while starting phase 0 (§9,
+items 14–16). Phase 0 fixes five bugs found while surveying (`bugs.md` #39–#43) and ships on its
+own, before the redesign.
 
 Covers both repositories: this backend and `i-dolly-frontend` (Vue 3 + Pinia).
 
@@ -436,6 +438,12 @@ The handoff to the frontend, with the backend done, is `docs/frontend-tasks/rbac
   entries in the menu (no `buyer.read`) and lands on the events console.
 - Vitest: `can()` per role, the route guard.
 
+**Built differently in two places:** `meta.roles` stays, as the account-type gate (every console
+route lists `['manager', 'admin']`), with `meta.permission` checked on top of it; and `isStaff` is
+the account type (`role` is `manager` or `admin`), not `can("console.read")`. A deactivated
+company's manager holds no permission but is still staff: they must get the page saying why the
+console is closed, and stay out of the fan-only flows.
+
 ### F2: invitations and team
 
 - **Company › Members** (owner): the team with role changes and removal, pending invitations with
@@ -456,6 +464,11 @@ Playwright, one project per role (fan, viewer, editor, owner, admin): which menu
 which routes redirect, that a viewer's save is refused by the API and not only hidden, and the
 invitation round trip (invite → accept → log in as the new member).
 
+**Built as** two suites: the mocked Playwright suite covers each account's menus, redirects and
+buttons (fan, viewer, editor, owner, admin); `e2e/live/rbac.live.spec.js` runs the flows against a
+real backend (the invitation round trip, a viewer's 403 naming `buyer.read`, the last owner,
+deactivating a company).
+
 ### F5 (optional, last): one console instead of two
 
 `/console/*` with a `CompanyContext` (the admin's company picker, or the staff member's fixed
@@ -463,6 +476,14 @@ company), merging the pairs page by page on the manager page as the base (it car
 behaviour: the manager event and product forms are about twice as long), then redirecting and
 deleting `src/pages/admin`. The largest frontend item and not needed for any RBAC goal: it removes
 duplication, nothing more.
+
+**Built as planned:** every staff page is in `src/pages/console/` (`src/pages/manager` and
+`src/pages/admin` are gone) and `/manager/*` and `/admin/*` redirect to the same path under
+`/console/`. The company context is a store (`store/console.js`, the admin's pick, kept for the
+tab's session) read through a mixin (`consoleCompany`: `companyId`, `ofCompany(rows)`); a staff
+member's is their own company. Idols, groups and events wait for an admin's pick; products and
+orders list every company until one is picked, then send `company_id`. The product form offers an
+admin a platform product (no company, `POST /products/add_product`).
 
 ## 6. Order, size and dependencies
 
