@@ -75,6 +75,7 @@ Every error body is `{"detail", "code"}`. Branch on `code`, translate it (en/ja)
 | `code` | Status | Where | Suggested UI |
 |---|---|---|---|
 | `forbidden` (+ `permission`) | 403 | any staff route | "You need the {permission} permission"; reload `/profile/me` |
+| `other_company` | 403 | another company's or the platform's record, with a permission the caller holds | "This belongs to another company (or to the platform)"; nothing to reload |
 | `no_company` | 403 | staff routes, for a manager without a company; `/companies/me/*` for an admin | full-page message, not a repeating toast |
 | `company_inactive` | 403 / 409 | staff routes of a deactivated company (403); inviting to one (409) | full-page message / "Reactivate the company first" |
 | `last_owner` | 409 | role change, removal, deactivation, promote/demote, self-delete of a company's last owner | "Name another owner first (or revoke the pending invitations if nobody else is left)" |
