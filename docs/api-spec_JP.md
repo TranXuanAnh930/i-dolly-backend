@@ -70,8 +70,9 @@
   その場合はステータスコードにフォールバックすること。
 - 権限がないことによる `403` `forbidden` には `permission`（呼び出し元に必要だった権限）が加わる。例:
   `{"detail": "Missing permission: buyer.read", "code": "forbidden", "permission": "buyer.read"}`。ルートの入口が
-  拒否しても、サービスが拒否しても（他の事務所のリソース）付く。それ以外の 403（`no_company`、`company_inactive`、
-  `fan_only_purchase` など）には付かない。
+  拒否しても、サービスが拒否しても付く。権限は持っているマネージャーが他の事務所（またはプラットフォーム）のリソースに
+  触れた場合は、代わりに `other_company` で `permission` は付かない。それ以外の 403（`no_company`、`company_inactive`、
+  `fan_only_purchase` など）にも付かない。
 
 | コード | ステータス | 発生する場面 |
 |---|---|---|
@@ -84,7 +85,8 @@
 | `incorrect_password` | 400 | `PUT /profile/change-password`: 現在のパスワードが違う |
 | `email_taken` | 400 | 既存のメールアドレスでの登録／マネージャーの作成 |
 | `already_verified` | 409 | 認証済みのアカウントでの `GET /account/verify` |
-| `forbidden` | 403 | 呼び出し元が持たない権限（`permission` に書く）、またはマネージャーが自分の事務所の外で操作した |
+| `forbidden` | 403 | 呼び出し元が持たない権限（`permission` に書く） |
+| `other_company` | 403 | マネージャーが、持っている権限で他の事務所のリソース、またはプラットフォームのリソース（所有者のない商品）に触れた |
 | `no_company` | 403 | 事務所に紐付いていないマネージャーのアカウントがスタッフ用のルートを呼んだ、または管理者が `/companies/me` のルートを呼んだ |
 | `company_inactive` | 403 / 409 | 無効化された事務所のマネージャーがスタッフ用のルートを呼んだ（403）。無効化された事務所への招待、またはその招待の再送（409） |
 | `last_owner` | 409 | 事務所に他の有効なメンバーか有効な招待がある間、またはそのオーナーが別のロールで残る場合に、事務所の最後の有効なオーナーを失わせる変更（ロールの変更、削除、無効化、昇格／降格、`DELETE /profile/delete`） |
@@ -1461,5 +1463,6 @@ WebSocket／SSE のレイヤーは存在しない — これはショートポ�
 - レスポンス（`ConcertAnalyticsRead`）: `concert_id`、`tickets_sold`、`revenue`（円、税込み）、`by_day`
   （`[{day, sale_method, tickets_sold, revenue}]`、日付は日本時間）、`lottery`
   （`{entries, wins, losses, paid_wins, win_rate, payment_rate}`。率は割るものができるまで `null`）
-- エラー: `403`（ファン、または他の事務所のマネージャー）、`404`（未知の公演）、`429`（毎分 30）
-- UI: マネージャーのイベントページ、売上／分析のタブ
+- エラー: `403`（ファンは `forbidden`、他の事務所のマネージャーは `other_company`）、`404`（未知の公演）、
+  `429`（毎分 30）
+- UI: コンソールのイベントの分析ページ（`/console/events/:id/analytics`）

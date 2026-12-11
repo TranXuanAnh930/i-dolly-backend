@@ -93,12 +93,12 @@ def test_the_gate_names_it_for_a_fan_and_for_an_admin_route(world):
     assert refused(client.post("/categories/add", json={"name": "c"}, headers=editor))["permission"] == "platform.catalog"
 
 
-def test_a_service_names_it_for_another_companys_resource(world):
+def test_another_companys_resource_is_refused_as_other_company_naming_no_permission(world):
     seed = world["seed"]
     theirs = seed.group(seed.company().id)
     editor = seed.headers(staff(world, "editor"))
-    body = refused(client.put(f"/groups/update/{theirs.id}", json={"name": "taken over"}, headers=editor))
-    assert body["permission"] == "talent.manage"
+    body = refused(client.put(f"/groups/update/{theirs.id}", json={"name": "taken over"}, headers=editor), code="other_company")
+    assert "permission" not in body
 
 
 def test_other_refusals_carry_their_code_and_no_permission(world):

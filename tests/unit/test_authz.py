@@ -249,15 +249,23 @@ def test_the_gate_keeps_its_refusals_and_names_the_missing_permission(permission
 
 def test_authorize_names_the_permission_it_refused():
     viewer = user("manager", COMPANY, company_role="viewer")
-    editor = user("manager", COMPANY)
     with pytest.raises(ForbiddenError) as missing:
         authorize(viewer, P.talent_manage, COMPANY)
-    with pytest.raises(ForbiddenError) as other_company:
-        authorize(editor, P.talent_manage, OTHER)
     with pytest.raises(ForbiddenError) as shared:
         authorize_shared(viewer, P.lookup_manage)
-    assert (missing.value.permission, other_company.value.permission, shared.value.permission) == (
-        "talent.manage", "talent.manage", "lookup.manage")
+    assert (missing.value.code, missing.value.permission) == ("forbidden", "talent.manage")
+    assert (shared.value.code, shared.value.permission) == ("forbidden", "lookup.manage")
+
+
+def test_authorize_refuses_another_companys_or_the_platforms_resource_as_other_company():
+    editor = user("manager", COMPANY)
+    with pytest.raises(ForbiddenError) as theirs:
+        authorize(editor, P.talent_manage, OTHER)
+    with pytest.raises(ForbiddenError) as platform:
+        authorize(editor, P.product_manage, None)
+    # The caller holds the permission, so the refusal names none.
+    assert (theirs.value.code, theirs.value.permission) == ("other_company", None)
+    assert (platform.value.code, platform.value.permission) == ("other_company", None)
 
 
 def test_one_gate_per_permission_marked_for_the_coverage_test():

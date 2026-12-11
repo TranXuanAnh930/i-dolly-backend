@@ -1875,6 +1875,17 @@ newly introduced.
       on a decline.
     - Verified: the full unit and integration suites pass, ruff clean.
 
+80. **Another company's record is refused as `other_company`** (found running the frontend's event
+    analytics page against the real backend). `authorize` refused a manager acting on another
+    company's (or a platform-owned) resource with `forbidden` plus the `permission` they *hold*, so
+    the frontend, which reads `permission` as missing, told an owner "You need the “View the console”
+    permission". Now that refusal is 403 `other_company` with no `permission`; `forbidden` +
+    `permission` means only a missing permission (`api-spec.md` §0, `rbac-handoff.md` §4).
+    - Tests: `test_authz.py` (another company and a platform-owned resource: `other_company`, no
+      permission; a missing permission still named), `test_api_contract.py` (the body over HTTP).
+      Attaching the permission again, or falling back to `forbidden`, each fails 2 tests.
+    - Verified: 879 unit and all integration tests pass, ruff clean.
+
 81. **Analytics pipeline and unpaid-win sweep: the remaining test gaps** (tests only; review of
     items 69 and 71).
     - `tests/integration/test_analytics.py` (8 new): a lottery win paid by mock writes one

@@ -74,8 +74,10 @@ Who holds what (`plans/rbac-redesign.md` §3.4). A manager's column is their `co
   fall back to the status code.
 - A `403` `forbidden` for a missing permission adds `permission`, the one the caller would need,
   e.g. `{"detail": "Missing permission: buyer.read", "code": "forbidden", "permission":
-  "buyer.read"}`. It's there whether the route gate refused or the service did (another company's
-  resource). Other 403s (`no_company`, `company_inactive`, `fan_only_purchase`, …) have none.
+  "buyer.read"}`. It's there whether the route gate refused or a service did. A manager who holds
+  the permission but reaches another company's (or the platform's) resource gets `other_company`
+  instead, with no `permission`. Other 403s (`no_company`, `company_inactive`, `fan_only_purchase`,
+  …) have none either.
 
 | Code | Status | When |
 |---|---|---|
@@ -88,7 +90,8 @@ Who holds what (`plans/rbac-redesign.md` §3.4). A manager's column is their `co
 | `incorrect_password` | 400 | `PUT /profile/change-password`: old password wrong |
 | `email_taken` | 400 | Register / create manager with an existing email |
 | `already_verified` | 409 | `GET /account/verify` on a verified account |
-| `forbidden` | 403 | A permission the caller lacks (named in `permission`), or a manager acting outside their company |
+| `forbidden` | 403 | A permission the caller lacks (named in `permission`) |
+| `other_company` | 403 | A manager reaching another company's resource, or a platform-owned one (an ownerless product), with a permission they do hold |
 | `no_company` | 403 | A staff route called by a manager account that isn't attached to a company, or a `/companies/me` route called by an admin |
 | `company_inactive` | 403 / 409 | A staff route called by a manager of a deactivated company (403); inviting to, or re-sending an invitation of, a deactivated company (409) |
 | `last_owner` | 409 | A change that would take away a company's last active owner while the company still has other active members or a live invitation, or while that owner stays on with another role (role change, removal, deactivation, promote/demote, `DELETE /profile/delete`) |
@@ -1522,5 +1525,6 @@ purchases by up to one ETL interval (60 s by default).
   `by_day` (`[{day, sale_method, tickets_sold, revenue}]`, days in Japan time), `lottery`
   (`{entries, wins, losses, paid_wins, win_rate, payment_rate}`; the rates are `null` until there
   is something to divide by)
-- Errors: `403` (a fan, or a manager of another company), `404` (unknown concert), `429` (30/min)
-- UI: manager event page, sales/analytics tab
+- Errors: `403` (`forbidden` for a fan, `other_company` for a manager of another company), `404`
+  (unknown concert), `429` (30/min)
+- UI: the console's event analytics page (`/console/events/:id/analytics`)
