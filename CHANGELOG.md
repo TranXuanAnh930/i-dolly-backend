@@ -15,6 +15,11 @@ Dates are the release commit dates (JST). Bug numbers refer to `docs/bugs.md`.
 
 ## Unreleased
 
+- **Changed — another company's record is refused with `other_company`.** A manager who holds the
+  permission but reaches another company's resource, or a platform-owned one, now gets 403 with code
+  `other_company` and no `permission` (it was `forbidden` naming a permission the caller holds, which
+  the frontend showed as "You need the … permission"). `permission` now only ever names a missing
+  permission.
 - **Added — permissions in `/profile/me` and in 403s.** `GET /profile/me` adds `company` (`id`, `name`,
   `role`, `is_active`) and `permissions`, the list of what the account may do; show staff UI from it
   instead of role strings. A 403 for a missing permission adds `permission` to the body. `api-spec.md`
