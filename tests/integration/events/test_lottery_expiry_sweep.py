@@ -235,3 +235,52 @@ def test_the_sweep_is_scheduled_by_beat():
     assert entry["task"] == "app.tasks.maintenance.expire_unpaid_lottery_wins"
     assert entry["schedule"] == float(settings.LOTTERY_SWEEP_INTERVAL_SECONDS)
     assert "app.tasks.maintenance" in celery_app.conf.include
+
+
+def test_a_run_takes_the_oldest_deadlines_first_and_the_next_run_takes_the_rest(scenario):
+    sweep()  # the integration DB is shared: start with nothing overdue
+    tier = scenario.ticket_type(sold_quantity=3)
+    newest, oldest, middle = [scenario.won_ticket(scenario.fan().id, tier.id, deadline_delta=timedelta(hours=-h))
+                              for h in (1, 3, 2)]
+
+    with db_session() as db:
+        result = LotteryExpiryService.sweep(db, batch_size=2)
+    assert result.expired_tickets == 2
+    assert [reload(Ticket, t.id).status for t in (oldest, middle, newest)] == [
+        TicketStatus.expired, TicketStatus.expired, TicketStatus.pending_payment]
+    assert reload(TicketType, tier.id).sold_quantity == 1
+
+    sweep()
+    assert reload(Ticket, newest.id).status == TicketStatus.expired
+    assert reload(TicketType, tier.id).sold_quantity == 0
+
+
+def test_a_cache_failure_does_not_stop_the_sweep(scenario, no_cache):
+    no_cache.side_effect = RuntimeError("redis is down")
+    _, ticket_type, ticket = win(scenario)
+    result = sweep()
+    assert result.expired_tickets >= 1
+    assert reload(Ticket, ticket.id).status == TicketStatus.expired
+    assert reload(TicketType, ticket_type.id).sold_quantity == 0
+
+
+def test_one_run_clears_the_cached_page_of_every_concert_it_touched(scenario, no_cache):
+    other = Scenario()
+    try:
+        _, first, _ = win(scenario)
+        _, second, _ = win(other)
+        sweep()
+        no_cache.assert_any_call(first.concert_id)
+        no_cache.assert_any_call(second.concert_id)
+    finally:
+        other.cleanup()
+
+
+def test_an_expired_win_never_counts_as_paid_in_analytics(scenario):
+    from app.db.models.shared import DomainEvent
+    fan, _, ticket = win(scenario)
+    sweep()
+    with pytest.raises(TicketNotPayableError):
+        pay(fan.id, ticket.id)
+    with db_session() as db:
+        assert db.query(DomainEvent).filter(DomainEvent.aggregate_id == ticket.id).all() == []

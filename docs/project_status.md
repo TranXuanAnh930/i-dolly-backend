@@ -1886,6 +1886,25 @@ newly introduced.
       Attaching the permission again, or falling back to `forbidden`, each fails 2 tests.
     - Verified: 879 unit and all integration tests pass, ruff clean.
 
+81. **Analytics pipeline and unpaid-win sweep: the remaining test gaps** (tests only; review of
+    items 69 and 71).
+    - `tests/integration/test_analytics.py` (8 new): a lottery win paid by mock writes one
+      `ticket.paid` marked `lottery`, a declined one writes none, a declined mock order writes no
+      `order.confirmed`; the report over HTTP gives each day and sale method in order with the
+      win and payment rates (rounded to 4 places); a viewer reads it and a deactivated company's
+      manager gets `company_inactive`; an ETL run stops at its batch limit and the next run takes
+      the rest; a draw that refuses (entries still open) writes no `lottery.entry_decided`; the
+      ETL task closes its session.
+    - `tests/integration/events/test_lottery_expiry_sweep.py` (4 new): a run takes the oldest
+      deadlines first up to its batch size and the next run takes the rest; a cache failure doesn't
+      stop the sweep; one run clears the cached page of every concert it touched; an expired win
+      never produces a `ticket.paid` event.
+    - Mutations caught (12): an event written on a declined order or win, none written for a mock
+      win, the rates' rounding, the days' order, the ETL's batch cap, the draw's window check, the
+      task's `close()`, the sweep's ordering and limit, its cache-error guard, and clearing only one
+      concert.
+    - Verified: 878 unit and 677 integration tests pass, ruff clean.
+
 ## 5. Deliberately deferred — next phase, not forgotten
 
 - ~~**Group/idol CRUD success-path integration coverage**~~ — **DONE**:
