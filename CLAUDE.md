@@ -63,6 +63,8 @@ Don't re-derive these from the code — read the docs first, they're kept curren
 - **`docs/test-coverage.md`** — measured line coverage per package/file, what each test suite
   proves, and the known gaps. Read this before adding tests, so you target what's actually
   uncovered.
+- **`docs/it-test-cases.md`** — manual integration test cases to run on dev before a release, for
+  what is under *Unreleased* in `CHANGELOG.md`. Replace its cases each release.
 - **`docs/deployment.md`** — how to actually deploy this: Render (API), Supabase (Postgres), an
   S3-compatible bucket (image uploads), and Render's Key Value add-on (Redis). Read this before
   touching env-var handling, CORS, or storage/cache backend selection.
