@@ -259,7 +259,7 @@ ownership, and ticket/concert router error mapping; a service-level suite for
 **`docs/test-coverage.md`**.
 
 **Manual integration tests on dev** (before a release): **`docs/it-test-cases.md`** lists the
-cases for what is under *Unreleased* in `CHANGELOG.md` (149 cases, written 2026-12-09: the
+cases for what is under *Unreleased* in `CHANGELOG.md` (157 cases, written 2026-12-09, updated 2026-12-12: the
 authorization redesign, the one console, analytics, the unpaid-win sweep, #37, #38). They check
 what only a real deployment shows (migrations and scheduled jobs on dev, real emails, the deployed
 frontend against the deployed API, pre-migration data); the automated suites prove the logic.

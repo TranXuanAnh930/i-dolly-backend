@@ -4,9 +4,10 @@ English | [日本語](it-test-cases_JP.md)
 
 Manual integration tests to run on the dev deployment (Render API and worker, Supabase, the
 frontend built from `i-dolly-frontend`'s `develop`) before the release that ships what is under
-*Unreleased* in `CHANGELOG.md`. Written 2026-12-09, for `develop` at `5057fe7` (backend) and
-`d30f1f7` (frontend): the authorization redesign (backend phases 0–5, frontend F0–F5, one console
-at `/console/*`) and the other unreleased changes (analytics, the unpaid-win sweep, #37, #38).
+*Unreleased* in `CHANGELOG.md`. Written 2026-12-09 and updated 2026-12-12, for `develop` at
+`7783643` (backend) and `3b8ff6a` (frontend): the authorization redesign (backend phases 0–5,
+frontend F0–F5, one console at `/console/*`, the `other_company` refusal) and the other
+unreleased changes (analytics and its page, the unpaid-win sweep, #37, #38).
 
 The automated suites already prove the logic (`test-coverage.md`, CI, and the frontend's mocked
 and live Playwright suites). These cases check what only a real deployment shows: the migrations
@@ -18,7 +19,7 @@ two domains and their cookies, and the data that was on dev before the migration
 - **URLs.** `{FRONTEND}` and `{API}` in the steps are the dev frontend and API. The API cases use
   Swagger at `{API}/docs`: copy the account's bearer token from DevTools (the `Authorization`
   header of any API request) and use **Authorize**.
-- **Builds.** Backend `develop` at `5057fe7` or later, frontend `develop` at `d30f1f7` or later,
+- **Builds.** Backend `develop` at `7783643` or later, frontend `develop` at `3b8ff6a` or later,
   migration head `1a6d3f8c2b47`.
 - **Inboxes.** About six addresses you can read (plus-addresses of one mailbox work): inbox 1 to 6
   in the steps. Invitations to `@example.com` can't be opened unless the dev worker logs emails
@@ -54,10 +55,10 @@ depends on.
 | The one console (F5) (`CON-`) | 22 | 11 | Old URL redirects, the admin's company picker, platform products, cancel and draw. |
 | Admin users and companies (`ADM-`) | 15 | 8 | Users page, company deactivation, a new company's first owner, the deprecated routes. |
 | Audit log (`AUD-`) | 10 | 3 | The owner's activity, the admin's whole log, each audited action. |
-| API refusals (`API-`) | 18 | 12 | Refusals in every domain (viewer, another company, platform-only routes, #41, #43), checked in Swagger. |
+| API refusals (`API-`) | 19 | 13 | Refusals in every domain (viewer, another company, platform-only routes, #41, #43), checked in Swagger. |
 | Regression (`REG-`) | 15 | 6 | The fan flows and the rest of the app still work. |
-| Other unreleased changes (`UNR-`) | 11 | 4 | Analytics, the unpaid-win sweep, #37, #38 and the busy message. |
-| **Total** | **149** | **80** | |
+| Other unreleased changes (`UNR-`) | 18 | 8 | Analytics and its page, the unpaid-win sweep, #37, #38 and the busy message. |
+| **Total** | **157** | **85** | |
 
 ## 3. Cases
 
@@ -77,7 +78,7 @@ single head.
 
 #### DEP-02 · API and worker run the new code
 
-`P1` · Ops · **Account:** — · **Needs:** Dev API and worker redeployed from develop (backend 5057fe7
+`P1` · Ops · **Account:** — · **Needs:** Dev API and worker redeployed from develop (backend 7783643
 or later)
 
 **Steps**
@@ -91,7 +92,7 @@ schedule includes prune-audit-events (the 90-day audit cleanup).
 
 #### DEP-03 · Frontend runs the new build
 
-`P1` · UI · **Account:** OWNER-A · **Needs:** Dev frontend deployed from develop (d30f1f7 or later)
+`P1` · UI · **Account:** OWNER-A · **Needs:** Dev frontend deployed from develop (3b8ff6a or later)
 
 **Steps**
 
@@ -664,7 +665,9 @@ both land on /console/companies.
 3. Open /console/idols/{Nova idol id}/edit; change the name; Save.
 
 **Expected:** Step 2: only Starlight's rows. Step 3: the form doesn't load the Nova idol, and Save
-is refused with an error message. The Nova idol is unchanged (check as OWNER-A).
+is refused with "This belongs to another company (or to the platform), so you can't open or change
+it." (API code other_company), not a "You need the … permission" message. The Nova idol is unchanged
+(check as OWNER-A).
 
 #### PERM-12 · Staff can't buy
 
@@ -1374,7 +1377,8 @@ no raw action codes.
 
 1. As OWNER-B: PATCH /idols/activate/{a Nova idol id}.
 
-**Expected:** 403 {"code":"forbidden","permission":"talent.manage"}. The idol is unchanged.
+**Expected:** 403 {"code":"other_company"} with no permission key (OWNER-B holds talent.manage; the
+idol is another company's). The idol is unchanged.
 
 #### API-04 · A deactivated company's manager
 
@@ -1441,8 +1445,9 @@ product.manage, order.fulfil, lookup.manage, buyer.read. Nothing changes.
    /concerts/lottery-draw/{id}, GET /products/{id}/sales, GET /tickets/concert/{id}/sales, GET
    /lottery_entries/concert/{id}/results, GET /analytics/concerts/{id}.
 
-**Expected:** Each 403 (forbidden, naming the permission). Nova's records are unchanged (check as
-OWNER-A).
+**Expected:** Each 403 with code other_company and no permission key, except PATCH /order/{id}/ship,
+which answers a plain 403 forbidden, also with no permission key. Nova's records are unchanged
+(check as OWNER-A).
 
 #### API-10 · Only the holder and admins read a ticket (#43)
 
@@ -1452,8 +1457,8 @@ OWNER-A).
 
 1. GET /tickets/{FAN's ticket id} as OWNER-A, as ADMIN, as FAN, and as another fan.
 
-**Expected:** OWNER-A: 403 (even for a ticket to Nova's event). ADMIN and FAN: 200. The other fan:
-403.
+**Expected:** OWNER-A: 403, a plain forbidden with no permission key (even for a ticket to Nova's
+event). ADMIN and FAN: 200. The other fan: 403.
 
 #### API-11 · Platform-only routes refuse managers
 
@@ -1478,7 +1483,9 @@ same calls work.
    /products/{id}/image, POST /merch_details/add for it with a Nova idol.
 2. PATCH /order/{an order holding only that product}/ship.
 
-**Expected:** All 403: a manager can't change, claim or ship a platform product. As ADMIN they work.
+**Expected:** PUT update, PATCH activate, POST image and POST merch_details/add: 403 other_company
+with no permission key (a platform product belongs to no company). The ship in step 2: a plain 403
+forbidden, no permission key. As ADMIN they all work.
 
 #### API-13 · Lookups: managers add, only admins delete
 
@@ -1546,6 +1553,20 @@ Both answer again after the minute.
 1. While OWNER-A is Nova's only owner and others are on the team: DELETE /profile/delete as OWNER-A.
 
 **Expected:** 409 with code last_owner. The account still works.
+
+#### API-19 · 403 tells a missing permission from someone else's record
+
+`P1` · API · **Account:** VIEWER-A, OWNER-B, FAN · **Needs:** TEAM-03
+
+**Steps**
+
+1. As VIEWER-A: PUT /idols/update/{a Nova idol id}.
+2. As OWNER-B: the same call.
+3. As FAN: GET /idols/manager-idols-page.
+
+**Expected:** Step 1: 403 forbidden with permission talent.manage. Step 2: 403 other_company with no
+permission key. Step 3: 403 forbidden with permission console.read. The console shows "You need the
+… permission" only for the first and third.
 
 ### 3.9 Regression
 
@@ -1741,7 +1762,8 @@ instances would run them twice).
 
 #### UNR-02 · Analytics count a direct-sale purchase
 
-`P1` · API · **Account:** OWNER-A, FAN · **Needs:** No analytics page in the frontend: API only
+`P1` · API · **Account:** OWNER-A, FAN · **Needs:** The analytics page shows the same numbers
+(UNR-12)
 
 **Steps**
 
@@ -1774,7 +1796,8 @@ two. win_rate and payment_rate are null before there are entries or wins, number
 1. GET /analytics/concerts/{a Nova concert} as each account.
 2. As ADMIN, with a random UUID.
 
-**Expected:** ADMIN and VIEWER-A: 200 (console.read is enough). OWNER-B and FAN: 403. Step 2: 404.
+**Expected:** ADMIN and VIEWER-A: 200 (console.read is enough). OWNER-B: 403 other_company with no
+permission key. FAN: 403 forbidden naming console.read. Step 2: 404.
 
 #### UNR-05 · An unpaid lottery win expires on schedule
 
@@ -1866,6 +1889,98 @@ shows only if the burst queues your request.)
 2. After the ETL, read by_day.
 
 **Expected:** The sale is on the Japan date (the UTC date + 1).
+
+#### UNR-12 · Owner opens an event's analytics page
+
+`P1` · UI · **Account:** OWNER-A · **Needs:** UNR-02, UNR-03, a minute after the purchases
+
+**Steps**
+
+1. Events › the row of an event with sales (REG-03, REG-05) › Analytics.
+2. Compare the five tiles with GET /analytics/concerts/{id} from UNR-02.
+3. Read the lottery funnel.
+
+**Expected:** The address is /console/events/{id}/analytics?title=…. Tiles: tickets sold, revenue
+(tax incl.), lottery entries, win rate, winners who paid, equal to the API (a rate with nothing to
+divide by shows a dash). The funnel shows entries → wins → paid with each stage's share of the one
+before. A note says numbers trail purchases by about a minute and skip sales from before analytics.
+
+#### UNR-13 · The daily chart, its tooltip and the table view
+
+`P1` · UI · **Account:** OWNER-A · **Needs:** UNR-12
+
+**Steps**
+
+1. On the page, Tickets: hover or tab through the days.
+2. Switch to Revenue.
+3. Switch to Table.
+
+**Expected:** Step 1: one stacked bar per day (direct sale and lottery), days between the first and
+last sale with no sales as gaps; the tooltip lists Direct sale, Lottery and Total for that day. Step
+2: the axis and tooltips show yen (¥). Step 3: the same numbers per day in a table, days as
+YYYY-MM-DD.
+
+#### UNR-14 · Who can open the analytics page
+
+`P1` · UI · **Account:** VIEWER-A, ADMIN, FAN · **Needs:** TEAM-03, UNR-12
+
+**Steps**
+
+1. VIEWER-A: Events › Analytics on a Nova event.
+2. ADMIN: open the same URL with and without a company picked.
+3. FAN: type /console/events/{id}/analytics.
+
+**Expected:** Steps 1 and 2: the page loads with the numbers (console.read is enough; an admin reads
+every company's event). Step 3: lands on /events.
+
+#### UNR-15 · Another company's event says so
+
+`P1` · UI · **Account:** OWNER-B · **Needs:** UNR-12
+
+**Steps**
+
+1. Type /console/events/{a Nova event id}/analytics.
+
+**Expected:** The page shows "This belongs to another company (or to the platform), so you can't
+open or change it." and no tiles or charts. OWNER-B stays on the page: not logged out, not sent to
+the console home, and no error toast repeats.
+
+#### UNR-16 · An event with no sales or entries
+
+`P2` · UI · **Account:** OWNER-A · **Needs:** A fresh event
+
+**Steps**
+
+1. Open the analytics page of a new event with no purchases.
+
+**Expected:** Tiles show 0, and a dash for win rate and winners who paid. "No paid tickets yet." and
+"No lottery entries for this event." replace the chart and the funnel.
+
+#### UNR-17 · Analytics page in Japanese and on a phone
+
+`P3` · UI · **Account:** OWNER-A · **Needs:** UNR-12
+
+**Steps**
+
+1. Switch to 日本語; open the page.
+2. DevTools device mode, 390 px wide.
+
+**Expected:** Step 1: the title, tiles, controls, legend, day labels and funnel are in Japanese; no
+raw keys. Step 2: the tiles are two to a row, the last one full width; the chart fits the screen
+with readable day labels; nothing overflows.
+
+#### UNR-18 · Days are Japan days whatever the browser's time zone
+
+`P3` · UI · **Account:** OWNER-A · **Needs:** UNR-12
+
+**Steps**
+
+1. Open the page with the browser in a time zone far from Japan (DevTools › Sensors ›
+   America/Los_Angeles).
+2. Compare the day labels and the table's days with by_day from the API.
+
+**Expected:** The day labels and table days equal the API's Japan dates exactly; none shifted by a
+day.
 
 ## 4. What these cases don't cover
 
