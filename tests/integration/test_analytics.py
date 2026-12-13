@@ -418,3 +418,118 @@ def test_the_etl_task_is_registered_and_scheduled():
     entry = celery_app.conf.beat_schedule["analytics-etl"]
     assert entry["task"] == analytics.run_etl.name == "app.tasks.analytics.run_etl"
     assert entry["schedule"] == float(settings.ANALYTICS_ETL_INTERVAL_SECONDS)
+
+
+# ─── coverage of the remaining paths ───────────────────────────
+
+def test_a_mock_payment_of_a_lottery_win_writes_a_lottery_ticket_paid_event(lottery_win):
+    from tests.integration.events.test_won_ticket_checkout import AMOUNT, pay
+    with patch("app.celery_app.celery_app.send_task"):
+        pay(lottery_win["fan"].id, lottery_win["ticket"].id)
+    [event] = events_for([lottery_win["ticket"].id])
+    assert event.event_type == "ticket.paid"
+    assert event.payload == {"user_id": str(lottery_win["fan"].id),
+                             "concert_id": str(lottery_win["ticket_type"].concert_id),
+                             "ticket_type_id": str(lottery_win["ticket_type"].id),
+                             "sale_method": "lottery", "amount": AMOUNT}
+
+
+def test_a_declined_mock_payment_of_a_lottery_win_writes_no_event(lottery_win):
+    from tests.integration.events.test_won_ticket_checkout import pay
+    with patch("app.celery_app.celery_app.send_task"):
+        pay(lottery_win["fan"].id, lottery_win["ticket"].id, simulate_succ=False)
+    assert events_for([lottery_win["ticket"].id]) == []
+
+
+def test_a_declined_mock_order_writes_no_event(merch):
+    seed, fan, product = merch["seed"], merch["fan"], merch["product"]
+    headers = seed.headers(fan)
+    assert client.post("/cart/add_cart", json={"product_id": str(product.id), "quantity": 1}, headers=headers).status_code == 200
+    payload = {"amount": with_tax(product.price), "shipping_address_id": str(seed.address(fan.id).id),
+               "gateway": "mock", "simulate_succ": False, "idempotency_key": str(uuid.uuid4())}
+    with patch("app.celery_app.celery_app.send_task"):
+        client.post("/order/checkout", json=payload, headers=headers)
+    with db_session() as db:
+        confirmed = db.query(DomainEvent).filter(DomainEvent.event_type == "order.confirmed",
+                                                 DomainEvent.payload["user_id"].astext == str(fan.id)).all()
+    assert confirmed == []
+
+
+def test_the_report_gives_each_day_and_method_in_order_with_the_funnel_rates(direct_sale):
+    seed, company, concert = direct_sale["seed"], direct_sale["company"], direct_sale["concert"]
+    day1 = datetime(2026, 12, 1, 3, 0, tzinfo=timezone.utc)
+    day2 = day1 + timedelta(days=1)
+    fans = [uuid.uuid4() for _ in range(3)]
+    ticket_paid(concert.id, fans[0], 5500, "direct", day2)
+    ticket_paid(concert.id, fans[1], 5500, "direct", day1)
+    ticket_paid(concert.id, fans[2], 5500, "direct", day1)
+    ticket_paid(concert.id, fans[0], 8800, "lottery", day1)
+    for fan, result in zip(fans, ["won", "lost", "lost"], strict=True):
+        add_event("lottery.entry_created", {"user_id": str(fan), "campaign_id": "c", "concert_id": str(concert.id)}, day1)
+        add_event("lottery.entry_decided", {"user_id": str(fan), "campaign_id": "c", "concert_id": str(concert.id), "result": result}, day1)
+    run_etl()
+
+    body = client.get(f"/analytics/concerts/{concert.id}", headers=seed.headers(seed.user("manager", company.id))).json()
+    assert body["tickets_sold"] == 4
+    assert body["revenue"] == 3 * 5500 + 8800
+    assert body["by_day"] == [  # by day, then by sale method
+        {"day": "2026-12-01", "sale_method": "direct", "tickets_sold": 2, "revenue": 11000},
+        {"day": "2026-12-01", "sale_method": "lottery", "tickets_sold": 1, "revenue": 8800},
+        {"day": "2026-12-02", "sale_method": "direct", "tickets_sold": 1, "revenue": 5500},
+    ]
+    assert body["lottery"] == {"entries": 3, "wins": 1, "losses": 2, "paid_wins": 1, "win_rate": 0.3333, "payment_rate": 1.0}
+
+
+def test_a_viewer_reads_the_report_and_a_deactivated_company_does_not(direct_sale):
+    from app.db.models.talent import ManagementCompany
+    seed, company, concert = direct_sale["seed"], direct_sale["company"], direct_sale["concert"]
+    url = f"/analytics/concerts/{concert.id}"
+    viewer = seed.user("manager", company.id, company_role="viewer")
+    assert client.get(url, headers=seed.headers(viewer)).status_code == 200
+
+    with db_session() as db:
+        db.get(ManagementCompany, company.id).is_active = False
+        db.commit()
+    refused = client.get(url, headers=seed.headers(seed.user("manager", company.id)))
+    assert refused.status_code == 403
+    assert refused.json()["code"] == "company_inactive"
+
+
+def test_a_run_stops_after_its_batch_limit_and_the_next_run_takes_the_rest():
+    run_etl()  # the integration DB is shared: start from an empty queue
+    concert = uuid.uuid4()
+    for _ in range(5):
+        ticket_paid(concert, uuid.uuid4(), 100)
+
+    with db_session() as db:
+        assert AnalyticsEtl.run(db, batch_size=2, max_batches=2) == 4
+    assert sum(n for n, _ in sales(concert).values()) == 4
+    assert run_etl() == 1
+    assert sum(n for n, _ in sales(concert).values()) == 5
+
+
+def test_a_draw_that_refuses_writes_no_decided_events():
+    from app.exception.common import BadRequestError
+    admin, company, venue, concert, tier, campaign, fan_ids = build_drawable_concert(total_quantity=1, entrant_count=2)
+    try:
+        with db_session() as db:
+            db.get(LotteryCampaign, campaign.id).entry_end_at = datetime.now(timezone.utc) + timedelta(hours=1)
+            db.commit()
+        with db_session() as db, pytest.raises(BadRequestError):
+            LotteryDrawService.draw_lottery(db, admin, concert.id)
+        with db_session() as db:
+            decided = db.query(DomainEvent).filter(DomainEvent.event_type == "lottery.entry_decided",
+                                                   DomainEvent.payload["concert_id"].astext == str(concert.id)).all()
+        assert decided == []
+    finally:
+        cleanup_concert_scenario(company.id, venue.id, fan_ids + [admin.id])
+
+
+def test_the_etl_task_runs_the_etl_and_closes_its_session():
+    from app.tasks import analytics
+    fake_db = object.__new__(type("S", (), {"close": lambda self: setattr(self, "closed", True)}))
+    with patch.object(analytics, "session", return_value=fake_db), \
+         patch.object(analytics.AnalyticsEtl, "run", return_value=7) as run:
+        assert analytics.run_etl() == 7
+    run.assert_called_once_with(fake_db)
+    assert fake_db.closed

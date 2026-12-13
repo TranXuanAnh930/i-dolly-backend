@@ -6,10 +6,10 @@
 `project_status_JP.md` とは分けています: 数値が意味のある形で動いたら、個々の数字を手で編集するのではなく、下記の
 コマンドを再実行して表を更新してください。
 
-**計測日:** 2026-09-29。`develop`（`e100b11`）とマネージャーページの認証修正をマージした後の
-`refactor/add-test-coverage` 上。**結果:** 923 件成功、0 件失敗、0 件スキップ。`app/` の **行カバレッジ 94.6%**
-（5,907 / 6,242 ステートメント）。`develop` の `3abc98b` 時点の 85.3%（745 テスト、6,211 ステートメント）から上昇。
-以下のすべての「Before」列はこの時点を基準にしている。
+**計測日:** 2026-12-11。`develop`（`7783643`）をマージした `test/analytics-and-sweep-gaps` 上。
+**結果:** 1,556 件成功、0 件失敗、0 件スキップ。`app/` の **行カバレッジ 96.5%**（7,547 / 7,819 ステートメント）。
+2026-09-29 のスナップショットの 94.6%（923 テスト、6,242 ステートメント）から上昇。下の §4 と §5 は、そのスナップ
+ショットの「各スイートが証明していること」を残し、まだカバーされていないものを更新した。その前後の数値は過去のもの。
 
 ## 1. 計測方法
 
@@ -28,35 +28,39 @@ CI の `test` ジョブ（`.github/workflows/test.yml`）と同じ方法を、�
 
 | スイート | テスト数 | 単独での行カバレッジ | Postgres が必要か |
 |---|---:|---:|---|
-| `tests/unit` | 531 | 66% | 不要（モックの `Session`、`fakeredis`） |
-| `tests/integration` | 392 | — | 必要（本物の Postgres。Redis は `fakeredis`） |
-| **両方** | **923** | **94.6%** | |
+| `tests/unit` | 879 | 78% | 不要（モックの `Session`、`fakeredis`） |
+| `tests/integration` | 677 | 90% | 必要（本物の Postgres。Redis は `fakeredis`） |
+| **両方** | **1,556** | **96.5%** | |
 
-ルーター、実際の SQL、DB トリガーは結合テストスイートでしか実行されないため、ユニットテストスイート単独では 66% に
-とどまる。2 つのスイートは補完関係にあり、どちらも単独で合計に到達することを意図していない。
+各スイートは単独でこの数字になる: ユニットテストは 78%（2026-09-29 は 66%）、結合テストは 90%。ルーター、実際の SQL、
+DB トリガーは主に結合テストで実行されるため、ユニットテスト単独では低めになる。2 つのスイートは補完関係にある。
 
 ## 3. パッケージ別
 
-| パッケージ | ステートメント数 | Before | After |
+| パッケージ | ステートメント数 | 2026-09-29 | 現在 |
 |---|---:|---:|---:|
-| `app/services` | 2498 | 89.4% | 96.9% |
-| `app/router` | 1589 | 68.1% | 86.2% |
-| `app/schema` | 887 | 98.6% | 99.5% |
-| `app/db` | 541 | 100.0% | 100.0% |
-| `app/cache` | 327 | 97.6% | 98.8% |
-| `app/utils` | 195 | 58.5% | 85.1% |
-| `app/exception` | 81 | 79.0% | 100.0% |
-| `app/deps` | 48 | 100.0% | 100.0% |
-| `app/config` | 40 | 100.0% | 100.0% |
-| `app/tasks` | 31 | 0.0% | 100.0% |
-| `app/celery_app` | 5 | 100.0% | 100.0% |
-| **合計** | **6242** | **85.3%** | **94.6%** |
+| `app/services` | 3101 | 96.9% | 97.6% |
+| `app/router` | 1794 | 86.2% | 89.9% |
+| `app/schema` | 1035 | 99.5% | 99.6% |
+| `app/db` | 636 | 100.0% | 100.0% |
+| `app/cache` | 428 | 98.8% | 98.1% |
+| `app/utils` | 238 | 85.1% | 100.0% |
+| `app/authz` | 195 | —（新規） | 98.5% |
+| `app/exception` | 170 | 100.0% | 99.4% |
+| `app/tasks` | 86 | 100.0% | 100.0% |
+| `app/config` | 58 | 100.0% | 100.0% |
+| `app/deps` | 42 | 100.0% | 100.0% |
+| `app/middleware` | 28 | —（新規） | 100.0% |
+| `app/celery_app`、`app/__init__` | 8 | 100.0% | 100.0% |
+| **合計** | **7819** | **94.6%** | **96.5%** |
 
 `app/db` と `app/schema` がほぼ 100% なのは、主にモデルとスキーマのモジュールが宣言的で、インポート時に実行される
 ためである。そのカバレッジは正しさについてほとんど何も語らない。その裏にあるトリガーや制約の振る舞いこそが、以下の
 結合テストがチェックしているものである。
 
-## 4. 今回追加したものと、各スイートが証明していること
+## 4. 2026-09-29 の作業で追加したものと、各スイートが証明していること
+
+（過去のもの: 以下のファイルと数値はその作業のもの。それ以降に追加したものはこの節の最後に書いた。）
 
 5 ポイント以上変動したファイル:
 
@@ -134,38 +138,55 @@ CI の `test` ジョブ（`.github/workflows/test.yml`）と同じ方法を、�
   クライアントを使った S3 バックエンド（アップロード、サイズ上限、バケットの欠如、3 種類すべての公開 URL の形）。
   `get_storage()` によるバックエンドの選択とキャッシュ。
 
+### それ以降
+
+- **認可**: `tests/unit/test_authz.py`、`tests/unit/test_route_permissions.py`、
+  `tests/integration/test_api_contract.py`。ロール → 権限の表、`authorize` と `scope_for`。入口のあるルートの見出しが
+  `api-spec_JP.md` でその入口の権限を書いていること、表が `app/authz/roles.py` と一致することを確認するドリフトの
+  テスト。ロールごとの `/profile/me` と 403 の本文（足りない権限を示す `forbidden`、権限を示さない `other_company`）。
+- **招待とチーム**: `tests/integration/identity/`（`test_invitations.py`、`test_team_members.py`、
+  `test_team_concurrency.py`）。招待 → 受諾の一巡、ロールの変更、外すこと、並行した変更を含む最後のオーナーのルール。
+- **監査ログ**: `tests/unit/test_audit.py`、`tests/integration/shared/test_audit_log.py`。変更と同じトランザクション
+  で書かれるイベント、読み取りのルート、90 日の削除タスク。
+- **分析**: `tests/integration/test_analytics.py`（28 件）。すべての支払いの経路からのアウトボックスのイベント、
+  ちょうど 1 回の ETL（並行した実行、バッチの途中の失敗、再構築）、日本の日付、レポートのスコープと数値。
+- **未払いの当選の掃除**: `tests/integration/events/test_lottery_expiry_sweep.py`（19 件）。期限切れと席の解放、
+  支払いのキャンセル、遅れた支払いとの競合、バッチ処理とキャッシュの失敗。
+- **PayPal**: `tests/unit/test_paypal_client.py` と `test_paypal_client_http.py`（HTTP の経路と webhook の署名の確認）、
+  `tests/integration/marketplace/test_paypal_decline.py`、`test_abandoned_paypal.py`、
+  `test_paypal_capture_unavailable.py`。
+
 ## 5. まだカバーされていないもの
 
 90% 未満のファイル:
 
 | ファイル | カバレッジ | 未実行のステートメント数 |
 |---|---:|---:|
-| `app/utils/paypal_client.py` | 51.7% | 28 |
-| `app/router/talent/idol_color.py` | 55.3% | 21 |
-| `app/router/marketplace/category.py` | 59.5% | 15 |
-| `app/router/talent/position.py` | 62.1% | 25 |
-| `app/router/marketplace/album_detail.py` | 64.6% | 17 |
-| `app/router/marketplace/merch_detail.py` | 64.6% | 17 |
-| `app/router/events/lottery_campaign.py` | 67.2% | 20 |
-| `app/router/events/ticket_type.py` | 67.9% | 18 |
-| `app/router/marketplace/genre.py` | 68.5% | 17 |
-| `app/router/events/lottery_entry.py` | 72.2% | 15 |
-| `app/router/events/direct_sale_campaign.py` | 73.8% | 16 |
-| `app/router/talent/management_company.py` | 80.9% | 9 |
+| `app/router/talent/idol_color.py` | 56.5% | 20 |
+| `app/router/talent/position.py` | 63.9% | 22 |
+| `app/router/marketplace/merch_detail.py` | 69.8% | 16 |
+| `app/router/events/lottery_campaign.py` | 70.0% | 18 |
+| `app/router/events/ticket_type.py` | 70.9% | 16 |
+| `app/router/marketplace/genre.py` | 71.4% | 14 |
+| `app/router/marketplace/category.py` | 74.4% | 10 |
+| `app/router/events/lottery_entry.py` | 76.0% | 12 |
+| `app/router/events/direct_sale_campaign.py` | 76.7% | 14 |
+| `app/router/marketplace/album_detail.py` | 81.1% | 10 |
 | `app/router/shared/inquiry.py` | 82.4% | 3 |
-| `app/services/events/lottery_entry_service.py` | 83.7% | 16 |
-| `app/router/marketplace/order.py` | 88.6% | 9 |
+| `app/services/events/lottery_entry_service.py` | 84.4% | 15 |
 
-- **`paypal_client.py`**: `get_access_token`、`verify_webhook_signature`、`create_order`/`capture_order` の HTTP エラー
-  の経路は PayPal の API を実際に呼び出す。これらをカバーするには `requests` のレスポンスをモックする必要がある。ここでの
-  本当の検証は、`project_status_JP.md` §7 のエンドツーエンドのサンドボックス購入である。
-- **小さな CRUD ルーター**（メンバーカラー、カテゴリ、ポジション、アルバム／グッズの詳細、ジャンル、キャンペーン、
-  券種、抽選の応募）: サービスはユニットテストされ、ロールのゲートは結合テストされている。足りないのは主に
-  `except ServiceError → HTTPException` の行で、これは今では完全にカバーされているルーターと同じパターンである。
-- **`lottery_entry_service.get_draw_results_for_concert`**: 抽選結果の読み取り（14 行）には、どちらのレベルでも
-  テストがない。
-- **`order.py` の `checkout_order`**: `PaymentFailedError` の分岐と、コミット後の確認メール。`single_placed_order` には
-  見つかった場合のテストがない。
+- **小さな CRUD ルーター**（メンバーカラー、ポジション、グッズとアルバムの詳細、キャンペーン、券種、ジャンル、
+  カテゴリ、抽選の応募）: サービスはユニットテストされ、ロールのゲートは結合テストされているが、足りないものの
+  大半（これら 11 のルーターの 155 ステートメントの約 70%）は **HTTP を通した成功の経路**: サービスの呼び出し、その後の
+  キャッシュの削除、`return`。成功する追加、更新、削除は、ほとんどルーターを通っていない。残りは
+  `except ServiceError → HTTPException` のマッピングである。これが残っている最大の穴。
+- **`lottery_entry_service.get_draw_results_for_concert`** とそのルート
+  （`GET /lottery_entries/concert/{id}/results`）: 抽選結果の読み取りには、どちらのレベルでも成功の経路のテストがない。
+- **`order.py`**: 残りは 2 行。スコープが「なし」のときの防御的な 403（ルートの入口が先に拒否する）と、
+  `single_placed_order` の 404。
+- **本物のサンドボックスでの PayPal**: `paypal_client.py` はモックした HTTP レスポンスで行カバレッジ 100% になったが、
+  本物のサンドボックスでの購入、本物の拒否、PayPal が HTTP エラーで拒否する場合（`bugs_JP.md` #8、#36）は
+  まだ手動（`project_status_JP.md` §7）。
 
 ## 6. これらの数値の限界
 
