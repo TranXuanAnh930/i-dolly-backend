@@ -15,7 +15,20 @@ Dates are the release commit dates (JST). Bug numbers refer to `docs/bugs.md`.
 
 ## Unreleased
 
-Nothing yet.
+**Upgrading:** before deploying, run the read-only pre-check in `docs/plans/integer-yen.md` on
+production. All zeros means the migrations change no values; a product with no price or a price of
+zero makes `9e4a6c1f3d52` fail, so fix those rows first. Release with the frontend's matching
+version (its product form takes whole yen and its order page reads `line_total`).
+
+- **Changed — money is whole yen.** Every price and total is an integer number of yen in the database
+  and the API. `price` fields take whole yen only (`1000.0` is still accepted, `1000.5` is a 422, at
+  most ¥10,000,000), and amounts come back as JSON integers (`1000`, not `1000.0`). `products.price`
+  is `NOT NULL` and above zero.
+- **Added — `line_total` on order items.** What was charged for the line, tax included. Totals on the
+  manager's orders page and product sales are summed from it.
+- **Fixed — order lines didn't add up to what was charged** (#44). Lines were shown as the taxed unit
+  price times quantity, while checkout taxes each line: 2 x ¥15 was charged ¥33 and shown as ¥34.
+  Existing orders are backfilled so their lines add up to their totals.
 
 ## 1.6.0 — 2026-12-22
 

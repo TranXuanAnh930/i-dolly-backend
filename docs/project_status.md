@@ -1910,6 +1910,28 @@ newly introduced.
       task's `close()`, the sweep's ordering and limit, its cache-error guard, and clearing only one
       concert.
     - Verified: 878 unit and 677 integration tests pass, ruff clean.
+82. **Money is whole yen** (`plans/integer-yen.md`; fixes `bugs.md` #44 and the "money as `float`"
+    code smell).
+    - Three migrations, one concern each: `7c2e4a9d1b30` turns `products.price`, `cart.price`,
+      `orders_items.price` and `ticket_types.price` into `INTEGER` and `cart.total_price` and
+      `orders.total_price` into `BIGINT`, rounding any fractional value half up through `NUMERIC`;
+      `8d3f5b0e2c41` adds `orders_items.line_total` (what was charged for the line), backfilled so
+      each order's lines add up to its total; `9e4a6c1f3d52` makes `products.price` `NOT NULL` with
+      `CHECK (price > 0)`. Run the plan's pre-check on production before deploying.
+    - `with_tax` is integer arithmetic (`(amount * 110 + 50) // 100`), identical to the old float
+      formula for every price (checked for all prices up to ¥200,000) and to the frontend's.
+    - The API takes whole yen only: `price` is `int` (products above 0, ticket types 0 or more, both
+      at most `MAX_PRICE_YEN`, ¥10,000,000); `1000.0` is accepted, `1000.5` is a 422. Amounts in
+      responses are JSON integers. Order items gain `line_total`; the manager's `company_total` and
+      product sales' `line_total` are summed from it.
+    - The `round(x, 2)` price comparisons and the audit log's `Decimal` conversion are gone.
+    - Tests: `tests/unit/test_money.py` (`with_tax` table shared with the frontend, the equivalence
+      check, whole-yen validation, integer JSON); `tests/integration/marketplace/test_integer_yen.py`
+      (2 x ¥15 is ¥33 for the order, the payment, the lines, the manager's page, product sales and
+      the fan's order; a fractional price is a 422; integer JSON); a migration test (half-up
+      rounding, the line backfill, the column types, the downgrade).
+    - Mutations caught: summing `price * quantity` again, and accepting a `float` price.
+    - Verified: 900 unit and 681 integration tests pass, ruff clean.
 
 ## 5. Deliberately deferred — next phase, not forgotten
 

@@ -144,6 +144,11 @@
 空のリストを持つオブジェクトを返す。空のカートでの `GET /cart/see_cart` は `{"items": [], "total_price": 0}` を返す。
 `404` は常に、特定のリソースが存在しないことを意味する。
 
+**お金は円の整数。** すべての価格と金額は円の JSON の整数（`1000` であり、`1000.0` ではない）。カタログの価格（商品、
+券種、カートの行）は税抜き、注文の合計、注文の明細の価格、`line_total`、決済、分析の売上は税込み。リクエストの `price` は
+整数でなければならない（`1000.0` は受け付け、`1000.5` は `422`）、最大 ¥10,000,000。税は 10 % で、行ごとに四捨五入する
+（`with_tax(単価 × 数量)`）。
+
 エラーではない決済の結果: 拒否されたモック決済は、注文またはチケットの `status: "cancelled"` とともに **200** を返す。
 PayPal の購入手続きは `status: "pending"` とともに **200** を返す。
 
@@ -796,7 +801,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 ### `POST /ticket_types/add` 🔒 `event.manage`
 公演の券種のティア（例:「VIP」、「一般」）— `sale_method` によって、抽選で販売するか、（実装されれば —
 `project_status_JP.md` §5 を参照）直接購入で販売するかが決まる。
-- リクエスト（`TicketTypeCreate`）: `tier`（str）、`price`（float、≥0）、`total_quantity`（int、≥0）、`sale_method`（str、
+- リクエスト（`TicketTypeCreate`）: `tier`（str）、`price`（円の int、≥0）、`total_quantity`（int、≥0）、`sale_method`（str、
   デフォルト `"lottery"`）、`concert_id`（uuid）
 - レスポンス（`TicketTypeRead`）: `id`、`sold_quantity`、`created_at` が加わる
 - UI: マネージャー — 公演の編集、「券種のティア」のセクション
@@ -1043,7 +1048,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 ### `GET /products/{id}/sales` 🔒 `console.read` (company-scoped)
 - リクエスト: クエリパラメータ `page`（デフォルト 1）、`limit`（デフォルト 10、最大 50）
 - レスポンス（`ProductSalesPageRead`）: `order_id`、`order_status`、`order_created_at`、`quantity`、`price`、
-  `line_total` のページ分けされた `data`
+  `line_total`（行ごとに請求した金額）のページ分けされた `data`
 - エラー: マネージャーの事務所の外なら `403`、未知の商品なら `404`
 - UI: マネージャー — 商品ごとの販売テーブル
 
@@ -1068,7 +1073,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 （JSON ではなく **multipart/form-data**）
 作られる商品にはアルバム／グッズの詳細がないので、所有者なしでプラットフォームのものになる。マネージャーは自分の
 事務所の商品を `POST /products/add_with_detail` で作る。
-- リクエスト（フォームのフィールド）: `name`（str）、`price`（float）、`description`（str）、`quantity`（int）、
+- リクエスト（フォームのフィールド）: `name`（str）、`price`（円の int、>0）、`description`（str）、`quantity`（int）、
   `category_id`（uuid）、`image`（ファイル、任意、アイドルの画像と同じ制約）
 - レスポンス: `{"msg": "Product added successfully"}` — 新しい商品の `id` を得るには再取得する
 - UI: マネージャー — 商品の作成。作成時には意図的にどの事務所にもスコープされない（`project_status_JP.md` §4 の
@@ -1219,7 +1224,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - UI: 商品が表示されるあらゆる場所の「カートに追加」ボタン
 
 ### `GET /cart/see_cart` 🔒 fan
-- レスポンス: スキーマで強制されていない。`{"items": [Cart...], "total_price": float}`
+- レスポンス: スキーマで強制されていない。`{"items": [Cart...], "total_price": int}`
 - UI: カートページ／カートのドロワー
 
 ### `DELETE /cart/delete_cart/{cart_id}` 🔒 fan
@@ -1261,7 +1266,8 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
   返る）
 - レスポンス（`Order`）: `id`、`user_id`、`shipping_address_id`、`total_price`、`status`
   （`"pending"|"confirmed"|"cancelled"` — `paypal` の購入手続きは、決済がキャプチャされるまで `"confirmed"` ではなく
-  `"pending"` で返ってくる）、`created_at`、`items`、`shippingstatus`（常に存在する — すべての注文は、後から遅延して
+  `"pending"` で返ってくる）、`created_at`、`items`（`product_id`、`product_name`、`quantity`、税込みの単価の `price`、
+  行ごとに請求した金額の `line_total`。明細の `line_total` の合計は `total_price` と一致する）、`shippingstatus`（常に存在する — すべての注文は、後から遅延して
   作成されるのではなく、同じ購入手続きのトランザクションで `"pending"` の `shipping_status` 行を得る）、
   `shippingaddress`
 - エラー: `404`（`cart_empty` / `address_not_found`）、`400`（`insufficient_stock`、`product_unavailable`、`amount_mismatch`、
@@ -1310,7 +1316,8 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - リクエスト: クエリパラメータ `page`（デフォルト 1）、`limit`（デフォルト 10、最大 50）、`company_id`（uuid、
   管理者のみ — マネージャーは常に自分の事務所のものを受け取る）
 - レスポンス（`ManagerOrdersPageRead`）: `id`、`buyer_name`、`buyer_email`、`status`、`created_at`、`items`（この事務所の
-  明細のみ。管理者は所有者のない商品の明細も受け取る）、`company_total`、`shippingstatus` のページ分けされた `data`
+  明細のみ。管理者は所有者のない商品の明細も受け取る）、`company_total`（それらの明細の `line_total` の合計）、`shippingstatus` の
+  ページ分けされた `data`
 - UI: マネージャー — 発送待ちの注文
 
 ### `GET /payment/status/order/{order_id}` 🔒 fan

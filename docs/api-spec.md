@@ -149,6 +149,12 @@ list, and the page endpoints (`/products/store-page`, `/concerts/events-page`, `
 `/groups/groups-page`) return their object with empty lists. `GET /cart/see_cart` on an empty cart
 returns `{"items": [], "total_price": 0}`. `404` always means a specific resource is missing.
 
+**Money is whole yen.** Every price and amount is a JSON integer number of yen (`1000`, never
+`1000.0`). Catalog prices (`products`, ticket types, cart lines) are tax-exclusive; order totals,
+order-item prices, `line_total`, payments and analytics revenue are tax-inclusive. A `price` in a
+request must be a whole number (`1000.0` is accepted, `1000.5` is a `422`), at most ¥10,000,000.
+Tax is 10 %, rounded half up per line (`with_tax(unit × quantity)`).
+
 Payment outcomes that aren't errors: a declined mock payment returns **200** with the order's or
 ticket's `status: "cancelled"`; a PayPal checkout returns **200** with `status: "pending"`.
 
@@ -823,7 +829,7 @@ the Celery worker, and managers at the concert's company get `lottery_draw_trigg
 ### `POST /ticket_types/add` 🔒 `event.manage`
 A ticket tier for a concert (e.g. "VIP", "General") — `sale_method` decides whether it's sold via
 lottery or (once built — see `project_status.md` §5) direct purchase.
-- Request (`TicketTypeCreate`): `tier` (str), `price` (float, ≥0), `total_quantity` (int, ≥0),
+- Request (`TicketTypeCreate`): `tier` (str), `price` (int yen, ≥0), `total_quantity` (int, ≥0),
   `sale_method` (str, default `"lottery"`), `concert_id` (uuid)
 - Response (`TicketTypeRead`): adds `id`, `sold_quantity`, `created_at`
 - UI: manager — concert edit, "ticket tiers" section
@@ -1086,7 +1092,7 @@ Note: `id` is a query param here, not a path segment.
 ### `GET /products/{id}/sales` 🔒 `console.read` (company-scoped)
 - Request: query params `page` (default 1), `limit` (default 10, max 50)
 - Response (`ProductSalesPageRead`): paged `data` of `order_id`, `order_status`,
-  `order_created_at`, `quantity`, `price`, `line_total`
+  `order_created_at`, `quantity`, `price`, `line_total` (what was charged for the line)
 - Errors: `403` outside the manager's company, `404` unknown product
 - UI: manager — per-product sales table
 
@@ -1110,7 +1116,7 @@ Not used by the frontend (use `GET /products/{id}/detail`).
 ### `POST /products/add_product` 🔒 `platform.catalog` — **multipart/form-data**, not JSON
 The product gets no album/merch detail, so it is ownerless and belongs to the platform; managers
 create their company's products with `POST /products/add_with_detail`.
-- Request (form fields): `name` (str), `price` (float), `description` (str), `quantity` (int),
+- Request (form fields): `name` (str), `price` (int yen, >0), `description` (str), `quantity` (int),
   `category_id` (uuid), `image` (file, optional, same constraints as idol images)
 - Response: `{"msg": "Product added successfully"}` — refetch to get the new product's `id`
 - UI: manager — create product. Deliberately unscoped to any company at creation (see
@@ -1264,7 +1270,7 @@ rename.)
 - UI: "Add to cart" button anywhere a product is shown
 
 ### `GET /cart/see_cart` 🔒 fan
-- Response: not schema-enforced; `{"items": [Cart...], "total_price": float}`
+- Response: not schema-enforced; `{"items": [Cart...], "total_price": int}`
 - UI: cart page / cart drawer
 
 ### `DELETE /cart/delete_cart/{cart_id}` 🔒 fan
@@ -1306,7 +1312,9 @@ follow up with `GET /payment/status/order/{order_id}` (below) to fetch the payme
   same key against an already-resolved payment returns `409`, not a duplicate order)
 - Response (`Order`): `id`, `user_id`, `shipping_address_id`, `total_price`, `status`
   (`"pending"|"confirmed"|"cancelled"` — a `paypal` checkout comes back `"pending"`, not
-  `"confirmed"`, until the payment is captured), `created_at`, `items`, `shippingstatus`
+  `"confirmed"`, until the payment is captured), `created_at`, `items` (`product_id`, `product_name`,
+  `quantity`, `price` — the taxed unit price — and `line_total`, what was charged for the line; the
+  lines' `line_total` add up to `total_price`), `shippingstatus`
   (always present — every order gets a `shipping_status` row at `"pending"` in the same checkout
   transaction, not created lazily later), `shippingaddress`
 - Errors: `404` (`cart_empty` / `address_not_found`), `400` (`insufficient_stock`,
@@ -1359,8 +1367,8 @@ same commit as the status flip.
 - Request: query params `page` (default 1), `limit` (default 10, max 50), `company_id` (uuid,
   admins only — a manager always gets their own company)
 - Response (`ManagerOrdersPageRead`): paged `data` of `id`, `buyer_name`, `buyer_email`, `status`,
-  `created_at`, `items` (only this company's lines; an admin also gets ownerless products' lines), `company_total`,
-  `shippingstatus`
+  `created_at`, `items` (only this company's lines; an admin also gets ownerless products' lines), `company_total`
+  (the sum of those lines' `line_total`), `shippingstatus`
 - UI: manager — orders to ship
 
 ### `GET /payment/status/order/{order_id}` 🔒 fan
