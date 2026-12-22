@@ -10,9 +10,10 @@ a known issue gets fixed, don't let it drift into aspirational state.
 
 ## 1. Current migration state
 
-**Chain head: `c5e9a3b7d1f6`** (`restrict_products_category_fk`) — 68 migrations,
-one linear chain, no branches. The last three (`a1c5e7f9b3d2`, `b3d7f1a5c9e4`, `c5e9a3b7d1f6`,
-item 51 in §4) were applied to a local Postgres by the integration suite's `alembic upgrade head`
+**Chain head: `1a6d3f8c2b47`** (`create_audit_events`, §4 item 77) — 81 migrations, one linear
+chain, no branches. Each migration after `c5e9a3b7d1f6` is described with its item in §4;
+CI applies the whole chain from empty on every push. The rest of this section is older history:
+`a1c5e7f9b3d2`, `b3d7f1a5c9e4` and `c5e9a3b7d1f6` (item 51 in §4) were applied to a local Postgres by the integration suite's `alembic upgrade head`
 from empty, and round-tripped once by hand (downgrade to `d4a7c9e2f1b5`, upgrade to head); not yet
 applied to Supabase. CI runs `alembic upgrade head` from empty against Postgres 16 on
 every push/PR, then the full test suite; the chain through `b8e2d4f6a1c3` passed there on
@@ -57,9 +58,9 @@ the original migration) since `ALTER TABLE ... RENAME TO` doesn't touch constrai
 
 ## 2. What's built
 
-- **Identity/RBAC**: `users.role`/`company_id`, `management_companies`, `require_admin`/
-  `require_manager_or_admin` (`app/deps/auth.py`), company-scoping helpers on every
-  company-owned resource's service. `UserOut` returns `role`/`company_id`. Admins can create a
+- **Identity/RBAC**: `users.role`/`company_id`, `management_companies`, and `app/authz`: every
+  staff route declares a permission, services check the company with `authorize`, lists use
+  `scope_for` (§4 item 74; the redesign's later phases are in `plans/rbac-redesign.md`). `UserOut` returns `role`/`company_id`. Admins can create a
   `role="manager"` account tied to a company directly via `POST /profile/create-manager`.
 - **Talent**: `groups`, `idols`, `idol_colors`, `positions`/`idol_positions` — full ORM + schema +
   service + router, company-scoped CRUD.
@@ -170,11 +171,12 @@ the original migration) since `ALTER TABLE ... RENAME TO` doesn't touch constrai
   every draw; `LOTTERY_WON`/`LOTTERY_LOST` were removed from `EmailTemplate` since nothing
   references them anymore.
 - **Celery worker** (`app/celery_app.py`, `app/tasks/`): broker + result backend on the same
-  Redis instance, a separate DB index from the cache/rate-limiter. Two task modules:
-  `app.tasks.lottery.draw_lottery` (manager-triggered, §8) and `app.tasks.email.send_email` (every
-  email dispatch above). No Celery Beat / scheduler is used or planned for this phase — every
-  producer fires inline; a periodic job (payment-deadline reminders, an ETL sweep) stays open, see
-  §5.
+  Redis instance, a separate DB index from the cache/rate-limiter. Four task modules:
+  `app.tasks.lottery.draw_lottery` (manager-triggered, §8), `app.tasks.email.send_email` (every
+  email dispatch above), and two periodic jobs run by Celery Beat embedded in the worker:
+  `app.tasks.maintenance.expire_unpaid_lottery_wins` (§4 item 69) and `app.tasks.analytics.run_etl`
+  (§4 item 71). Notification producers still fire inline; payment-deadline reminders stay open,
+  see §5.
 - **12 DB triggers / 8 trigger functions** enforcing the money/fairness invariants
   `database-design.md` §4 lists (fan-only purchasing, the anti-resale cap, concert
   ticket-capacity, the lottery entry cap, the preference-required check, the lottery
@@ -255,6 +257,12 @@ ownership, and ticket/concert router error mapping; a service-level suite for
 `email_sender`, `db_triggers` and both storage backends. Found and fixed a real bug on the way
 (§4 item 47) and closed the manager-page auth gap it surfaced (item 48). Per-module numbers, what each suite proves, and the remaining gaps:
 **`docs/test-coverage.md`**.
+
+**Manual integration tests on dev** (before a release): **`docs/it-test-cases.md`** lists the
+cases for what is under *Unreleased* in `CHANGELOG.md` (157 cases, written 2026-12-09, updated 2026-12-12: the
+authorization redesign, the one console, analytics, the unpaid-win sweep, #37, #38). They check
+what only a real deployment shows (migrations and scheduled jobs on dev, real emails, the deployed
+frontend against the deployed API, pre-migration data); the automated suites prove the logic.
 
 ## 4. Known issues / tech debt (fix alongside the surrounding code, not standalone)
 
@@ -1488,17 +1496,430 @@ newly introduced.
       `{"status": "COMPLETED"}`; they now mock the full response with a completed capture.
     - Verified: 682 unit and 464 integration tests pass with #20 merged, ruff clean.
 
+68. **Test gaps closed: the PayPal client, a late lottery capture, and migrations both ways.**
+    - `tests/unit/test_paypal_client_http.py` (20 tests): the OAuth token cache and its refresh
+      margin, the live/sandbox host, the `create_order` body (amount, JPY, the frontend return and
+      cancel URLs), error responses, and `verify_webhook_signature` (PayPal's SUCCESS/FAILURE,
+      case-insensitive headers, a missing header or unparseable body refused without calling
+      PayPal, an error from the verification endpoint raising rather than passing).
+    - Two integration tests in `test_won_ticket_checkout.py`: a PayPal capture after a lottery
+      win's deadline expires the ticket, releases the seat and never calls PayPal; a second late
+      capture releases nothing. They surfaced `bugs.md` #37 (the payment is left `pending`).
+    - `tests/integration/test_migrations.py`: on a scratch database, every migration downgrades to
+      base and upgrades again, and the refresh-token hashing migration keeps a token inserted
+      before it working. CI only ever ran `upgrade head`. The round trip found three old
+      downgrades (`e063e15e6210`, `cc69b18aa506`, `a8b378fe0c4f`) that dropped their tables but not
+      the enum types they created (`order_status_enum`, `payment_status_enum`,
+      `payment_gateway_enum`, `shipping_status_enum`), so upgrading again failed. Their downgrades
+      now drop them; upgrades are unchanged.
+    - Verified: 702 unit and 468 integration tests pass, ruff clean.
+
+69. **Expired unpaid lottery wins give their seat back on a schedule** (`bugs.md` #37 too).
+    - A lottery winner who never paid kept the seat forever: it was only released when the fan
+      came back after `payment_deadline_at` (`checkout_won_ticket`) or a PayPal capture arrived
+      late (`finalize_paypal_payment`).
+    - `LotteryExpiryService` (`app/services/events/lottery_expiry_service.py`): `expire_win` is
+      the one place a win is expired (ticket `expired`, `sold_quantity - 1`), now used by both lazy
+      paths and by `sweep`. The sweep picks overdue `pending_payment` lottery tickets, then for
+      each one locks in the order every payment path uses (payment -> ticket -> ticket_type) with
+      `SKIP LOCKED`, re-checks the ticket under the lock, expires it, cancels its pending payments
+      and commits, one ticket per transaction. A ticket whose payment another transaction holds
+      (a capture in progress) is skipped and picked up on the next run. A second pass cancels
+      pending payments left on already-expired tickets (the mock-gateway late path doesn't end
+      them). Concert caches are cleared best-effort afterwards.
+    - `bugs.md` #37: a late PayPal capture now also ends its payment as `cancelled`.
+    - Scheduling: `app.tasks.maintenance.expire_unpaid_lottery_wins`, in `celery_app`'s
+      `beat_schedule` every `LOTTERY_SWEEP_INTERVAL_SECONDS` (default 300). The worker runs Beat
+      embedded (`celery worker --beat`, `Dockerfile`'s `/start-worker.sh`), so no new service is
+      needed. Run only one worker with `--beat`; a second scheduler would only run the sweep twice,
+      which is harmless.
+    - **Tests:** `tests/integration/events/test_lottery_expiry_sweep.py` (15): expiry and seat
+      release, running twice, wins not due / without a deadline / paid / direct-sale left alone,
+      the lazy check after the sweep, pending PayPal payments cancelled, leftovers from the late
+      mock path, a ticket whose payment is locked skipped then expired, the re-check under the
+      lock (expired or paid meanwhile), a race of sweeps and late payments, the task and the Beat
+      entry. Removing the #37 fix, `SKIP LOCKED` or the re-check each fails a test.
+    - Verified: 702 unit and 483 integration tests pass, ruff clean.
+    - **Not done:** re-drawing a released seat from the lost entries (`database-design.md` §5.2,
+      "optionally"); the abandoned direct-sale PayPal checkout sweep from the roadmap.
+
+70. **The load-test tool is finished, and found a stall under load** (`bugs.md` #38).
+    - `benchmark/bench.py` (scaffolded with TODOs since items 45–46) now has its scenarios:
+      `rate_limit` (one fresh client IP must get exactly the 30/min budget), `cached_reads` (events
+      page, concert detail, store page, product detail), `product_store`, and the one-shot
+      `checkout_contention` (every seeded fan buys the same tier at once, released together by a
+      barrier; exactly `min(seats, fans)` may succeed and the rest must get `sold_out`). Checks fail
+      the run with a non-zero exit. Latency is reported per HTTP status, with error codes counted.
+    - `benchmark/seed_bench.py` seeds an isolated scenario and mints tokens (login is rate-limited
+      and isn't what's measured) into a gitignored `plan.json`, and `check` reads the tier back from
+      the database. `benchmark/run_local.sh` runs everything against a throwaway `<db>_bench`
+      database and an API container with no host port, `TRUSTED_PROXY_HOPS=1` so `--spoof-ips` can
+      simulate a crowd, and its own Celery broker DB. `benchmark/README.md` has the setup.
+    - `_percentile` used `round()`, which rounds half to even and under-reported (p50 of five
+      samples was the 2nd); it now uses `math.ceil`, the nearest-rank definition.
+    - Baseline (laptop): rate limiter exact (30 allowed, a 429 costs ~2 ms); cached reads 646 req/s,
+      p99 302 ms; 40 buyers for 25 seats -> exactly 25 bought, 15 `sold_out`, database consistent.
+      At 100+ simultaneous buyers the API stalls (#38). No run oversold.
+    - **Tests:** `tests/unit/test_benchmark.py` (21): percentiles, the per-status summary,
+      placeholders, spoofed IPs, both checks, and both runners against an in-process fake API.
+    - Verified: 723 unit tests pass, ruff clean; the scenarios ran end to end with
+      `run_local.sh 40 25 50 10` (all checks passed) and `run_local.sh 200 25 50 15` (contention
+      fails as described in #38).
+
+71. **Analytics pipeline: an outbox, an exactly-once ETL and fact tables** (the ETL goal in §5).
+    - **Outbox:** `domain_events` (migration `b7d1f5a9c3e2`) gets one row per business event, added
+      to the same session as the change by `app/services/analytics/domain_events.py`, so it
+      commits with it or not at all: `ticket.paid` (the four payment-success paths in
+      `PaymentService`), `order.confirmed`, `lottery.entry_created` (`_stage_entry`) and
+      `lottery.entry_decided` (the draw). Payloads carry what the facts need, so the ETL never reads
+      OLTP rows that may have changed since.
+    - **Facts:** schema `analytics` (migration `c9e3a7b1d5f4`) with `fact_sales_by_concert`
+      (concert, Japan day, sale method → tickets, revenue), `fact_lottery_conversion` (concert →
+      entries, wins, losses, paid wins) and `fact_fan_activity` (fan, Japan day → tickets, entries,
+      orders, spend). No foreign keys to OLTP tables: facts are rebuilt from the outbox.
+    - **ETL:** `AnalyticsEtl.run` claims a batch of unprocessed events (`FOR UPDATE SKIP LOCKED`),
+      UPSERTs each one's contribution, and marks them processed in the same transaction, so an
+      event counts exactly once even with concurrent runs or a crash halfway. `rebuild` truncates
+      the facts and replays the whole outbox. `app.tasks.analytics.run_etl` runs every
+      `ANALYTICS_ETL_INTERVAL_SECONDS` (60) on the worker's embedded Beat (item 69).
+    - **Read side:** `GET /analytics/concerts/{concert_id}` (manager of the concert's company or
+      admin): tickets sold, revenue, per day and sale method, and the lottery funnel with win and
+      payment rates. Reads only the facts; numbers lag by up to one ETL interval.
+    - **Tests:** `tests/integration/test_analytics.py` (20): exactly one event with its payload
+      from every place a sale is recorded (a mock ticket, a PayPal capture of a direct ticket and of
+      a lottery win, a mock order, a PayPal order capture; a repeated capture adds none), none for a
+      declined payment or capture, none for a capture after a lottery deadline, none when the
+      transaction rolls back, entry and draw
+      events, the ETL arithmetic, Japan-day bucketing, re-runs, 4 concurrent runs over 300 events,
+      a failure mid-batch leaving no partial facts, rebuild, unknown event types, the endpoint's
+      scoping, the Beat entry. Claiming without the row lock double-counts and UTC days fail the
+      tests. The migration round trip (item 68) covers both new migrations.
+    - Verified: 702 unit and 503 integration tests pass, ruff clean. Removing any one of the five
+      event writes in `PaymentService` fails a test.
+    - **Not done:** history from before the outbox (no backfill from OLTP rows), refunds and
+      cancellations after payment (no such events yet), merch sales per product, a dashboard.
+
+72. **A burst of requests no longer stalls the API** (`bugs.md` #38).
+    - Every route and dependency is synchronous, so FastAPI runs each as a separate hop on its 40
+      worker threads, and a request's session keeps its pooled connection across those hops. Once
+      threads + pool connections requests were in flight, every thread waited for a connection held
+      by a request waiting for a thread, until `pool_timeout` failed them with 500 after 10 s.
+    - `app/middleware/concurrency_limit.py` (`ConcurrencyLimitMiddleware`, innermost, so CORS and
+      the 500 handler still wrap it) caps in-flight requests at `MAX_CONCURRENT_REQUESTS` (32,
+      below the 40 threads). With fewer requests in flight than threads, a request holding a
+      connection always finds a free thread, so the deadlock can't form. The rest wait in an
+      `asyncio.Semaphore` holding no thread or connection; after `REQUEST_QUEUE_TIMEOUT_SECONDS`
+      (10) they get a fast 503 `server_busy` with `Retry-After: 1`. `/` (the health check) is
+      exempt. Startup warns if the cap isn't below the thread count.
+    - Measured with `benchmark/` (same machine as item 70): 100, 200 and 400 simultaneous buyers all
+      succeed (p99 0.67 s, 1.13 s, 1.90 s), 0 pool timeouts, 0 `server_busy`; before, 100 buyers
+      gave 80 × 500. With the cap switched off (`MAX_CONCURRENT_REQUESTS=1000`) the stall returns
+      exactly (80 × 500, 80 pool timeouts). Cached reads are unchanged (658 req/s, p99 308 ms), and
+      200 fans for 25 seats → exactly 25 bought, 175 `sold_out`.
+    - Not done, not needed at these numbers: ending the auth dependency's transaction before the
+      handler runs, so idle connections don't wait for threads at all.
+    - **Tests:** `tests/unit/test_concurrency_limit.py` (8): the cap holds and everyone queued is
+      served, a long wait gets 503 with its code and `Retry-After`, exempt paths skip the queue, a
+      failing request gives its slot back, non-HTTP traffic passes through, and the app is wired
+      with a cap below the thread count.
+    - Verified: 731 unit and 503 integration tests pass, ruff clean (with items 69–71 merged).
+
+73. **Access hotfixes: phase 0 of the RBAC redesign** (`bugs.md` #39–#43,
+    `plans/rbac-redesign.md`).
+    - **#39:** `require_manager_or_admin` refuses a manager without a company with 403 `no_company`
+      (`ApiHTTPException`), so a manager's `company_id` of `None` can no longer reach
+      `_scoped_company_id` / the orders page, where `None` meant "every company".
+    - **#42:** `_user_from_token` treats an inactive user like a missing one (401);
+      `AuthService.authenticate_user` and `verify_refresh_token` refuse one too. Login answers like a
+      wrong password.
+    - **#40:** `ManagementCompanyService.delete_company` refuses a company that still has concerts,
+      idols, groups or managers with 409 `company_not_empty`. Before, the ORM nulled the children's
+      `company_id`: a 500 for the `NOT NULL` ones, orphaned managers (#39) for the rest.
+    - **#41:** ownerless products (no album/merch detail) belong to the platform.
+      `ProductService._manager_scope_violation` treats them as no company's; the product and order
+      pages take `include_ownerless` (true for admins, false for managers; the product pages cache
+      the two separately, `:own` key suffix); a manager ships only orders with their own company's
+      products; `POST /album_details/add` and `/merch_details/add` refuse managers (the product has
+      no detail yet, so it is ownerless); `POST /products/bulk_products` is admin-only. Admins still
+      see ownerless products with whichever company they pick, so the admin UI keeps them.
+    - **#43:** `GET /tickets/{id}` is for the holder or an admin, checked in
+      `TicketService.get_ticket_for_user`; the router no longer checks roles itself.
+    - **Intended behaviour changes, tests rewritten:** a manager no longer sees or ships orders for
+      ownerless products (`test_ownerless_product_order_shippable_by_admin_only`,
+      `test_ownerless_product_orders_show_on_admin_pages_only`), no longer deletes them
+      (`test_delete_scoping`) and no longer finds them on the manager product pages.
+    - **Tests:** `tests/integration/identity/test_access_lifecycle.py` (18: the six manager pages
+      before and after the company is deleted, a write, an admin, and a deactivated account's
+      token, login and refresh), `tests/integration/talent/test_company_delete_guard.py` (5),
+      `tests/integration/marketplace/test_ownerless_products.py` (6), one more in
+      `test_permissions.py` (#43), and two unit tests (the 409 path; the separate cache entries).
+      Each fix's tests fail without it.
+    - Verified: 733 unit and 533 integration tests pass, ruff clean.
+    - **Not done (later phases):** the database backstops (`ON DELETE RESTRICT`, `CHECK`
+      constraints), company soft deactivation, an endpoint to deactivate users, and opening
+      `GET /tickets/{id}` to the ticket's company through `buyer.read`.
+
+74. **Phase 1 of the RBAC redesign: one authorization module, no change in behaviour**
+    (`plans/rbac-redesign.md` §3.5, phase 1).
+    - **`app/authz`**: `Permission` (company / shared / platform), `ROLE_PERMISSIONS` (the §3.4
+      matrix; `editor` is what a manager could already do), `Principal.from_user` (a manager with a
+      company is an `editor` until company roles are stored, phase 2), `CompanyScope`,
+      `authorize` / `authorize_shared` / `scope_for` (raise `ForbiddenError`; `authorize` takes a
+      lazy company lookup so an admin's request makes none), `ownership.py` (the company resolvers,
+      moved verbatim from the services), and `deps.require(permission)`, the route gate.
+    - **Services:** the twelve `_manager_scope_violation` copies, the draw service's own check and
+      the inline company checks (ticket sales, analytics, `add_with_detail`) are `authorize` calls
+      with their old messages; the five `scope_manager_*_page` filters use `scope_for` and deny by
+      default; shipping uses `order.fulfil`. Three identical idol/group-to-company helpers are one
+      `company_of_artist`.
+    - **Routers:** all 78 gated routes declare a permission; `require_admin` and
+      `require_manager_or_admin` are deleted. No router compares roles any more: the products and
+      orders pages take a `CompanyScope`, and `PUT /concerts/lottery-draw/{id}` calls
+      `ConcertService.get_drawable_concert` instead of the service's private helper. The draw task
+      checks `lottery.draw` again when it runs.
+    - **Route coverage test** (`tests/unit/test_route_permissions.py`): every route needing a user
+      is gated or on an explicit list of the user's own routes, and each gate matches a table.
+      Removing one gate fails it, naming the route.
+    - **One behaviour change, its own commit:** `POST /products/add_product` is admin-only
+      (`platform.catalog`). It creates a product with no detail, which phase 0 made platform-owned,
+      so a manager could create one and then not manage it. Phase 0 had closed `bulk_products` and
+      missed this route; mapping every route to a permission surfaced it (`bugs.md` #41).
+    - **Proof of no behaviour change:** `tests/integration/test_permissions.py` is unchanged from
+      `develop` and passes; so does the rest of the suite.
+    - **Tests:** `tests/unit/test_authz.py` (122: the matrix as a table, scopes, the no-company,
+      ownerless and shared-lookup rules, the lazy lookup, the gate's refusals),
+      `test_route_permissions.py` (3), one integration test for `add_product`.
+    - **Review of phases 0–1, fixed on this branch:** `POST /profile/make-admin` clears the
+      promoted user's `company_id`, and the company delete guard counts managers only, so a former
+      manager promoted to admin no longer blocks it forever; the guard locks the company row
+      (`Session.get(..., with_for_update=True)`), so a manager or talent added concurrently makes
+      it wait and refuse instead of being orphaned; its 409 no longer asks for an impossible
+      cleanup. Album/merch detail writes clear every cache that depends on who owns a product
+      (`CacheInvalidation.delete_cached_product_ownership_views`). `include_ownerless` is a
+      required keyword everywhere, so no caller gets ownerless products by default. An inactive
+      user holds no permission and isn't an admin (`Principal.active`), so the Celery draw refuses
+      a user deactivated after queueing, and a user deleted since is refused before the draw.
+      History left the authz comments. Each fix has a test that fails without it.
+    - Verified: 862 unit and 538 integration tests pass, ruff clean.
+    - **Not done (later phases):** `users.company_role` and the `owner` / `viewer` roles (phase 2),
+      invitations and team management (phase 3), the audit log (phase 4), permissions in
+      `/profile/me` and the 403 body (phase 5). Until phase 2 every manager is an editor.
+
+75. **Phase 2 of the RBAC redesign: company roles stored, company deletes restricted, companies
+    deactivatable** (`plans/rbac-redesign.md` phase 2).
+    - **Migrations** (one concern each): `33f46beaa058` `company_role_enum` + `users.company_role`;
+      `5923efdf2e5a` backfill (every manager with a company becomes `editor`, exactly a manager's
+      old powers; non-managers lose a leftover `company_id`); `7844a3f619ea` the two `CHECK`
+      constraints (company and role together, only on a manager); `108c4483375a`
+      `users.company_id` and `cabcc08c0e0e` `concerts.company_id` → `ON DELETE RESTRICT`;
+      `4dec1d3469bc` `management_companies.is_active`.
+    - **Code:** `Principal.from_user` reads the stored role (owner / editor / viewer), and a manager
+      of a deactivated company holds nothing; the route gate answers 403 `company_inactive`.
+      `get_current_user` loads the company in the same query. `PATCH
+      /management_companies/deactivate|activate/{id}` (admin); public pages are unchanged.
+      `create-manager` takes an optional `company_role` (default `editor`); `make-admin` clears both
+      company columns; `/profile/me` shows `company_role`. `ManagementCompany.staff` / `.concerts`
+      are `passive_deletes="all"`, so the database's `RESTRICT` is the backstop.
+    - **Fixtures:** the test seeds and the dev seed scripts set `company_role` (the seeded managers
+      are their companies' owners). The concert scenario cleanup deletes concerts before the
+      company; the #39 test builds its company-less manager directly, since deleting a company with
+      managers is now refused by the database.
+    - **Tests:** `tests/integration/identity/test_company_roles.py` (21: viewer, owner, editor on
+      real routes; create-manager's role; `/profile/me`; the `CHECK` constraints; raw deletes hitting
+      `RESTRICT`; deactivation and reactivation), the backfill migration on pre-phase-2 rows and its
+      downgrade, and the unit matrix reading stored roles. Ignoring the stored role or the company's
+      state fails them.
+    - Verified: 867 unit and 560 integration tests pass, ruff clean, the migration chain goes down
+      to base and up again.
+    - **Rollout:** after `alembic upgrade head`, every manager is an `editor` and no company has an
+      owner; owners can be created with `create-manager` now, and existing editors promoted once
+      phase 3 adds `PATCH /admin/users/{id}`.
+    - **Not done:** M7 (drop `users.is_admin`) waits for a later release; invitations and team
+      management (phase 3); the frontend's use of `company_role` (F1).
+
+76. **Phase 3 of the RBAC redesign: invitations, company teams, admin user management**
+    (`plans/rbac-redesign.md` phase 3).
+    - **Migration:** `0f0df8bcf162` `company_invitations` (`database-design.md` §3.23): token
+      stored as a SHA-256 hash, one pending invitation per email per company (partial unique index),
+      at most one of `accepted_at` / `revoked_at`.
+    - **Routes:** `/companies/me/invitations` (+ resend, revoke) and `/companies/me/members` (list,
+      change role, remove) for owners (`members.manage`); public `GET /invitations/preview` and
+      `POST /invitations/accept`, IP-limited; `GET|PATCH /admin/users` and
+      `/admin/companies/{id}/invitations` (+ list, resend, revoke) for admins (`platform.users`).
+      `make-admin` and `create-manager` are marked deprecated (OpenAPI `deprecated`); both stay
+      for one release.
+    - **Invitations:** the response is the same whether or not the email has an account; the email
+      links to `{FRONTEND_BASE_URL}/invite/accept?token=…` and lasts `INVITATION_EXPIRE_DAYS` (7).
+      Accepting locks the invitation row, creates a verified manager on the company with the
+      invited role, and answers 400 `invitation_invalid` for an unknown, expired, revoked or used
+      token or a deactivated company, 409 `email_in_use` for an existing account (matched in any
+      case). Inviting an email with a live invitation is 409 `invitation_pending`; an expired one is
+      replaced. The company name is HTML-escaped in the email.
+    - **Last-owner rule** (`app/services/identity/membership.py`): a change that takes away a
+      company's last active owner is refused with 409 `last_owner` while the company has other
+      active members or a live invitation, or the owner stays on with another role. Applies to an
+      owner's role change and removal, every `PATCH /admin/users` change, `make-admin` and `DELETE
+      /profile/delete`. It locks the company row first. Inviting, re-sending and accepting lock it
+      too (after the invitation row, one order everywhere), and inviting checks the inviter's rights
+      again under the lock, so an owner leaving can't go through alongside an invitation being sent
+      or accepted. A company that never had an owner (every company after phase 2's migration) is
+      unaffected.
+    - **Sessions:** any change to an account (role, company role, deactivation, removal, promotion)
+      revokes its refresh tokens through one helper, `revoke_sessions`, which the password change and
+      reset now use too.
+    - **Decided while building:** removing a member deactivates the account and keeps it on the
+      company, listed as inactive (an admin can reactivate it); `PATCH /admin/users` switches an
+      account to `admin` or `fan` only (a manager comes from an invitation); a lone owner may leave
+      an otherwise empty company; the members list includes inactive members.
+    - **Tests:** `tests/integration/identity/test_invitations.py` (25: the round trip through the
+      captured email, the stored hash, lower-casing, owners inviting owners, no enumeration, single
+      use, expiry, revoke, resend, deactivated companies, who may invite, the admin routes, the
+      escaped name), `test_team_members.py` (37: members, sessions ending, the last-owner rule on
+      every route, the admin search, filters, pagination and changes), `test_team_concurrency.py`
+      (4, 5 rounds each: two owners demoting each other, one token accepted twice, the last owner
+      leaving while an invitation is accepted, and while one is sent). 19 of 20 mutations of the new
+      code fail a test, the three lock removals on repeated runs; the one that doesn't is dropping the company lock in `accept`, because the new user's foreign key
+      check already takes a `KEY SHARE` lock on the company row that orders it against the
+      last-owner rule's `FOR UPDATE`. The explicit lock stays so the order doesn't depend on that.
+    - Verified: 867 unit and 626 integration tests pass, ruff clean, the migration chain goes down to
+      base and up again.
+    - **Rollout:** after deploying, an admin names one owner per company with `PATCH
+      /admin/users/{id}` `{"company_role": "owner"}`, or invites one with `POST
+      /admin/companies/{id}/invitations`. Until then no company can invite.
+    - **Not done:** the audit log (phase 4); permissions in `/profile/me` and the 403 body (phase 5);
+      removing `make-admin` / `create-manager` (next release); the frontend pages (F2, F3,
+      `docs/frontend-tasks/rbac-phase-3.md`).
+
+77. **Phase 4 of the RBAC redesign: the audit log** (`plans/rbac-redesign.md` phase 4).
+    - **Migration:** `1a6d3f8c2b47` `audit_events` (`database-design.md` §3.24): no foreign keys (the
+      log outlives what it points at), a `seq` identity that orders events of one transaction
+      (they share `occurred_at`), indexes for one company's log, the whole log and one target.
+    - **Writer** (`app/services/shared/audit.py`): `record` adds the event to the caller's session
+      and never commits, so it commits with the change or not at all; `diff` keeps the changed fields
+      only, as JSON-ready `{"before", "after"}` pairs. `AuditAction` / `AuditTarget` list what's
+      recorded (`api-spec.md` §2 `Audit log`).
+    - **Recorded:** invitations sent, re-sent, revoked (also an expired one replaced by a new
+      invitation) and accepted (the new account is the actor); member role changes and removals;
+      admin account changes, one event per kind (deactivated / reactivated, account type, company
+      role); `make-admin`, `create-manager` and a manager's or admin's self-delete (a fan's isn't an
+      authorization change); company create, update, deactivate, reactivate, delete; ticket type
+      price changes; the lottery draw (in the draw's transaction, the queueing user as actor);
+      shipping status overrides (platform-wide: an order can hold several companies' products);
+      admin ticket create, update, delete. Each is written after every check that can refuse the
+      change and only when something changes. The company, ticket type, order and ticket services
+      now take the acting user.
+    - **Reads:** `GET /admin/audit` (`platform.users`, every event, filter by company) and `GET
+      /companies/me/audit` (`audit.read`, owners: their company's, including an admin's changes;
+      an admin gets 403 `no_company`). Both paginated, newest first, filterable by action, target
+      and actor; a deleted actor has no name.
+    - **Tests:** `tests/integration/shared/test_audit_log.py` (20: one event per call site with its
+      actor, company and changes; nothing for a refused or unchanged change; the reads' scoping,
+      filters, order, pages, the deleted actor), `tests/unit/test_audit.py` (6: `diff`, `record`),
+      and the unit tests of the services that now take the actor. 24 of 24 mutations of the new code
+      fail a test.
+    - **Found while testing:** events of one transaction share `occurred_at`, so their read order
+      was arbitrary; the `seq` column fixes it.
+    - **Retention (decided 2026-12-09): 90 days.** `AuditService.prune` deletes older events; the
+      worker's Beat runs it daily (`app.tasks.maintenance.prune_audit_events`,
+      `AUDIT_RETENTION_DAYS` 90, `AUDIT_PRUNE_INTERVAL_SECONDS` 86400). Two tests: an event a day
+      past the limit goes, one a day inside stays; the job is scheduled and closes its session.
+    - **Append-only is not enforced by the database (decided 2026-12-09).** Nothing in the app
+      updates an event or deletes one younger than 90 days. If it's wanted later: a trigger refusing
+      `UPDATE` and `TRUNCATE`, and `DELETE` of rows inside the retention window, so the prune job
+      still works. It guards against accidents only: the app's database user owns the table and
+      could drop the trigger.
+    - Verified: 873 unit and 648 integration tests pass, ruff clean, the migration chain goes down to
+      base and up again.
+    - **Not done:** the audit pages in the frontend (F3, `docs/frontend-tasks/rbac-phase-4.md`);
+      permissions in `/profile/me` and the 403 body (phase 5).
+
+78. **Phase 5 of the RBAC redesign: the contract with the frontend** (`plans/rbac-redesign.md`
+    phase 5, §3.9). No migration.
+    - **`GET /profile/me`** (`MeOut`) adds `company` (`{id, name, role, is_active}`, `null` unless a
+      manager with a company) and `permissions` (what the account holds now, in `Permission`'s
+      order: all for an admin, the company role's for a manager, none for a fan or a deactivated
+      company's manager). `role`, `company_id` and `company_role` stay.
+    - **403 body:** a refusal for a missing permission adds `permission`, whether the route gate
+      (`ApiHTTPException(..., permission=)`) or a service's `authorize` / `authorize_shared`
+      (`ForbiddenError(..., permission=)`) refused; the error handler copies it from either. The
+      gate's refusals now carry `code` `forbidden` explicitly (the same value the status gave
+      before). `no_company`, `company_inactive`, `fan_only_purchase` and other 403s have none.
+    - **Docs:** every gated route's heading in `api-spec.md` (EN and JP) names its permission
+      (``🔒 `talent.manage` ``) instead of a role label; the auth legend carries the role →
+      permission matrix; `database-design.md` §4's role table is replaced by the same matrix with
+      what each permission allows, plus what the account type alone decides. `architecture.md`
+      covers the contract and the new-route checklist.
+    - **Tests:** `tests/integration/test_api_contract.py` (9: `/profile/me` per role and for a
+      deactivated company; the 403 body from the gate, from a service, and its absence on other
+      403s); `tests/unit/test_route_permissions.py` adds two checks per spec (EN, JP): each gated
+      route's heading names its gate's permission, and the matrix matches `app/authz/roles.py`;
+      `test_authz.py` checks the permission on the gate's and `authorize`'s refusals. Mutations of
+      the handler, `authorize`, the profile, a heading, a matrix cell and the role table each fail a
+      test.
+    - Verified: 878 unit and 657 integration tests pass, ruff clean.
+    - **The redesign is complete** except two release-gated removals: `users.is_admin` (M7) and the
+      deprecated `POST /profile/make-admin` / `POST /profile/create-manager`. The frontend work,
+      F0–F5, is handed off in `docs/frontend-tasks/rbac-handoff.md` (detail in `rbac-phase-0.md` …
+      `rbac-phase-5.md`) and built on `i-dolly-frontend`'s `feat/rbac-permissions` branch (not merged yet), including the
+      optional F5: one console at `/console/*`, the old `/manager/*` and `/admin/*` URLs redirecting.
+
+79. **Payment test gaps closed: the order payment status and PayPal declines** (tests only).
+    - `GET /payment/status/order/{id}` (`tests/integration/marketplace/test_payment.py`, 3 new):
+      the buyer reads their order's payment after a real mock-gateway checkout (200, `success`, the
+      amount with tax), a declined checkout reads `failed`, and another fan gets 404, not 403. Its
+      reason for being deferred ("needs a full order chain") no longer held: `Seed` and the cart
+      and checkout routes make one in a few lines.
+    - PayPal declining the capture (`tests/integration/marketplace/test_paypal_decline.py`, 4 new;
+      `events/test_won_ticket_checkout.py`, 1 new), with the response PayPal sends for it: a
+      `COMPLETED` order whose capture is `DECLINED`. A direct-sale ticket is cancelled and its seat
+      stays free, and the fan can buy again; an order is cancelled with its stock untouched and its
+      cart kept; a lottery win stays payable (its seat is the winner's until the deadline) and a
+      retry pays; a second capture calls PayPal no more; the payment status route reports
+      `failed`. These pin down `finalize_paypal_payment` before `bugs.md` #8 rewrites it.
+    - Mutations caught: dropping the `user_id` filter, treating a decline as completed, not
+      cancelling a declined direct-sale ticket, cancelling a declined lottery win, emptying the cart
+      on a decline.
+    - Verified: the full unit and integration suites pass, ruff clean.
+
+80. **Another company's record is refused as `other_company`** (found running the frontend's event
+    analytics page against the real backend). `authorize` refused a manager acting on another
+    company's (or a platform-owned) resource with `forbidden` plus the `permission` they *hold*, so
+    the frontend, which reads `permission` as missing, told an owner "You need the “View the console”
+    permission". Now that refusal is 403 `other_company` with no `permission`; `forbidden` +
+    `permission` means only a missing permission (`api-spec.md` §0, `rbac-handoff.md` §4).
+    - Tests: `test_authz.py` (another company and a platform-owned resource: `other_company`, no
+      permission; a missing permission still named), `test_api_contract.py` (the body over HTTP).
+      Attaching the permission again, or falling back to `forbidden`, each fails 2 tests.
+    - Verified: 879 unit and all integration tests pass, ruff clean.
+
+81. **Analytics pipeline and unpaid-win sweep: the remaining test gaps** (tests only; review of
+    items 69 and 71).
+    - `tests/integration/test_analytics.py` (8 new): a lottery win paid by mock writes one
+      `ticket.paid` marked `lottery`, a declined one writes none, a declined mock order writes no
+      `order.confirmed`; the report over HTTP gives each day and sale method in order with the
+      win and payment rates (rounded to 4 places); a viewer reads it and a deactivated company's
+      manager gets `company_inactive`; an ETL run stops at its batch limit and the next run takes
+      the rest; a draw that refuses (entries still open) writes no `lottery.entry_decided`; the
+      ETL task closes its session.
+    - `tests/integration/events/test_lottery_expiry_sweep.py` (4 new): a run takes the oldest
+      deadlines first up to its batch size and the next run takes the rest; a cache failure doesn't
+      stop the sweep; one run clears the cached page of every concert it touched; an expired win
+      never produces a `ticket.paid` event.
+    - Mutations caught (12): an event written on a declined order or win, none written for a mock
+      win, the rates' rounding, the days' order, the ETL's batch cap, the draw's window check, the
+      task's `close()`, the sweep's ordering and limit, its cache-error guard, and clearing only one
+      concert.
+    - Verified: 878 unit and 677 integration tests pass, ruff clean.
+
 ## 5. Deliberately deferred — next phase, not forgotten
 
 - ~~**Group/idol CRUD success-path integration coverage**~~ — **DONE**:
   `tests/integration/talent/test_idol_group_management.py` covers an owning manager's and an
   admin's create/update/soft-delete/reactivate/image upload over real HTTP, cross-company 403s,
   and reference validation (group in another company, deactivated group, unknown color).
-- **`/payment/status/order/{id}`'s found-case** — only its 401/404 paths are integration-tested
-  (item 34); a real found-case needs a full product/category/shipping-address chain behind an
-  actual `/order/checkout` call, not built yet. The equivalent ticket-side endpoint
-  (`/payment/status/ticket/{id}`) is fully covered, since a real ticket is cheap to stand up
-  (concert/venue/ticket_type/campaign, already had a `Factory` shape to reuse).
+- ~~**`/payment/status/order/{id}`'s found-case**~~ — **DONE** (§4 item 79): the buyer reads their
+  order's payment (200, a success and a declined one), and another fan gets 404, which proves the
+  query's `user_id` filter.
 - ~~**Unit tests for the checkout concurrency/locking paths**~~ — **PARTLY DONE**, and as real
   integration tests against a live Postgres rather than unit tests, which is the stronger form of
   proof for this specific category of bug (see item 1's regression writeup in §4 — the bug was
@@ -1511,9 +1932,12 @@ newly introduced.
   `ticket_service.checkout_won_ticket` in `tests/integration/events/test_won_ticket_checkout.py`
   (a winner double-submitting payment pays once, the same idempotency key twice, and concurrent
   attempts past the deadline release the seat exactly once).
-- **Payment failure handling** — the mock gateway's decline path (`simulate_succ=false`) has
-  always worked; PayPal's decline path (`finalize_paypal_payment`'s `else` branches, §7) is
-  implemented but not yet exercised against a real declined sandbox payment.
+- **Payment failure handling** — **PARTLY DONE** (§4 item 79). The mock gateway's decline path
+  (`simulate_succ=false`) has always worked and is tested. PayPal declining the capture *in its
+  response* (`finalize_paypal_payment`'s failed branches) is now integration-tested over HTTP +
+  Postgres for a direct-sale ticket, an order and a lottery win. Still open: PayPal refusing with
+  an HTTP error (422 `INSTRUMENT_DECLINED`), which escapes as a 500 today (`bugs.md` #8/#36), and
+  a real declined payment in the PayPal sandbox, which only a manual run can show.
 - ~~**The direct/"reservation" (non-lottery) checkout flow**~~ — **DONE**:
   `TicketService.checkout_ticket` (`POST /tickets/checkout`) is the real direct-sale purchase
   path — checks `ticket_types.sale_method == 'direct'`, an open `DirectSaleCampaign` window,
@@ -1523,7 +1947,7 @@ newly introduced.
   inserts its own tickets and doesn't go through it.
 - ~~**The draw job's actual runtime**~~ — **DONE**: manager-triggered, not a Celery Beat
   schedule. The trigger endpoint enqueues a Celery task that runs the draw (§8).
-- **No sweep job for expired unpaid lottery-won tickets** — designed in `database-design.md`
+- ~~**No sweep job for expired unpaid lottery-won tickets**~~ — **DONE** (§4 item 69). Designed in `database-design.md`
   §5.2's sequence diagram, not built; the one place this is even lazily discovered today
   (`PaymentService.finalize_paypal_payment`) only covers one narrow path to it. Full writeup,
   including why it's explicitly out of scope for the new checkout/lottery-draw concurrency tests:
@@ -1531,8 +1955,8 @@ newly introduced.
 - **UI messaging** for "you can't apply to this lottery because you haven't ranked that tier yet"
   — the application is correctly rejected server-side; there's no client-facing nudge designed.
 - **`idols.real_name`** — deliberately left unmodeled.
-- **ETL / data pipeline** — the project brief's other major goal alongside architecture, not
-  started. Natural source events (ticket purchases, lottery entries + draw outcomes, payment
+- ~~**ETL / data pipeline**~~ — **DONE** as designed below (§4 item 71). The project brief's other major goal alongside architecture, not
+  started at the time. Natural source events (ticket purchases, lottery entries + draw outcomes, payment
   webhooks, shipment status changes) should probably feed an outbox/event table
   (`domain_events`: type, payload, occurred_at, processed flag) written in the same transaction
   as the business write, rather than a future job scraping OLTP tables or polling `updated_at`.
@@ -1559,7 +1983,9 @@ newly introduced.
   creation needs either an atomic creation flow or a `DEFERRABLE` constraint checked at commit.
   Softer alternatives: a `products.status` (`draft`/`published`) gate, or a periodic audit query
   with no DB-level enforcement. Also undecided: does this apply to every product, or should some
-  merch stay intentionally ownerless?
+  merch stay intentionally ownerless? **Partly answered by item 73:** ownerless stays legitimate
+  but belongs to the platform (admin-managed only), and managers can no longer create one. Whether
+  every product must have an owner is still open.
 
 ## 6. Suggested next steps, in order
 
@@ -1661,8 +2087,8 @@ the draw algorithm. Trigger granularity is per concert, not per campaign — `da
 §5.2's rank cascade needs every tier's campaign for one concert drawn together, or a fan's
 "at most one ticket per concert" guarantee breaks.
 
-**RBAC**: the same one-level `_manager_scope_violation(current_user, concert.company_id)` check
-`concert_service`/`ticket_type_service` use, since concerts carry `company_id` directly.
+**RBAC**: `authorize(current_user, Permission.lottery_draw, concert.company_id)`, checked when the
+draw is requested and again when the task runs, since concerts carry `company_id` directly.
 
 **Concurrency guard**: `with_for_update()` on every target `ticket_types` row for the concert, the
 `lottery_campaigns` rows under them, and their `pending` `lottery_entries`. No explicit lock
@@ -1749,7 +2175,7 @@ has the full context — that same test-writing pass is what caught a real overs
 checkout). Still open: a full multi-fan draw (more than the 3 candidates per tier that race test
 seeds) hasn't been exercised against a live Postgres.
 
-**Known limitation — no sweep job for expired unpaid tickets** (`database-design.md` §5.2's
+**Known limitation — no sweep job for expired unpaid tickets** (resolved: §4 item 69) (`database-design.md` §5.2's
 sequence diagram, "Sweep job for expired unpaid tickets"): a fan who wins the lottery but never
 pays before `tickets.payment_deadline_at` should have that slot released
 (`tickets.status='expired'`, `ticket_types.sold_quantity -= 1`, optionally re-drawn from the lost

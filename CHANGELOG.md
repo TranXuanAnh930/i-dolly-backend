@@ -17,6 +17,125 @@ Dates are the release commit dates (JST). Bug numbers refer to `docs/bugs.md`.
 
 Nothing yet.
 
+## 1.6.0 — 2026-12-22
+
+**Upgrading** (deploy the backend first, then the frontend 1.6.0, which reads the new
+permissions from `/profile/me`):
+
+- **Migrations:** `alembic upgrade head` runs ten, ending at `1a6d3f8c2b47`:
+  - `b7d1f5a9c3e2`, `c9e3a7b1d5f4`: analytics outbox and the `analytics` schema
+  - `33f46beaa058`, `5923efdf2e5a`, `7844a3f619ea`: company roles. The backfill makes every manager
+    with a company an `editor` (same access as before) and clears `company_id` on anyone who isn't
+    a manager (a manager promoted to admin loses it; the downgrade can't restore it). Then two
+    `CHECK` constraints hold that shape.
+  - `108c4483375a`, `4dec1d3469bc`, `cabcc08c0e0e`: `RESTRICT` instead of `SET NULL`/`CASCADE` when a
+    company is deleted, and `management_companies.is_active`
+  - `0f0df8bcf162`, `1a6d3f8c2b47`: company invitations and the audit log
+- **After the deploy, name an owner for each company** (`PATCH /admin/users/{id}` with company role
+  `owner`, or `POST /admin/companies/{id}/invitations`). Until then no company has one, so
+  invitations and team management are unused; existing managers keep working as editors.
+- **Worker:** keep it at **one instance**. Its embedded Beat now runs three jobs: the lottery-win
+  expiry sweep (5 min), the analytics ETL (60 s) and the audit prune (daily).
+- **Settings (all optional, defaults shown):** `MAX_CONCURRENT_REQUESTS=32`,
+  `REQUEST_QUEUE_TIMEOUT_SECONDS=10`, `LOTTERY_SWEEP_INTERVAL_SECONDS=300`,
+  `ANALYTICS_ETL_INTERVAL_SECONDS=60`, `AUDIT_RETENTION_DAYS=90`, `AUDIT_PRUNE_INTERVAL_SECONDS=86400`,
+  `INVITATION_EXPIRE_DAYS=7`.
+- **API changes clients may notice:** 403 for another company's record is `other_company`;
+  `POST /products/add_product` and `/products/bulk_products` are admin-only; `POST
+  /profile/make-admin` and `/profile/create-manager` are deprecated and go in the next release; any
+  503 can be `server_busy` during a spike.
+
+### Added
+
+- **Added — permissions in `/profile/me` and in 403s.** `GET /profile/me` adds `company` (`id`, `name`,
+  `role`, `is_active`) and `permissions`, the list of what the account may do; show staff UI from it
+  instead of role strings. A 403 for a missing permission adds `permission` to the body. `api-spec.md`
+  names each staff route's permission and carries the role → permission matrix.
+- **Added — the audit log.** Changes to access and money (invitations, members, accounts, companies,
+  ticket prices, the lottery draw, shipping overrides, admin ticket edits) write an event with the
+  actor, the company and the changed fields, in the same transaction. Admins read every event at
+  `GET /admin/audit`; owners read their company's at `GET /companies/me/audit`. Events are kept 90
+  days (a daily job on the worker). Migration `1a6d3f8c2b47`.
+- **Added — invitations and company teams.** An owner invites people to their company by email
+  with a role (`/companies/me/invitations`, 7-day single-use links to `/invite/accept`), and lists,
+  re-roles and removes members (`/companies/me/members`). The invitee previews and accepts the
+  invitation (`/invitations/preview`, `/invitations/accept`, public, IP-limited), which creates a
+  verified manager account. The invite response doesn't reveal whether an email is registered.
+- **Added — admin user management.** `GET /admin/users` (search, filters, pages) and `PATCH
+  /admin/users/{id}` (activate/deactivate, company role, promote to admin / demote to fan); admins
+  invite a company's first owner with `/admin/companies/{id}/invitations`.
+- **Added — company roles.** A manager is now an `owner`, `editor` or `viewer` of their company
+  (`users.company_role`, shown in `/profile/me`). A viewer reads the console and sales numbers but
+  never a buyer, and changes nothing. Every existing manager becomes an editor (the same access as
+  before); `POST /profile/create-manager` takes an optional `company_role`, default `editor`.
+- **Added — company deactivation.** `PATCH /management_companies/deactivate/{id}` and `/activate/{id}`
+  (admin). A deactivated company's managers get 403 `company_inactive` on every staff route; public
+  pages are unchanged. `ManagementCompanyRead` gains `is_active`.
+- **Added — analytics pipeline.** Paid tickets and orders, lottery entries and draw outcomes are
+  recorded in a `domain_events` outbox in the same transaction, applied exactly once by a worker
+  ETL (every 60 s) to fact tables in a new `analytics` schema, and served by
+  `GET /analytics/concerts/{concert_id}` (manager of the company or admin). Migrations
+  `b7d1f5a9c3e2`, `c9e3a7b1d5f4`.
+- **Added — unpaid lottery wins expire on a schedule.** Every `LOTTERY_SWEEP_INTERVAL_SECONDS`
+  (default 5 minutes) the worker expires wins past their payment deadline and gives the seat back,
+  instead of only when the fan came back. The worker now runs Celery Beat embedded (`--beat`);
+  keep it at one instance.
+- **Added — the load-test tool (`benchmark/`) is finished:** rate-limit, cached-read and
+  checkout-contention scenarios with pass/fail checks, a seed/check script, and `run_local.sh`
+  against a throwaway stack. It found #38: about 50 simultaneous authenticated requests stall the
+  API for 10 s or more (fixed in this release, below).
+
+### Changed
+
+- **Changed — another company's record is refused with `other_company`.** A manager who holds the
+  permission but reaches another company's resource, or a platform-owned one, now gets 403 with code
+  `other_company` and no `permission` (it was `forbidden` naming a permission the caller holds, which
+  the frontend showed as "You need the … permission"). `permission` now only ever names a missing
+  permission.
+- **Changed — a company with people in it keeps an owner.** Removing, demoting, deactivating,
+  promoting or deleting a company's last active owner is refused with 409 `last_owner` while it has
+  other active members or a live invitation; this includes `DELETE /profile/delete` and
+  `make-admin`. Any account change now ends that user's sessions.
+- **Changed — the database refuses deleting a company that has managers or concerts** (`ON DELETE
+  RESTRICT`), and refuses a company without a role, or a role on anyone but a manager (two `CHECK`
+  constraints). Migrations `33f46beaa058` to `cabcc08c0e0e`.
+- **Changed — one authorization module (`app/authz`).** Every staff route declares the permission
+  it needs and services check the company in one place; no behaviour changes for any caller except
+  the next item. A test fails when a route that needs a logged-in user has no permission.
+- **Changed — `POST /products/add_product` is admin-only (#41).** It creates a product with no
+  album/merch detail, which belongs to the platform; managers create their products with
+  `POST /products/add_with_detail`, which the frontend already uses.
+- **Changed — ownerless products belong to the platform (#41).** A product with no album/merch
+  detail is managed by admins only: managers no longer change it, attach it to an idol or group,
+  or see and ship its orders, and their product and order pages leave it out.
+  `POST /products/bulk_products` is admin-only.
+
+### Deprecated
+
+- **Deprecated — `POST /profile/make-admin` and `POST /profile/create-manager`.** Use `PATCH
+  /admin/users/{id}` and invitations; both go after one release. Migration `0f0df8bcf162`.
+
+### Fixed
+
+- **Fixed — access holes found while planning the RBAC redesign (#39–#43).** A manager whose
+  company was deleted no longer sees every company's orders and products (403 `no_company`). A
+  deactivated account can't use its token, log in or refresh. Deleting a company that still has
+  concerts, idols, groups or managers answers 409 `company_not_empty` instead of 500. `GET
+  /tickets/{id}` is for the ticket's holder or an admin only.
+- **Fixed — a burst of requests no longer stalls the API (#38).** At most
+  `MAX_CONCURRENT_REQUESTS` (32) requests are worked on at once; the rest queue, and after 10 s get
+  503 `server_busy`. 400 simultaneous buyers now all succeed instead of the API freezing with 500s.
+- **Fixed — a late PayPal capture on a lottery win no longer leaves the payment `pending` (#37).**
+- **Fixed — three old migrations' downgrades left their enum types behind**, so downgrading past
+  them and upgrading again failed (`e063e15e6210`, `cc69b18aa506`, `a8b378fe0c4f`). Upgrades are
+  unchanged.
+
+### Tests and tooling
+
+- **Tests:** the PayPal client's HTTP paths and webhook signature check, a lottery win captured
+  through PayPal after its deadline, and a migration round trip (every migration down to base and
+  back up) that runs with the integration suite.
+
 ## 1.5.0 — 2026-12-07
 
 **Upgrading** (deploy the backend first, then the frontend 1.5.0):

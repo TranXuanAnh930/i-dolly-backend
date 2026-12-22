@@ -48,6 +48,21 @@ class TestDrawLotteryTask:
         db.rollback.assert_not_called()
         db.close.assert_called_once()
 
+    def test_a_user_gone_since_the_request_is_refused_before_the_draw(self):
+        from app.exception.common import ForbiddenError
+        concert = MagicMock()
+        db = self._db(user=None, concert=concert)
+
+        with patch(f"{LOTTERY}.session", return_value=db), \
+             patch(f"{LOTTERY}.LotteryDrawService.draw_lottery") as draw, \
+             patch(f"{LOTTERY}.ConcertService.notify_managers_of_draw_failure") as notify:
+            with pytest.raises(ForbiddenError):
+                draw_lottery_task(str(uuid.uuid4()), str(uuid.uuid4()))
+
+        draw.assert_not_called()
+        db.rollback.assert_called_once()
+        notify.assert_called_once_with(db, concert)
+
     def test_failure_rolls_back_notifies_managers_and_reraises(self):
         concert = MagicMock()
         db = self._db(user=MagicMock(), concert=concert)

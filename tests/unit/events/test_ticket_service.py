@@ -14,6 +14,7 @@ def make_fan():
     user = MagicMock()
     user.id = DEFAULT_ID
     user.role = "fan"
+    user.company_role = "editor" if user.role == "manager" else None  # set with company_id
     user.email = "fan@example.com"
     return user
 

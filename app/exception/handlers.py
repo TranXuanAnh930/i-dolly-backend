@@ -1,4 +1,5 @@
-"""Error response shape: every error body is {"detail": ..., "code": ...}.
+"""Error response shape: every error body is {"detail": ..., "code": ...}, and a 403 for a missing
+permission adds {"permission": "<permission>"} (plans/rbac-redesign.md §3.9).
 
 `detail` is unchanged from FastAPI's default (a string, or a list of field errors for a 422).
 `code` is a stable snake_case identifier clients can branch on, taken from (in order):
@@ -39,9 +40,11 @@ STATUS_CODES = {
 class ApiHTTPException(HTTPException):
     """HTTPException with an explicit error code, for errors raised in a router."""
 
-    def __init__(self, status_code: int, detail: str, code: str, headers: dict[str, str] | None = None) -> None:
+    def __init__(self, status_code: int, detail: str, code: str, headers: dict[str, str] | None = None,
+                 permission: str | None = None) -> None:
         super().__init__(status_code=status_code, detail=detail, headers=headers)
         self.code = code
+        self.permission = permission
 
 
 def request_validation_error(exc: ValidationError) -> RequestValidationError:
@@ -59,12 +62,17 @@ def error_code(exc: StarletteHTTPException) -> str:
     return STATUS_CODES.get(exc.status_code, f"http_{exc.status_code}")
 
 
+def missing_permission(exc: StarletteHTTPException) -> str | None:
+    """The permission a 403 was refused for, from the exception or the service error it was raised from."""
+    return getattr(exc, "permission", None) or getattr(exc.__cause__, "permission", None)
+
+
 async def http_exception_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
-    return JSONResponse(
-        status_code=exc.status_code,
-        content={"detail": exc.detail, "code": error_code(exc)},
-        headers=getattr(exc, "headers", None),
-    )
+    content = {"detail": exc.detail, "code": error_code(exc)}
+    permission = missing_permission(exc)
+    if permission is not None:
+        content["permission"] = permission
+    return JSONResponse(status_code=exc.status_code, content=content, headers=getattr(exc, "headers", None))
 
 
 async def payment_gateway_exception_handler(request: Request, exc: PaymentGatewayError) -> JSONResponse:

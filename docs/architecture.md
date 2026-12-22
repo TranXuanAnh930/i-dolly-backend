@@ -214,16 +214,47 @@ The `FOR UPDATE` locking in checkout and the lottery draw is what keeps that saf
   Celery replaces the root handlers at startup and the records come out in Celery's format at its
   `--loglevel`. Library loggers (SQLAlchemy, httpx, ...) stay at the root's default `WARNING`. No
   `print()` in `app/`. Failed emails are logged with their traceback and not retried.
-- **`app/deps/auth.py::get_current_user`** — decodes the bearer JWT, loads the `Users` row, sets
-  `request.state.user` (read by the rate limiter's `user_key`). `require_admin`/
-  `require_manager_or_admin` check `current_user.role`, not the deprecated `is_admin` bool.
-- **Company scoping**: shared schema + a `company_id` column + service-layer filtering, not
-  per-tenant Postgres schemas. Every service managing a company-owned resource has a
-  `_manager_scope_violation(current_user, company_id)` helper — `True` for a manager acting
-  outside their own company, raised as `ForbiddenError`. Reads stay unscoped. `products` resolves
-  `company_id` indirectly via `product_service._resolve_product_company_id()`, since a product has
-  no `company_id` column of its own. `categories` has no scoping — every mutating endpoint is
-  `require_admin`-only.
+- **`app/deps/auth.py::get_current_user`** — decodes the bearer JWT, loads the `Users` row
+  (refusing a deactivated one), sets `request.state.user` (read by the rate limiter's `user_key`).
+- **Authorization: `app/authz`** (`plans/rbac-redesign.md` §3.5). `Permission` is an enum tagged
+  company / shared / platform; `roles.py` maps company roles to permissions (admins hold all);
+  `Principal.from_user(user)` says who is acting and what they hold: a manager's permissions come
+  from their stored `company_role`, and a deactivated company or account leaves them none
+  (`get_current_user` loads the company in the same query). Shared schema + a `company_id`
+  column + service-layer checks, not per-tenant Postgres schemas or row-level security.
+  - **A new staff route** declares one permission: `current_user: Users =
+    Depends(require(Permission.X))` (`app/authz/deps.py`). The gate only asks "holds X for some
+    company". Then add the route to `tests/unit/test_route_permissions.py`'s table and name the
+    permission in its `api-spec.md` heading (EN and JP: ``🔒 `talent.manage` ``); that test fails on
+    a route that needs a user and has no gate (unless it's one of the user's own routes), and on a
+    heading that doesn't name its gate's permission.
+  - **What the frontend sees:** `GET /profile/me` lists the account's `permissions` (and its
+    `company`), and a 403 for a missing permission carries `permission` in the body: the gate sets
+    it on its `ApiHTTPException`, `authorize` on its `ForbiddenError`, and the error handler copies
+    it from either. The frontend shows and hides staff UI from those, not from role strings.
+  - **The service checks the company**: `authorize(current_user, Permission.X, company_id,
+    message)` raises `ForbiddenError`; admins pass, anyone else needs the permission and their own
+    company, and a resource with no company (`None`: an ownerless product) is the platform's.
+    `company_id` may be a function, called only for non-admins, when the lookup should be skipped
+    for an admin. The lookup tables every company shares use `authorize_shared`.
+  - **Lists** take `scope_for(current_user, Permission.X, requested_company_id)`, a `CompanyScope`
+    (every company, one company, or none) — never `company_id=None` meaning "all". Admins choose a
+    company or get all, with ownerless products; staff get their own company whatever they ask.
+  - **Which company owns a row** is in `app/authz/ownership.py` (`company_of_artist`,
+    `company_of_product`, `company_of_ticket_type`); a product reaches its company through its
+    album/merch detail's idol or group.
+  - Rules about the account type stay in the services: only fans buy, managers can't change a
+    price after creation.
+  - **A change to a company's staff** (role, deactivation, removal, promotion, deletion) goes
+    through `app/services/identity/membership.py`: call `ensure_owner_remains(db, user,
+    stays_owner=…, stays_member=…)` before changing the user (it takes the company row lock and
+    raises 409 `last_owner`), and `revoke_sessions(db, user.id)` with the change. Lock an invitation
+    row before the company row, the order `accept` uses.
+  - **An authorization-relevant change** (access, accounts, companies, prices, the draw, overrides)
+    calls `audit.record(db, actor, AuditAction.X, AuditTarget.Y, target_id, company_id=…,
+    changes=audit.diff(before, after))` (`app/services/shared/audit.py`) before the commit, after
+    every check that can refuse it, and only when something changes. It never commits on its own.
+    A new action goes in `AuditAction` and the table in `api-spec.md` §2 `Audit log`.
 - **`app/cache/rate_limit.py::rate_limit(limit, window, key_func)`** — a dependency factory
   (`Depends(rate_limit(5, 60, ip_key))`). Keys fold in the route path (`_route_key`) so endpoints
   sharing a `key_func` don't share a counter. Each request runs one `MULTI` transaction:
@@ -274,6 +305,16 @@ The `FOR UPDATE` locking in checkout and the lottery draw is what keeps that saf
   `LocalStorageBackend`/`S3StorageBackend`, selected by `settings.STORAGE_BACKEND` via
   `get_storage()`. Every upload call site goes through `get_storage()`, never a backend directly.
 - Domain exceptions (§2) are caught centrally in the router that raises them.
+- **Admission control (`app/middleware/concurrency_limit.py`)** — caps in-flight requests at
+  `MAX_CONCURRENT_REQUESTS`, below FastAPI's worker-thread count: the sync dependencies keep a
+  pooled connection across thread hops, and more requests than threads in flight can deadlock the
+  threads against the pool (`docs/bugs.md` #38). The rest queue, then get 503 `server_busy`.
+- **Analytics pipeline (`app/services/analytics/`)** — services record business events into the
+  `domain_events` outbox in the same transaction as the change (`DomainEvents.*`); the worker's
+  `app.tasks.analytics.run_etl` applies them exactly once to the `analytics.fact_*` tables
+  (`AnalyticsEtl`); `GET /analytics/concerts/{id}` reads only the facts. New code that should be
+  counted adds an event where the change commits, never a job that scans OLTP tables.
+  (`docs/project_status.md` §4 item 71.)
 
 ## 4. Running locally
 
@@ -283,7 +324,8 @@ docker compose up --build
 # API docs: http://localhost:8000/docs
 ```
 
-`docker compose up` also starts a `worker` service (`celery -A app.celery_app worker`). New
+`docker compose up` also starts a `worker` service (`/start-worker.sh`: `celery -A app.celery_app
+worker --beat`, so it also runs the periodic jobs in `celery_app`'s `beat_schedule`). New
 tables/columns always go through an Alembic migration, never `Base.metadata.create_all()`. Enum
 types use an atomic idempotent `DO $$ BEGIN CREATE TYPE ... EXCEPTION WHEN duplicate_object THEN
 NULL; END $$;` block rather than `Enum.create(bind, checkfirst=True)`, which isn't

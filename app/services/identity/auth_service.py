@@ -36,6 +36,9 @@ class AuthService:
         db_user = db.query(Users).filter(Users.email == email).first()
         if not db_user or not verify_password(password, db_user.hashed_password):
             return None
+        # A deactivated account answers like a wrong password, so login doesn't reveal it.
+        if not db_user.is_active:
+            return None
         return db_user
 
     @staticmethod
@@ -70,7 +73,7 @@ class AuthService:
             expires = db_token.expires_at
             if expires > datetime.now(timezone.utc):
                 db_user = db.query(Users).filter(Users.id == db_token.user_id).first()
-                return db_user
+                return db_user if db_user and db_user.is_active else None
         return None
 
     @staticmethod

@@ -95,10 +95,15 @@ ephemeral. Since durability was the chosen option here:
 
 The worker runs two task modules — the manager-triggered lottery draw
 (`app.tasks.lottery.draw_lottery`, `docs/project_status.md` §8) and every transactional email send
-(`app.tasks.email.send_email`) — so it's a required part of the deploy. No Celery Beat/scheduler is
-used: every notification producer (`docs/project_status.md` §2) fires inline, inside the
-request/task that causes it, not on a cron — so only the worker needs deploying, not a second
-scheduler process.
+(`app.tasks.email.send_email`) — so it's a required part of the deploy. It also runs the
+periodic jobs: the expiry sweep for unpaid lottery wins (`app.tasks.maintenance`, every
+`LOTTERY_SWEEP_INTERVAL_SECONDS`, default 300), the analytics ETL (`app.tasks.analytics`, every
+`ANALYTICS_ETL_INTERVAL_SECONDS`, default 60) and the audit log's 90-day prune
+(`app.tasks.maintenance.prune_audit_events`, every `AUDIT_PRUNE_INTERVAL_SECONDS`, default 86400;
+`AUDIT_RETENTION_DAYS`, default 90), through Celery Beat **embedded in the worker**
+(`--beat` in `/start-worker.sh`), so there is still no second scheduler process to deploy. Keep
+this worker at one instance: each extra instance would run its own scheduler (the sweep is safe to
+run twice, but there's no reason to).
 
 1. **New → Background Worker** (not Web Service), same repo, same `Dockerfile`.
 2. **Start Command**: `/start-worker.sh` (overrides the image's default `CMD`, which is the web
@@ -150,6 +155,7 @@ scheduler process.
 | `PAYPAL_WEBHOOK_ID` | the webhook's id from the PayPal dashboard | used to verify `POST /payment/paypal/webhook` signatures |
 | `CORS_ORIGINS` | your frontend's real origin(s), comma-separated | e.g. `https://your-frontend.vercel.app` |
 | `LOG_LEVEL` | omit (`INFO`) | the app's own log level; `DEBUG`, `INFO`, `WARNING` or `ERROR`. Set it on the worker too if you change it |
+| `MAX_CONCURRENT_REQUESTS` | omit (`32`) | requests worked on at once; keep it below FastAPI's 40 worker threads or a burst can stall the API (`docs/bugs.md` #38). `REQUEST_QUEUE_TIMEOUT_SECONDS` (`10`) is how long the rest wait before a 503 `server_busy` |
 | `TRUSTED_PROXY_HOPS` | the measured number of proxy hops (see below) | default `0` ignores `X-Forwarded-For`, which behind Render puts every visitor in one rate-limit bucket |
 | `STORAGE_BACKEND` | `s3` | per the chosen option in §3 |
 | `S3_BUCKET_NAME` / `S3_REGION` / `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | from §3 | |

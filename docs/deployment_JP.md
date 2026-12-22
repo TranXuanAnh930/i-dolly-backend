@@ -88,9 +88,13 @@ Supabase、キャッシュ／レートリミッターは Render 自身の Redis 
 
 ワーカーは 2 つのタスクモジュールを実行する — マネージャーが実行する抽選（`app.tasks.lottery.draw_lottery`、
 `docs/project_status_JP.md` §8）と、すべてのトランザクションメールの送信（`app.tasks.email.send_email`）— なので、
-デプロイに必須の要素である。Celery Beat／スケジューラーは使っていない: すべての通知の発行元
-（`docs/project_status_JP.md` §2）は cron ではなく、それを引き起こしたリクエスト／タスクの中でインラインに発火する —
-そのため、デプロイが必要なのはワーカーだけで、2 つ目のスケジューラープロセスは不要。
+デプロイに必須の要素である。定期ジョブである未払いの抽選の当選の失効スイープ（`app.tasks.maintenance`、
+`LOTTERY_SWEEP_INTERVAL_SECONDS` ごと、デフォルト 300）と分析の ETL（`app.tasks.analytics`、
+`ANALYTICS_ETL_INTERVAL_SECONDS` ごと、デフォルト 60）、監査ログの 90 日の削除
+（`app.tasks.maintenance.prune_audit_events`、`AUDIT_PRUNE_INTERVAL_SECONDS` ごと、デフォルト 86400。
+`AUDIT_RETENTION_DAYS`、デフォルト 90）も、**ワーカーに内蔵した** Celery Beat（`/start-worker.sh` の
+`--beat`）で実行するので、デプロイが必要な 2 つ目のスケジューラープロセスはない。このワーカーは 1 インスタンスのままに
+すること: インスタンスを増やすとそれぞれがスケジューラーを動かす（スイープは 2 回実行しても安全だが、その理由はない）。
 
 1. **New → Background Worker**（Web Service ではなく）、同じリポジトリ、同じ `Dockerfile`。
 2. **Start Command**: `/start-worker.sh`（イメージのデフォルトの `CMD`、つまり Web サービスの `/start.sh` を上書きする）。
@@ -139,6 +143,7 @@ Supabase、キャッシュ／レートリミッターは Render 自身の Redis 
 | `PAYPAL_WEBHOOK_ID` | PayPal のダッシュボードにある Webhook の ID | `POST /payment/paypal/webhook` の署名検証に使う |
 | `CORS_ORIGINS` | フロントエンドの実際のオリジン（カンマ区切り） | 例: `https://your-frontend.vercel.app` |
 | `LOG_LEVEL` | 省略（`INFO`） | アプリ自身のログレベル。`DEBUG`、`INFO`、`WARNING`、`ERROR` のいずれか。変える場合はワーカーにも設定する |
+| `MAX_CONCURRENT_REQUESTS` | 省略（`32`） | 同時に処理するリクエストの数。FastAPI の 40 個のワーカースレッドより少なく保つこと。そうしないと集中時に API が止まる（`docs/bugs_JP.md` #38）。`REQUEST_QUEUE_TIMEOUT_SECONDS`（`10`）は、残りが 503 `server_busy` を受け取るまで待つ時間 |
 | `TRUSTED_PROXY_HOPS` | 計測したプロキシのホップ数（下記を参照） | デフォルトの `0` は `X-Forwarded-For` を無視する。Render の背後では、すべての訪問者が 1 つのレート制限バケットに入る |
 | `STORAGE_BACKEND` | `s3` | §3 で選択したとおり |
 | `S3_BUCKET_NAME` / `S3_REGION` / `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | §3 から | |

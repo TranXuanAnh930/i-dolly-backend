@@ -43,7 +43,8 @@ per table throughout this doc.
 Four clusters, three of them new:
 
 1. **Identity** (extends the existing `users` table) — role-based access: `admin`, `manager`,
-   `fan`.
+   `fan`; a manager's company role (`owner` / `editor` / `viewer`, §3.1) and `company_invitations`
+   (§3.23).
 2. **Talent** (new) — `management_companies`, `groups`, `idols`, an `idol_colors` lookup (each
    idol's signature/member color), and a `positions` lookup + `idol_positions` join (an idol can
    hold more than one position, e.g. "main vocalist and lead dancer" — modeled as a table, not a
@@ -64,8 +65,8 @@ Four clusters, three of them new:
    existing cart/checkout/payment/shipping machinery keeps working for albums, singles, EPs,
    and merch exactly as it does today for generic products. **Only fans can use
    any of it** — see §4.1.
-5. **Shared** (added after the original rounds) — `notifications` (§3.19) and `inquiries`
-   (§3.20), plus the pre-existing `refresh_tokens`.
+5. **Shared** (added after the original rounds) — `notifications` (§3.19), `inquiries`
+   (§3.20) and `audit_events` (§3.24), plus the pre-existing `refresh_tokens`.
 
 ## 2. ERD
 
@@ -78,12 +79,25 @@ erDiagram
         string email
         user_role_enum role
         uuid company_id FK "nullable, set for role=manager"
+        company_role_enum company_role "nullable, set with company_id"
     }
 
     MANAGEMENT_COMPANIES ||--o{ GROUPS : owns
     MANAGEMENT_COMPANIES ||--o{ IDOLS : owns
     MANAGEMENT_COMPANIES ||--o{ CONCERTS : organizes
     MANAGEMENT_COMPANIES ||--o{ USERS : employs
+    MANAGEMENT_COMPANIES ||--o{ COMPANY_INVITATIONS : "invites (§3.23)"
+    USERS |o--o{ COMPANY_INVITATIONS : "sends (nullable)"
+    COMPANY_INVITATIONS {
+        uuid id PK
+        uuid company_id FK
+        string email "lower-cased"
+        company_role_enum company_role
+        string token_hash "SHA-256, unique"
+        timestamptz expires_at
+        timestamptz accepted_at "nullable"
+        timestamptz revoked_at "nullable"
+    }
 
     GROUPS ||--o{ IDOLS : "has members (optional)"
     GROUPS {
@@ -246,6 +260,13 @@ management_companies(id)`. `company_id` is only ever set when `role = 'manager'`
 pairing in the service layer (`user_service`), the same way the codebase already enforces
 `user_id` scoping in service functions rather than DB constraints.
 
+**Company roles** (`project_status.md` §4 item 75): `company_role company_role_enum NULL`
+(`owner` / `editor` / `viewer`, what a manager may do in their company, `plans/rbac-redesign.md`
+§3.4). Two `CHECK` constraints keep company and role together, which replaces the service-layer
+pairing described above: `ck_users_company_and_role_together` (`(company_id IS NULL) =
+(company_role IS NULL)`) and `ck_users_company_role_managers_only` (`company_role IS NULL OR role =
+'manager'`). `company_id` is `ON DELETE RESTRICT`: a company with managers can't be deleted.
+
 **Migration path** (matches `project_status.md` §4 item 3 — fix the missing `base.py` imports *before*
 this): add `role` as a new migration, backfill `role = 'admin' WHERE is_admin = true, else
 'fan'`, then a **separate later migration** drops `is_admin` once no code references it anymore.
@@ -255,7 +276,10 @@ convention.
 ### 3.2 `management_companies` (new)
 
 A management/entertainment company — the tenant boundary for `manager` accounts. `id`, `name`,
-`description`, `contact_email`, `created_at`.
+`description`, `contact_email`, `is_active`, `created_at`. `is_active = false` (deactivated by an
+admin) refuses the company's managers on every staff route; its public pages stay as they are.
+Deleting needs an empty company: `users.company_id` and `concerts.company_id` are `ON DELETE
+RESTRICT`, and the service answers 409 `company_not_empty` first.
 
 ### 3.3 `groups` (new)
 
@@ -665,8 +689,9 @@ which categories can use it changed.
 **Strict XOR on `idol_id`/`group_id`**, unlike `album_details`' "at least one of": a piece of merch
 is always either one member's personal item or one group's official one, never ambiguously both at
 once, so the `CHECK` constraint requires exactly one. A product with no `merch_details` row at all
-stays fully ownerless (any manager may manage it) — attaching one is opt-in, not required, so
-plain/generic merch is unaffected.
+stays ownerless — attaching one is opt-in, not required, so plain/generic merch is unaffected. An
+ownerless product belongs to the platform: only an admin changes it, attaches it to an idol or
+group, or sees and ships its orders (`project_status.md` §4 item 73, `bugs.md` #41).
 
 **`color_id` reuses `idol_colors`** rather than introducing a second color lookup — a lightstick's
 shell/light color, or a hoodie's print color, is usually the group's or a member's signature color
@@ -748,7 +773,8 @@ was lost (or vice versa):
 opposed to the one fired at draw time above) would need a periodic scan — a Celery Beat/cron job —
 which this phase is explicitly skipping (`docs/project_status.md` §5); the single at-draw-time
 `lottery_payment_reminder` is what "remind the fan to pay" means here for now, not a recurring
-nag. Revisit if a real deadline-proximity reminder becomes worth the scheduler infra it needs.
+nag. The scheduler now exists (Celery Beat embedded in the worker, for the expiry sweep in §5.2),
+so a deadline-proximity reminder would be one more `beat_schedule` entry; still not built.
 
 Migration `df79d71c6a2c` (table) chained onto `10f9dfa05636`, plus `a3f7c9e2b6d4` (adds the
 `password_reset` enum value) chained onto `f8a3c1d9e4b2`, have now **run against a live Postgres
@@ -823,22 +849,87 @@ blocks the rest.
 
 Migrations: `a1c5e7f9b3d2` (column), `b3d7f1a5c9e4` (order items FK), `c5e9a3b7d1f6` (category FK).
 
+### 3.23 `company_invitations` (new, `plans/rbac-redesign.md` §3.7)
+
+An email invitation to join a company with a role; accepting it creates the invitee's `manager`
+account. `id`, `company_id` (`ON DELETE CASCADE`: an invitation means nothing without its company),
+`email` (lower-cased), `company_role`, `token_hash` (SHA-256 of the emailed token, unique, the same
+approach as `refresh_tokens.token_hash`: the token itself is never stored), `invited_by` (FK `users`,
+`ON DELETE SET NULL`), `expires_at` (7 days after sending), `accepted_at`, `revoked_at`,
+`created_at`.
+
+- `ck_company_invitations_one_outcome`: at most one of `accepted_at` / `revoked_at` is set.
+- `uq_company_invitations_pending`: a partial unique index on `(company_id, email)` where neither
+  is set, so one person has at most one pending invitation per company. An expired one still holds
+  the slot until it's revoked, which inviting the email again does; re-sending revokes the old row
+  and inserts a new one.
+
+Accepting locks the invitation row (`FOR UPDATE`), so a token works once, then the company row,
+which the last-owner rule also locks; inviting and re-sending lock in the same order
+(`project_status.md` §4 item 76). Migration: `0f0df8bcf162`.
+
+### 3.24 `audit_events` (new, `plans/rbac-redesign.md` §3.8)
+
+The authorization audit log: who changed what about access and money. `id` (UUID), `occurred_at`
+(`now()`, so the transaction's start), `seq` (identity: the write order, which breaks ties between
+events of one transaction), `actor_id` (`NULL`: the system), `action` (e.g. `member.role_changed`,
+the full list in `api-spec.md` §2 `Audit log`), `company_id` (`NULL`: platform-wide, read by admins
+only), `target_type` + `target_id`, `changes` (JSONB, `{"field": {"before": …, "after": …}}` for
+the changed fields only).
+
+- **Written in the same transaction as the change** (`app/services/shared/audit.py`, `record` adds
+  the row to the caller's session and never commits), the same guarantee as `domain_events` (§10):
+  an event exists if and only if its change committed.
+- **No foreign keys**, like the analytics facts: the log has to outlive the users, companies and
+  rows it points at, and a foreign key would either block deleting them or rewrite the history. A
+  deleted actor's events keep `actor_id`; the read API shows no name for it.
+- Indexes for the two reads and one target's history: `(company_id, occurred_at DESC)`,
+  `(occurred_at DESC)`, `(target_type, target_id)`.
+- **Kept 90 days** (`AUDIT_RETENTION_DAYS`): a daily job on the worker's Celery Beat
+  (`app.tasks.maintenance.prune_audit_events`) deletes older events, through the `occurred_at`
+  index. Decided 2026-12-09.
+- Append-only is not enforced by the database (decided 2026-12-09): nothing in the app updates a
+  row or deletes one younger than 90 days, but a trigger doesn't refuse it
+  (`project_status.md` §4 item 77).
+
+Migration: `1a6d3f8c2b47`.
+
 ## 4. Role-based access
+
+Two axes (`plans/rbac-redesign.md` §3.1): the account type (`users.role`: `admin`, `manager`,
+`fan`) and, for a manager, a company role (`users.company_role`: `owner`, `editor`, `viewer`).
+Code checks permissions, never role strings (`app/authz`, `project_status.md` §4 items 74–78).
+This matrix is `app/authz/roles.py`; `api-spec.md` §0 carries the same table, and a test keeps it
+in step. A company permission only reaches the manager's own company's rows; a deactivated
+company's managers hold none.
+
+| Permission | What it allows | owner | editor | viewer | admin |
+|---|---|---|---|---|---|
+| `console.read` | staff pages, sales numbers, analytics; no buyer's identity | ✅ | ✅ | ✅ | ✅ |
+| `buyer.read` | anything carrying a buyer's identity (orders to ship, lottery entrants) | ✅ | ✅ | ❌ | ✅ |
+| `talent.manage` | idols, groups, idol positions | ✅ | ✅ | ❌ | ✅ |
+| `event.manage` | concerts, performers, ticket types, lottery and direct-sale campaigns | ✅ | ✅ | ❌ | ✅ |
+| `lottery.draw` | run a concert's lottery draw | ✅ | ✅ | ❌ | ✅ |
+| `product.manage` | products, album/merch details, album genres | ✅ | ✅ | ❌ | ✅ |
+| `order.fulfil` | ship orders holding the company's products | ✅ | ✅ | ❌ | ✅ |
+| `members.manage` | invite, re-role and remove the company's members | ✅ | ❌ | ❌ | ✅ |
+| `audit.read` | the company's audit log | ✅ | ❌ | ❌ | ✅ |
+| `lookup.manage` | create/update the shared lookups (idol colours, positions, genres) | ✅ | ✅ | ❌ | ✅ |
+| `platform.companies` | create, update, deactivate, delete companies | ❌ | ❌ | ❌ | ✅ |
+| `platform.users` | every account, any company's invitations, the whole audit log | ❌ | ❌ | ❌ | ✅ |
+| `platform.catalog` | categories, venues, lookup deletes, ownerless products | ❌ | ❌ | ❌ | ✅ |
+| `platform.tickets` | issue, edit, delete tickets by hand | ❌ | ❌ | ❌ | ✅ |
+| `platform.orders` | override an order's shipping status | ❌ | ❌ | ❌ | ✅ |
+
+What the account type decides on its own:
 
 | Action | admin | manager | fan |
 |---|---|---|---|
-| CRUD own company's idols/groups | ✅ | ✅ (own `company_id` only) | ❌ |
-| CRUD another company's idols/groups | ✅ | ❌ | ❌ |
-| CRUD concerts/ticket types/lottery + direct-sale campaigns (own company) | ✅ | ✅ | ❌ |
-| CRUD albums/singles/EPs/merch (own company's idols/groups) | ✅ | ✅ | ❌ |
-| Manage users / assign roles | ✅ | ❌ | ❌ |
-| Manage `categories` (name, is_resale_capped) | ✅ | ❌ | ❌ |
+| Buy albums/singles/EPs/merch, enter a lottery, pay for a won ticket, buy a direct-sale ticket | ❌ | ❌ | ✅ (§4.1) |
 | View idol/group/concert/album/merch listings | ✅ | ✅ | ✅ |
-| Buy albums/singles/EPs/merch (cart → checkout) | ❌ | ❌ | ✅ |
-| Apply to a lottery directly (no purchase required) | ❌ | ❌ | ✅ |
-| Pay for a won ticket slot | ❌ | ❌ | ✅ |
-| Buy a direct-sale ticket (inside an open campaign window) | ❌ | ❌ | ✅ |
 | View/mark-read own notifications | ✅ | ✅ (e.g. lottery draw status) | ✅ |
+
+The rest of this section is how the first version was built, kept for its reasoning.
 
 **`require_manager_or_admin` is now built** (`app/deps/auth.py`, alongside a matching
 `require_admin`) — replaces the inline `if not current_user.is_admin: raise HTTPException(...)`
@@ -1024,7 +1115,7 @@ sequenceDiagram
     Fan->>API: Pay for the won ticket (before payment_deadline_at) — the FIRST money that changes hands in this whole flow
     API->>DB: Create Payment row (existing Payment model/gateway logic, reused), tickets.status=paid, issued_code generated
 
-    Note over Job: Sweep job for expired unpaid tickets
+    Note over Job: Sweep job for expired unpaid tickets (app.tasks.maintenance, project_status.md §4 item 69)
     Job->>DB: tickets.status=expired, ticket_types.sold_quantity -= 1 (slot released — optionally re-drawn from the lost pool)
 ```
 
@@ -1137,7 +1228,10 @@ cross-company edit through once already. Turning "possible" into "required" is a
 not a bug fix, and collides with product creation being two-step (a bare `Product` first, an
 ownership row after) — enforcing it at the DB level needs either an atomic creation flow or a
 `DEFERRABLE` constraint checked at commit. Also open: does this apply to every product, or should
-platform-level/unbranded merch stay legitimately ownerless?
+platform-level/unbranded merch stay legitimately ownerless? **Partly answered** (`project_status.md`
+§4 item 73): ownerless stays legitimate but belongs to the platform, and managers can no longer
+create one (`add_with_detail` needs their own idol or group; `bulk_products` is admin-only). Whether
+every product must have an owner is still open.
 
 ## 7. Priorities: what's urgent vs. next phase
 
@@ -1356,3 +1450,20 @@ corresponding service functions; both raise `NotFoundError`/`ForbiddenError`
 **Verification**: same static-analysis substitute as §8 — `py_compile` across `app/`, `main.py`,
 and `alembic/` passes clean; the AST-based FK/relationship and import-resolution checks found no
 issues.
+
+## 10. Analytics schema (outbox → facts)
+
+`domain_events` (public schema) is the outbox: `id` (identity, processing order), `event_type`,
+`aggregate_id`, `payload` (JSONB, everything the facts need), `occurred_at`, `processed_at` (set by
+the ETL in the same transaction that applies the event; partial index on the unprocessed rows).
+The `analytics` schema holds pre-aggregated counters, written only by the ETL and keyed by the
+dimensions reports group by; days are Asia/Tokyo:
+
+| Table | Key | Measures |
+|---|---|---|
+| `fact_sales_by_concert` | concert_id, day, sale_method | tickets_sold, revenue |
+| `fact_lottery_conversion` | concert_id | entries, wins, losses, paid_wins |
+| `fact_fan_activity` | user_id, day | tickets_bought, lottery_entries, orders, spend |
+
+No foreign keys into the OLTP tables: facts must survive OLTP deletes and are rebuilt from the
+outbox (`AnalyticsEtl.rebuild`), not joined to live rows. See `project_status.md` §4 item 71.

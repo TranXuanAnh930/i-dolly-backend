@@ -3,12 +3,12 @@ import uuid
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
+from app.authz import Permission, ScopeKind, authorize, scope_for
 from app.db.models.events import Concert, ConcertPerformer
 from app.db.models.identity import Users
 from app.db.models.marketplace import Product
 from app.db.models.talent import Group, Idol, ManagementCompany
-from app.exception.common import ForbiddenError, NotFoundError
-from app.schema.identity import UserRole
+from app.exception.common import NotFoundError
 from app.schema.talent import GroupCreate, GroupDetailRead, GroupsPageRead, GroupUpdate, ManagerGroupsPageRead
 from app.services.marketplace.product_service import ProductService
 from app.services.talent.idol_service import IdolService
@@ -20,13 +20,8 @@ class GroupService:
     # outside their own company. Admins are never company-scoped.
 
     @staticmethod
-    def _manager_scope_violation(current_user: Users, company_id: uuid.UUID) -> bool:
-        return current_user.role == UserRole.manager and current_user.company_id != company_id
-
-    @staticmethod
     def add_group(db: Session, group: GroupCreate, current_user: Users) -> Group:
-        if GroupService._manager_scope_violation(current_user, group.company_id):
-            raise ForbiddenError("Managers can only manage groups for their own company")
+        authorize(current_user, Permission.talent_manage, group.company_id, "Managers can only manage groups for their own company")
         company = db.get(ManagementCompany, group.company_id)
         if not company:
             raise NotFoundError("Management company not found")
@@ -51,8 +46,7 @@ class GroupService:
         db_group = db.get(Group, id)
         if not db_group:
             raise NotFoundError("Group not found")
-        if GroupService._manager_scope_violation(current_user, db_group.company_id):
-            raise ForbiddenError("Managers can only manage groups for their own company")
+        authorize(current_user, Permission.talent_manage, db_group.company_id, "Managers can only manage groups for their own company")
         db_group.name = data.name
         db_group.debut_date = data.debut_date
         db_group.description = data.description
@@ -66,8 +60,7 @@ class GroupService:
         db_group = db.get(Group, id)
         if not db_group:
             raise NotFoundError("Group not found")
-        if GroupService._manager_scope_violation(current_user, db_group.company_id):
-            raise ForbiddenError("Managers can only manage groups for their own company")
+        authorize(current_user, Permission.talent_manage, db_group.company_id, "Managers can only manage groups for their own company")
         db_group.is_active = False
         db.commit()
         return db_group
@@ -77,8 +70,7 @@ class GroupService:
         db_group = db.get(Group, id)
         if not db_group:
             raise NotFoundError("Group not found")
-        if GroupService._manager_scope_violation(current_user, db_group.company_id):
-            raise ForbiddenError("Managers can only manage groups for their own company")
+        authorize(current_user, Permission.talent_manage, db_group.company_id, "Managers can only manage groups for their own company")
         db_group.is_active = True
         db.commit()
         db.refresh(db_group)
@@ -146,9 +138,10 @@ class GroupService:
     def get_manager_groups_page(db: Session) -> ManagerGroupsPageRead:
         return ManagerGroupsPageRead(groups=db.query(Group).all())
 
-    # The cached page holds every company's rows; managers get only their own company's.
+    # The cached page holds every company's rows; the caller's scope picks theirs.
     @staticmethod
     def scope_manager_groups_page(page: ManagerGroupsPageRead, current_user: Users) -> ManagerGroupsPageRead:
-        if current_user.role != UserRole.manager:
+        scope = scope_for(current_user, Permission.console_read)
+        if scope.kind == ScopeKind.all:
             return page
-        return ManagerGroupsPageRead(groups=[g for g in page.groups if g.company_id == current_user.company_id])
+        return ManagerGroupsPageRead(groups=[g for g in page.groups if scope.allows(g.company_id)])

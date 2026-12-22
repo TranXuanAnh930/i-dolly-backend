@@ -24,6 +24,7 @@ def make_mock_user(id=DEFAULT_ID, name="Test", email="test@example.com", is_admi
     user.is_verified = is_verified
     user.hashed_password = "$2b$12$hashedpassword"
     user.role = role  # matches Users.role's real DB default (database-design.md §3.1)
+    user.company_role = "editor" if role == "manager" else None  # set with company_id
     return user
 
 

@@ -4,10 +4,11 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.authz import Permission
+from app.authz.deps import require
 from app.cache.rate_limit import rate_limit, user_key
 from app.db.models.identity import Users
 from app.db.models.marketplace import AlbumGenre, Genre
-from app.deps.auth import require_admin, require_manager_or_admin
 from app.deps.db import get_db
 from app.exception.common import ServiceError
 from app.schema.common import MessageResponse
@@ -20,7 +21,7 @@ router = APIRouter(prefix="/genres", tags=["Genres"])
 
 # Not used by the frontend (nor is the rest of this router).
 @router.post("/add", response_model=GenreRead)
-def add_new_genre(genre: GenreCreate, current_user: Users = Depends(require_manager_or_admin), _: None = Depends(rate_limit(20, 60, user_key)), db: Session = Depends(get_db)) -> Genre:
+def add_new_genre(genre: GenreCreate, current_user: Users = Depends(require(Permission.lookup_manage)), _: None = Depends(rate_limit(20, 60, user_key)), db: Session = Depends(get_db)) -> Genre:
     return GenreService.add_genre(db, genre)
 
 # Not used by the frontend.
@@ -31,7 +32,7 @@ def list_genres(db: Session = Depends(get_db)) -> list[Genre]:
 
 # Not used by the frontend.
 @router.delete("/delete/{id}", response_model=MessageResponse)
-def delete_existing_genre(id: uuid.UUID, current_user: Users = Depends(require_admin), _: None = Depends(rate_limit(20, 60, user_key)), db: Session = Depends(get_db)) -> MessageResponse:
+def delete_existing_genre(id: uuid.UUID, current_user: Users = Depends(require(Permission.platform_catalog)), _: None = Depends(rate_limit(20, 60, user_key)), db: Session = Depends(get_db)) -> MessageResponse:
     result = GenreService.delete_genre(db, id)
     if not result:
         raise HTTPException(status_code=404, detail="Genre not found")
@@ -42,7 +43,7 @@ def delete_existing_genre(id: uuid.UUID, current_user: Users = Depends(require_a
 
 # Not used by the frontend.
 @router.post("/album_genres/assign", response_model=AlbumGenreRead)
-def assign_genre_to_album(data: AlbumGenreAssign, current_user: Users = Depends(require_manager_or_admin), _: None = Depends(rate_limit(20, 60, user_key)), db: Session = Depends(get_db)) -> AlbumGenre:
+def assign_genre_to_album(data: AlbumGenreAssign, current_user: Users = Depends(require(Permission.product_manage)), _: None = Depends(rate_limit(20, 60, user_key)), db: Session = Depends(get_db)) -> AlbumGenre:
     try:
         return GenreService.assign_genre(db, data, current_user)
     except ServiceError as e:
@@ -63,7 +64,7 @@ def list_all_album_genres(db: Session = Depends(get_db)) -> list[AlbumGenre]:
 
 # Not used by the frontend.
 @router.delete("/album_genres/{product_id}/{genre_id}", response_model=MessageResponse)
-def unassign_genre_from_album(product_id: uuid.UUID, genre_id: uuid.UUID, current_user: Users = Depends(require_manager_or_admin), _: None = Depends(rate_limit(20, 60, user_key)), db: Session = Depends(get_db)) -> MessageResponse:
+def unassign_genre_from_album(product_id: uuid.UUID, genre_id: uuid.UUID, current_user: Users = Depends(require(Permission.product_manage)), _: None = Depends(rate_limit(20, 60, user_key)), db: Session = Depends(get_db)) -> MessageResponse:
     try:
         GenreService.remove_genre(db, product_id, genre_id, current_user)
     except ServiceError as e:

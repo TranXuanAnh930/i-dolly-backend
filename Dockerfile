@@ -35,14 +35,16 @@ exec python -m uvicorn main:app --host 0.0.0.0 --port $PORT\n' > /start.sh \
  && chmod +x /start.sh
 
 # Same image, no migrations (the web service's /start.sh already runs them
-# on boot) — just starts a Celery worker against app/celery_app.py. Used as
-# the start command for a separate process (docker-compose's `worker`
-# service locally, a Render Background Worker in prod), never as this
-# image's default CMD.
+# on boot) — just starts a Celery worker against app/celery_app.py, with the
+# Beat scheduler embedded (--beat) for the periodic jobs in celery_app's
+# beat_schedule. Only ever run ONE such process, or each scheduler fires the
+# jobs. Used as the start command for a separate process (docker-compose's
+# `worker` service locally, a Render Background Worker in prod), never as
+# this image's default CMD.
 RUN printf '#!/bin/sh\n\
 set -e\n\
-echo "Starting Celery worker..."\n\
-exec python -m celery -A app.celery_app worker --concurrency=1 --loglevel=info\n' > /start-worker.sh \
+echo "Starting Celery worker with embedded Beat..."\n\
+exec python -m celery -A app.celery_app worker --beat --schedule=/tmp/celerybeat-schedule --concurrency=1 --loglevel=info\n' > /start-worker.sh \
  && chmod +x /start-worker.sh
 
 CMD ["/start.sh"]

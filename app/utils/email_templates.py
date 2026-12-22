@@ -5,7 +5,7 @@ class EmailTemplate(Enum):
     """Subject and HTML body template for each transactional email; render() fills placeholders.
 
     Placeholders are validated emails or server-generated values (ids, prices, signed links), so
-    they're interpolated without HTML escaping.
+    they're interpolated without HTML escaping; the caller escapes anything else (a company name).
     """
 
     EMAIL_VERIFICATION = (
@@ -42,6 +42,15 @@ class EmailTemplate(Enum):
         "Tier: {tier}<br>"
         "Price: ¥{price:,.0f} (tax included)</p>"
         "<p>Bring this confirmation with you to the venue.</p>",
+    )
+    COMPANY_INVITATION = (
+        "You're invited to join a team on I-Dolly",
+        "<p>Hi {email},</p>"
+        "<p>You've been invited to join <b>{company}</b> as {role}.</p>"
+        "<p>Click the link below to create your account:</p>"
+        '<p><a href="{link}">{link}</a></p>'
+        "<p>The invitation expires in {days} days. If you weren't expecting it, you can ignore "
+        "this email.</p>",
     )
     RESET_PASSWORD = (
         "Reset your password",

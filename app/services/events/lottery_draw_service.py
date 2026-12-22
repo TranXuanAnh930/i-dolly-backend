@@ -4,24 +4,22 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session, selectinload
 
+from app.authz import Permission, authorize
 from app.db.models.events import Concert, LotteryCampaign, LotteryEntry, LotteryPreference, Ticket, TicketType
 from app.db.models.identity import Users
-from app.exception.common import BadRequestError, ForbiddenError, NotFoundError
+from app.exception.common import BadRequestError, NotFoundError
 from app.exception.db_triggers import commit_or_raise
 from app.schema.events.lottery_campaign import CampaignStatus
 from app.schema.events.lottery_entry import LotteryEntryStatus
 from app.schema.events.lottery_result import LotteryResult
 from app.schema.events.ticket import TicketStatus
-from app.schema.identity import UserRole
-from app.schema.shared import NotificationType
+from app.schema.shared import AuditAction, AuditTarget, NotificationType
+from app.services.analytics.domain_events import DomainEvents
+from app.services.shared import audit
 from app.services.shared.notification_service import NotificationService
 
 
 class LotteryDrawService:
-
-    @staticmethod
-    def _user_scope_violation(current_user: Users, company_id: uuid.UUID) -> bool:
-        return current_user.role == UserRole.fan or (current_user.role == UserRole.manager and current_user.company_id != company_id)
 
     @staticmethod
     def draw_lottery(db: Session, current_user: Users, concert_id: uuid.UUID) -> LotteryResult:
@@ -32,8 +30,8 @@ class LotteryDrawService:
         company_id = concert.company_id
         if company_id is None:
             raise NotFoundError("Concert not found")
-        if LotteryDrawService._user_scope_violation(current_user, company_id):
-            raise ForbiddenError("Managers can only draw lotteries for their own company's concerts")
+        # Checked again here: the task runs later, and the user's role may have changed since.
+        authorize(current_user, Permission.lottery_draw, company_id, "Managers can only draw lotteries for their own company's concerts")
         ticket_types = db.query(TicketType).filter(TicketType.concert_id == concert_id).with_for_update().all()
         if not ticket_types:
             raise NotFoundError("Concert has no ticket types")
@@ -89,10 +87,17 @@ class LotteryDrawService:
                     lost_user_ids.add(entry.user_id)
                 NotificationService.create_notification(db, entry.user_id, NotificationType.lottery_result, lottery_entry_id=entry.id)
 
+        for entry in entries:
+            DomainEvents.lottery_entry_decided(db, entry, concert_id)
+
         for campaign in campaigns:
             campaign.status = CampaignStatus.drawn
             campaign.draw_at = datetime.now(timezone.utc)
 
+        audit.record(db, current_user, AuditAction.lottery_drawn, AuditTarget.concert, concert_id, company_id=company_id,
+                     changes=audit.diff({"status": CampaignStatus.open}, {"status": CampaignStatus.drawn,
+                                                                          "entries": len(entries),
+                                                                          "winners": len(won_user_ids)}))
         commit_or_raise(db)
 
         return LotteryResult(

@@ -7,12 +7,14 @@ from kombu.exceptions import OperationalError
 from redis import RedisError
 from sqlalchemy.orm import Session
 
+from app.authz import Permission
+from app.authz.deps import require
 from app.cache.cache_service import CacheService
 from app.cache.rate_limit import ip_key, rate_limit, user_key, user_or_ip_key
 from app.celery_app import celery_app
 from app.db.models.events import Concert, ConcertPerformer
 from app.db.models.identity import Users
-from app.deps.auth import get_current_user_optional, require_manager_or_admin
+from app.deps.auth import get_current_user_optional
 from app.deps.db import get_db
 from app.exception.common import ServiceError
 from app.schema.common import MessageResponse
@@ -34,7 +36,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/concerts", tags=["Concerts"])
 
 @router.post("/add", response_model=ConcertRead)
-def add_new_concert(concert: ConcertCreate, current_user: Users = Depends(require_manager_or_admin), db: Session = Depends(get_db)) -> Concert:
+def add_new_concert(concert: ConcertCreate, current_user: Users = Depends(require(Permission.event_manage)), db: Session = Depends(get_db)) -> Concert:
     try:
         result = ConcertService.add_concert(db, concert, current_user)
     except ServiceError as e:
@@ -56,7 +58,7 @@ def get_events_page_data(db: Session = Depends(get_db)) -> EventsPageRead:
 
 # Managers see only their own company's concerts.
 @router.get("/manager-events-page", response_model=ManagerEventsPageRead)
-def get_manager_events_page_data(current_user: Users = Depends(require_manager_or_admin), _: None = Depends(rate_limit(30, 60, user_key)), db: Session = Depends(get_db)) -> ManagerEventsPageRead:
+def get_manager_events_page_data(current_user: Users = Depends(require(Permission.console_read)), _: None = Depends(rate_limit(30, 60, user_key)), db: Session = Depends(get_db)) -> ManagerEventsPageRead:
     return ConcertService.scope_manager_events_page(CacheService.get_cached_manager_events_page(db), current_user)
 
 @router.get("/{id}/detail", response_model=ConcertDetailRead)
@@ -80,7 +82,7 @@ def get_concert_by_id(id: uuid.UUID, db: Session = Depends(get_db)) -> Concert:
     return concert
 
 @router.put("/update/{id}", response_model=ConcertRead)
-def update_existing_concert(id: uuid.UUID, data: ConcertUpdate, current_user: Users = Depends(require_manager_or_admin), db: Session = Depends(get_db)) -> Concert:
+def update_existing_concert(id: uuid.UUID, data: ConcertUpdate, current_user: Users = Depends(require(Permission.event_manage)), db: Session = Depends(get_db)) -> Concert:
     try:
         result = ConcertService.update_concert(db, id, data, current_user)
     except ServiceError as e:
@@ -91,7 +93,7 @@ def update_existing_concert(id: uuid.UUID, data: ConcertUpdate, current_user: Us
     return result
 
 @router.delete("/delete/{id}", response_model=MessageResponse)
-def delete_existing_concert(id: uuid.UUID, current_user: Users = Depends(require_manager_or_admin), db: Session = Depends(get_db)) -> MessageResponse:
+def delete_existing_concert(id: uuid.UUID, current_user: Users = Depends(require(Permission.event_manage)), db: Session = Depends(get_db)) -> MessageResponse:
     # Cancels the concert (status="cancelled") instead of deleting it; see delete_concert.
     try:
         ConcertService.delete_concert(db, id, current_user)
@@ -107,7 +109,7 @@ def delete_existing_concert(id: uuid.UUID, current_user: Users = Depends(require
 
 # Not used by the frontend.
 @router.post("/performers/assign", response_model=ConcertPerformerRead)
-def assign_concert_performer(data: ConcertPerformerAssign, current_user: Users = Depends(require_manager_or_admin), db: Session = Depends(get_db)) -> ConcertPerformer:
+def assign_concert_performer(data: ConcertPerformerAssign, current_user: Users = Depends(require(Permission.event_manage)), db: Session = Depends(get_db)) -> ConcertPerformer:
     try:
         result = ConcertService.assign_performer(db, data, current_user)
     except ServiceError as e:
@@ -130,7 +132,7 @@ def list_all_concert_performers(db: Session = Depends(get_db)) -> list[ConcertPe
 
 # Not used by the frontend.
 @router.delete("/performers/{id}", response_model=MessageResponse)
-def unassign_concert_performer(id: uuid.UUID, current_user: Users = Depends(require_manager_or_admin), db: Session = Depends(get_db)) -> MessageResponse:
+def unassign_concert_performer(id: uuid.UUID, current_user: Users = Depends(require(Permission.event_manage)), db: Session = Depends(get_db)) -> MessageResponse:
     try:
         result = ConcertService.remove_performer(db, id, current_user)
     except ServiceError as e:
@@ -140,14 +142,11 @@ def unassign_concert_performer(id: uuid.UUID, current_user: Users = Depends(requ
 
 
 @router.put("/lottery-draw/{id}", response_model=MessageResponse)
-def draw_lottery_for_concert(id: uuid.UUID, current_user: Users = Depends(require_manager_or_admin), db: Session = Depends(get_db)) -> MessageResponse:
-    # Company scoping is checked here, synchronously: a rejection inside the Celery task couldn't
-    # be returned to the caller.
-    concert = ConcertService.get_concert(db, id)
-    if not concert:
-        raise HTTPException(status_code=404, detail="Concert not found")
-    if ConcertService._manager_scope_violation(current_user, concert.company_id):
-        raise HTTPException(status_code=403, detail="Managers can only manage concerts for their own company")
+def draw_lottery_for_concert(id: uuid.UUID, current_user: Users = Depends(require(Permission.lottery_draw)), db: Session = Depends(get_db)) -> MessageResponse:
+    try:
+        concert = ConcertService.get_drawable_concert(db, id, current_user)
+    except ServiceError as e:
+        raise HTTPException(status_code=e.status_code, detail=str(e)) from e
 
     try:
         celery_app.send_task("app.tasks.lottery.draw_lottery", args=[str(id), str(current_user.id)],

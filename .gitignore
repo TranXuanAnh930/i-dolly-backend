@@ -209,3 +209,7 @@ __marimo__/
 # Local image uploads (see app/utils/storage.py) — only used when
 # STORAGE_BACKEND=local; not needed once deployed with STORAGE_BACKEND=s3.
 uploads/
+
+# Written by benchmark/seed_bench.py; holds live access tokens.
+benchmark/plan.json
+benchmark/last-api.log

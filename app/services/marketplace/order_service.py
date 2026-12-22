@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from sqlalchemy import case, func, or_, select, union_all
 from sqlalchemy.orm import Query, Session, selectinload
 
+from app.authz import Permission, as_principal, is_allowed
 from app.cache.invalidation import CacheInvalidation
 from app.db.models.identity import Users
 from app.db.models.marketplace import (
@@ -45,9 +46,10 @@ from app.schema.marketplace import (
     PaymentStatus,
 )
 from app.schema.marketplace import ShippingStatus as SchemaShippingStatus
-from app.schema.shared import NotificationType
+from app.schema.shared import AuditAction, AuditTarget, NotificationType
 from app.services.marketplace.payment_service import PaymentService
 from app.services.marketplace.product_service import ProductService
+from app.services.shared import audit
 from app.services.shared.notification_service import NotificationService
 from app.utils.resale import RESALE_CAP_QUANTITY
 from app.utils.tax import with_tax
@@ -228,7 +230,7 @@ class OrderService:
             raise BadRequestError("Order has not been paid and cannot be shipped", code="order_not_paid")
 
     @staticmethod
-    def update_shipping_status(db:Session, new_status:SchemaShippingStatus, order_id:uuid.UUID) -> ShippingStatus:
+    def update_shipping_status(db:Session, new_status:SchemaShippingStatus, order_id:uuid.UUID, actor:Users) -> ShippingStatus:
         order_shippingstatus = db.query(ShippingStatus).filter(ShippingStatus.order_id==order_id).first()
         if not order_shippingstatus:
             raise NotFoundError("Order not found")
@@ -237,6 +239,10 @@ class OrderService:
         # Cancelling is allowed for an unpaid order; every other status moves it toward delivery.
         if new_status != SchemaShippingStatus.cancelled:
             OrderService._require_paid(order_shippingstatus.orderid)
+        if order_shippingstatus.status != new_status:
+            # Platform-wide: an order can hold several companies' products.
+            audit.record(db, actor, AuditAction.order_status_overridden, AuditTarget.order, order_id, company_id=None,
+                         changes=audit.diff({"shipping_status": order_shippingstatus.status}, {"shipping_status": new_status}))
         order_shippingstatus.status = new_status
         # Set explicitly; server_onupdate isn't backed by a DB trigger.
         order_shippingstatus.updated_at = datetime.now(timezone.utc)
@@ -245,17 +251,20 @@ class OrderService:
         return order_shippingstatus
 
     # --- manager "Ship" button: moves pending/processing -> shipped, only for orders containing one
-    # of the manager's company's products (ownerless products count for every company). Admins
-    # are unrestricted.
+    # of the caller's company's products (ownerless products are no company's). Admins are
+    # unrestricted, and the products are only looked up for anyone else.
 
     @staticmethod
-    def _manager_order_scope_violation(db: Session, order: Order, current_user: Users) -> bool:
-        if current_user.role != UserRole.manager:
+    def _may_ship(db: Session, order: Order, current_user: Users) -> bool:
+        principal = as_principal(current_user)
+        if principal.is_admin:
+            return True
+        if not principal.has(Permission.order_fulfil):
             return False
         product_ids = {item.product_id for item in order.items}
         products = db.query(Product).filter(Product.id.in_(product_ids)).all()
         company_by_product = ProductService.resolve_product_company_ids(db, products)
-        return not any(company_id in (None, current_user.company_id) for company_id in company_by_product.values())
+        return any(is_allowed(principal, Permission.order_fulfil, company_id) for company_id in company_by_product.values())
 
     @staticmethod
     def ship_order(db: Session, order_id: uuid.UUID, current_user: Users) -> Order:
@@ -267,7 +276,7 @@ class OrderService:
         )
         if not order:
             raise NotFoundError("Order not found")
-        if OrderService._manager_order_scope_violation(db, order, current_user):
+        if not OrderService._may_ship(db, order, current_user):
             raise ForbiddenError("Managers can only ship orders containing their own company's products")
         OrderService._require_paid(order)
         if not order.shippingstatus or order.shippingstatus.status not in (SchemaShippingStatus.pending, SchemaShippingStatus.processing):
@@ -281,13 +290,14 @@ class OrderService:
         return order
 
     # --- manager/admin orders page. An order belongs to a company if it contains one of that
-    # company's products (resolved via album_details/merch_details; ownerless products count for
-    # every company).
+    # company's products (resolved via album_details/merch_details). Ownerless products belong to
+    # the platform: they count only on an admin's page (include_ownerless).
 
     @staticmethod
-    def _company_products_query(db: Session, company_id: uuid.UUID | None) -> Query:
-        """(id, name) of the products a company's orders may show: its own and ownerless ones (all
-        of them when company_id is None). The owner is the detail row's idol, else its group."""
+    def _company_products_query(db: Session, company_id: uuid.UUID | None, include_ownerless: bool) -> Query:
+        """(id, name) of the products a company's orders may show: its own, plus the ownerless
+        ones when include_ownerless (all of them when company_id is None). The owner is the detail
+        row's idol, else its group."""
         query = db.query(Product.id, Product.name)
         if company_id is None:
             return query
@@ -300,16 +310,17 @@ class OrderService:
             (details.c.group_id.isnot(None), Group.company_id),
             else_=None,
         )
+        owned = or_(owner == company_id, owner.is_(None)) if include_ownerless else owner == company_id
         return (
             query.outerjoin(details, details.c.product_id == Product.id)
             .outerjoin(Idol, Idol.id == details.c.idol_id)
             .outerjoin(Group, Group.id == details.c.group_id)
-            .filter(or_(owner.is_(None), owner == company_id))
+            .filter(owned)
         )
 
     @staticmethod
-    def get_manager_orders_page(db: Session, company_id: uuid.UUID | None, page: int = 1, limit: int = 10) -> ManagerOrdersPageRead:
-        relevant = OrderService._company_products_query(db, company_id)
+    def get_manager_orders_page(db: Session, company_id: uuid.UUID | None, page: int = 1, limit: int = 10, *, include_ownerless: bool) -> ManagerOrdersPageRead:
+        relevant = OrderService._company_products_query(db, company_id, include_ownerless)
         visible = db.query(Order.id).filter(
             Order.id.in_(db.query(OrderItem.order_id).filter(OrderItem.product_id.in_(relevant.with_entities(Product.id).scalar_subquery())))
         )

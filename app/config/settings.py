@@ -20,6 +20,13 @@ class Settings(BaseSettings):
 
     # Celery uses the same Redis instance on a separate DB index from the cache/rate limiter.
     CELERY_BROKER_DB: int = 1
+    # How often the worker's embedded Celery Beat runs the lottery-win expiry sweep.
+    LOTTERY_SWEEP_INTERVAL_SECONDS: int = 300
+    # How often the worker's embedded Celery Beat moves domain_events into the analytics facts.
+    ANALYTICS_ETL_INTERVAL_SECONDS: int = 60
+    # Audit events older than this are deleted, by a daily job on the worker's embedded Celery Beat.
+    AUDIT_RETENTION_DAYS: int = 90
+    AUDIT_PRUNE_INTERVAL_SECONDS: int = 86400
     DATABASE_NAME : str
     DATABASE_USER : str
     DATABASE_PWD : str
@@ -38,12 +45,19 @@ class Settings(BaseSettings):
 
     # Public URL of the frontend, used for PayPal return/cancel URLs.
     FRONTEND_BASE_URL: str = "http://localhost:8080"
+    # How long an email invitation to join a company stays valid.
+    INVITATION_EXPIRE_DAYS: int = 7
 
     # Reverse proxies in front of the app that append to X-Forwarded-For (app/cache/rate_limit.py
     # client_ip). 0 = none: the header is ignored and the peer address is used. Too high trusts an
     # entry the client wrote; too low puts every visitor in the proxy's bucket. Measure it per host
     # (docs/deployment.md).
     TRUSTED_PROXY_HOPS: int = 0
+    # Requests worked on at once (app/middleware/concurrency_limit.py). Must stay below FastAPI's
+    # worker-thread count (40) or a burst can deadlock the threads against the DB pool (bugs.md #38).
+    MAX_CONCURRENT_REQUESTS: int = 32
+    # How long a request may wait for a slot before it gets 503 server_busy.
+    REQUEST_QUEUE_TIMEOUT_SECONDS: float = 10.0
 
     # Comma-separated origins allowed by CORS, e.g. "https://app.example.com,https://staging.example.com".
     CORS_ORIGINS: str = "http://localhost:8080"

@@ -270,3 +270,87 @@ def test_concurrent_attempts_past_deadline_release_seat_once(scenario):
     assert all(isinstance(o.exception, TicketNotPayableError) for o in outcomes)
     assert reload(Ticket, ticket.id).status == TicketStatus.expired
     assert reload(TicketType, ticket_type.id).sold_quantity == 0
+
+
+# ───────────────────────────────────────────────────────────────
+# Paying a lottery win through PayPal, when the deadline passes between the PayPal checkout and
+# the capture (PaymentService.finalize_paypal_payment). PayPal is never called: create_order and
+# capture_order are patched.
+# ───────────────────────────────────────────────────────────────
+
+PAYMENT_SERVICE = "app.services.marketplace.payment_service"
+
+
+def start_paypal_payment(user_id, ticket_id, pg_order_id):
+    data = WonTicketCheckoutCreate(amount=AMOUNT, gateway="paypal", simulate_succ=None, idempotency_key=uuid.uuid4())
+    approve = [{"rel": "approve", "href": "https://paypal.example/approve"}]
+    with patch(f"{PAYMENT_SERVICE}.create_order", return_value={"id": pg_order_id, "links": approve}), db_session() as db:
+        return TicketService.checkout_won_ticket(db, user_id, ticket_id, data)
+
+
+def move_deadline_into_the_past(ticket_id):
+    with db_session() as db:
+        db.get(Ticket, ticket_id).payment_deadline_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        db.commit()
+
+
+def finalize(pg_order_id):
+    from app.services.marketplace.payment_service import PaymentService
+    with patch(f"{PAYMENT_SERVICE}.capture_order") as capture, db_session() as db:
+        result = PaymentService.finalize_paypal_payment(db, pg_order_id)
+    return result, capture
+
+
+def test_a_paypal_capture_after_the_deadline_expires_the_ticket_without_capturing(scenario):
+    fan = scenario.fan()
+    ticket_type = scenario.ticket_type(sold_quantity=1)
+    ticket = scenario.won_ticket(fan.id, ticket_type.id)
+    pg_order_id = f"PAYPAL-{uuid.uuid4()}"
+    assert start_paypal_payment(fan.id, ticket.id, pg_order_id).status == TicketStatus.pending_payment
+    move_deadline_into_the_past(ticket.id)
+
+    result, capture = finalize(pg_order_id)
+
+    assert result is None
+    capture.assert_not_called()  # no money moves
+    assert reload(Ticket, ticket.id).status == TicketStatus.expired
+    assert reload(TicketType, ticket_type.id).sold_quantity == 0
+    # bugs.md #37: the payment ends too, instead of staying pending for an expired ticket.
+    assert [p.status.value for p in payments_for(ticket.id)] == ["cancelled"]
+
+
+def test_a_second_late_capture_does_not_release_the_seat_again(scenario):
+    fan = scenario.fan()
+    ticket_type = scenario.ticket_type(sold_quantity=1)
+    ticket = scenario.won_ticket(fan.id, ticket_type.id)
+    pg_order_id = f"PAYPAL-{uuid.uuid4()}"
+    start_paypal_payment(fan.id, ticket.id, pg_order_id)
+    move_deadline_into_the_past(ticket.id)
+    finalize(pg_order_id)
+
+    result, capture = finalize(pg_order_id)  # e.g. the webhook arriving after the fan's return
+
+    assert result is None
+    capture.assert_not_called()
+    assert reload(TicketType, ticket_type.id).sold_quantity == 0
+
+
+def test_a_declined_paypal_capture_keeps_the_won_ticket_payable(scenario, no_email_dispatch):
+    from app.services.marketplace.payment_service import PaymentService
+
+    fan = scenario.fan()
+    ticket_type = scenario.ticket_type(sold_quantity=1)
+    ticket = scenario.won_ticket(fan.id, ticket_type.id)
+    pg_order_id = f"PAYPAL-{uuid.uuid4()}"
+    start_paypal_payment(fan.id, ticket.id, pg_order_id)
+    declined = {"status": "COMPLETED", "purchase_units": [{"payments": {"captures": [{"id": "CAPTURE-D", "status": "DECLINED"}]}}]}
+
+    with patch(f"{PAYMENT_SERVICE}.capture_order", return_value=declined), db_session() as db:
+        result = PaymentService.finalize_paypal_payment(db, pg_order_id)
+
+    assert result.status.value == "failed"
+    # Unlike a direct-sale ticket, a win isn't cancelled: the seat stays the winner's until the deadline.
+    assert reload(Ticket, ticket.id).status == TicketStatus.pending_payment
+    assert reload(TicketType, ticket_type.id).sold_quantity == 1
+    assert pay(fan.id, ticket.id).status == TicketStatus.paid
+    assert sorted(p.status.value for p in payments_for(ticket.id)) == ["failed", "success"]

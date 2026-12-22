@@ -5,11 +5,12 @@ from typing import List
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
+from app.authz import Permission
+from app.authz.deps import require
 from app.cache.cache_service import CacheService
 from app.cache.rate_limit import ip_key, rate_limit, user_key
 from app.db.models.identity import Users
 from app.db.models.talent import Idol
-from app.deps.auth import require_manager_or_admin
 from app.deps.db import get_db
 from app.exception.common import ServiceError
 from app.schema.common import MessageResponse
@@ -41,7 +42,7 @@ def add_new_idol(
     short_intro: str | None = Form(None),
     long_description: str | None = Form(None),
     image: UploadFile | None = File(None),
-    current_user: Users = Depends(require_manager_or_admin),
+    current_user: Users = Depends(require(Permission.talent_manage)),
     db: Session = Depends(get_db),
 ) -> Idol:
     profile_image_url = None
@@ -89,11 +90,11 @@ def get_idol_detail_by_id(id: uuid.UUID, _: None = Depends(rate_limit(30, 60, ip
 
 # Manager/admin settings pages, also registered before /{id}. Managers see only their own company.
 @router.get("/manager-idols-page", response_model=ManagerIdolsPageRead)
-def get_manager_idols_page_data(current_user: Users = Depends(require_manager_or_admin), _: None = Depends(rate_limit(30, 60, user_key)), db: Session = Depends(get_db)) -> ManagerIdolsPageRead:
+def get_manager_idols_page_data(current_user: Users = Depends(require(Permission.console_read)), _: None = Depends(rate_limit(30, 60, user_key)), db: Session = Depends(get_db)) -> ManagerIdolsPageRead:
     return IdolService.scope_manager_idols_page(CacheService.get_cached_manager_idols_page(db), current_user)
 
 @router.get("/manager-idol-form-page", response_model=ManagerIdolFormPageRead)
-def get_manager_idol_form_page_data(current_user: Users = Depends(require_manager_or_admin), _: None = Depends(rate_limit(30, 60, user_key)), db: Session = Depends(get_db)) -> ManagerIdolFormPageRead:
+def get_manager_idol_form_page_data(current_user: Users = Depends(require(Permission.console_read)), _: None = Depends(rate_limit(30, 60, user_key)), db: Session = Depends(get_db)) -> ManagerIdolFormPageRead:
     return IdolService.scope_manager_idol_form_page(CacheService.get_cached_manager_idol_form_page(db), current_user)
 
 @router.get("/{id}", response_model=IdolRead)
@@ -104,7 +105,7 @@ def get_idol_by_id(id: uuid.UUID, db: Session = Depends(get_db)) -> Idol:
     return idol
 
 @router.put("/update/{id}", response_model=IdolRead)
-def update_existing_idol(id: uuid.UUID, data: IdolUpdate, current_user: Users = Depends(require_manager_or_admin), db: Session = Depends(get_db)) -> Idol:
+def update_existing_idol(id: uuid.UUID, data: IdolUpdate, current_user: Users = Depends(require(Permission.talent_manage)), db: Session = Depends(get_db)) -> Idol:
     try:
         result = IdolService.update_idol(db, id, data, current_user)
     except ServiceError as e:
@@ -118,7 +119,7 @@ def update_existing_idol(id: uuid.UUID, data: IdolUpdate, current_user: Users = 
     return result
 
 @router.delete("/delete/{id}", response_model=MessageResponse)
-def delete_existing_idol(id: uuid.UUID, current_user: Users = Depends(require_manager_or_admin), db: Session = Depends(get_db)) -> MessageResponse:
+def delete_existing_idol(id: uuid.UUID, current_user: Users = Depends(require(Permission.talent_manage)), db: Session = Depends(get_db)) -> MessageResponse:
     # Soft delete; see idol_service.delete_idol.
     try:
         IdolService.delete_idol(db, id, current_user)
@@ -133,7 +134,7 @@ def delete_existing_idol(id: uuid.UUID, current_user: Users = Depends(require_ma
     return MessageResponse(msg="Idol deleted successfully")
 
 @router.patch("/activate/{id}", response_model=IdolRead)
-def activate_existing_idol(id: uuid.UUID, current_user: Users = Depends(require_manager_or_admin), db: Session = Depends(get_db)) -> Idol:
+def activate_existing_idol(id: uuid.UUID, current_user: Users = Depends(require(Permission.talent_manage)), db: Session = Depends(get_db)) -> Idol:
     try:
         result = IdolService.reactivate_idol(db, id, current_user)
     except ServiceError as e:
@@ -147,7 +148,7 @@ def activate_existing_idol(id: uuid.UUID, current_user: Users = Depends(require_
     return result
 
 @router.post("/{id}/image", response_model=IdolRead)
-def upload_idol_image(id: uuid.UUID, image: UploadFile = File(...), current_user: Users = Depends(require_manager_or_admin), db: Session = Depends(get_db)) -> Idol:
+def upload_idol_image(id: uuid.UUID, image: UploadFile = File(...), current_user: Users = Depends(require(Permission.talent_manage)), db: Session = Depends(get_db)) -> Idol:
     """Replace an idol's profile image only."""
     try:
         image_url = get_storage().save(image, subfolder="idols")

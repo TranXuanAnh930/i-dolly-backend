@@ -194,15 +194,40 @@ FastAPI は `async def` のハンドラーをイベントループ上で直接�
   ワーカーでは、Celery が起動時にルートのハンドラーを置き換えるので、レコードは Celery の形式で、その `--loglevel` で
   出力される。ライブラリのロガー（SQLAlchemy、httpx など）はルートのデフォルトの `WARNING` のまま。`app/` に
   `print()` はない。送信に失敗したメールはトレースバック付きでログに出し、リトライはしない。
-- **`app/deps/auth.py::get_current_user`** — Bearer JWT をデコードし、`Users` 行を読み込み、`request.state.user` を
-  設定する（レートリミッターの `user_key` が読む）。`require_admin`/`require_manager_or_admin` は、非推奨の
-  `is_admin` bool ではなく `current_user.role` をチェックする。
-- **事務所スコープ**: テナントごとの Postgres スキーマではなく、共有スキーマ + `company_id` カラム + サービス層での
-  フィルタリング。事務所が所有するリソースを管理するすべてのサービスは `_manager_scope_violation(current_user,
-  company_id)` ヘルパーを持つ — マネージャーが自分の事務所の外で操作しようとしたときに `True` となり、
-  `ForbiddenError` として送出される。読み取りはスコープしない。`products` は自身の `company_id` カラムを持たないので、
-  `product_service._resolve_product_company_id()` を通じて間接的に `company_id` を解決する。`categories` には
-  スコープがない — 更新系のエンドポイントはすべて `require_admin` 専用。
+- **`app/deps/auth.py::get_current_user`** — Bearer JWT をデコードし、`Users` 行を読み込み（無効化されたものは
+  拒否する）、`request.state.user` を設定する（レートリミッターの `user_key` が読む）。
+- **認可: `app/authz`**（`plans/rbac-redesign_JP.md` §3.5）。`Permission` は事務所／共有／プラットフォームの印の付いた
+  enum。`roles.py` が事務所のロールを権限に対応させる（管理者はすべて持つ）。`Principal.from_user(user)` が誰が操作して
+  いて何を持つかを表す: マネージャーの権限は保存された `company_role` から来て、無効化された事務所やアカウントでは
+  何も持たない（`get_current_user` は同じクエリで事務所も読み込む）。テナントごとの Postgres スキーマや行レベルセキュリティではなく、共有スキーマ + `company_id`
+  カラム + サービス層での確認。
+  - **新しいスタッフ用のルート**は 1 つの権限を宣言する: `current_user: Users = Depends(require(Permission.X))`
+    （`app/authz/deps.py`）。入口は「どこかの事務所で X を持つか」だけを問う。その後、ルートを
+    `tests/unit/test_route_permissions.py` の表に加え、`api-spec.md` の見出し（英語版と日本語版）に権限を書く
+    （``🔒 `talent.manage` ``）。ユーザーが必要なのに入口のないルート（ユーザー自身のルートを除く）と、入口の権限を
+    書いていない見出しは、そのテストで失敗する。
+  - **フロントエンドに見えるもの:** `GET /profile/me` はアカウントの `permissions`（と `company`）を返し、権限がない
+    ことによる 403 は本文に `permission` を持つ: 入口は `ApiHTTPException` に、`authorize` は `ForbiddenError` に
+    それを設定し、エラーハンドラーがどちらからでも写す。フロントエンドはスタッフ用の UI の表示をロールの文字列では
+    なくこれらで決める。
+  - **事務所はサービスが確認する**: `authorize(current_user, Permission.X, company_id, message)` は
+    `ForbiddenError` を送出する。管理者は通り、それ以外は権限と自分の事務所が必要で、事務所のないリソース（`None`:
+    所有者のない商品）はプラットフォームのもの。管理者のときに調べるのを省きたい場合、`company_id` には管理者以外の
+    ときだけ呼ばれる関数を渡せる。すべての事務所が共有する参照用のテーブルは `authorize_shared` を使う。
+  - **一覧**は `scope_for(current_user, Permission.X, requested_company_id)` が返す `CompanyScope`（すべての事務所、
+    1 つの事務所、なし）を受け取る — 「すべて」を意味する `company_id=None` は使わない。管理者は事務所を選ぶか
+    すべてを、所有者のない商品付きで受け取る。スタッフは何を求めても自分の事務所を受け取る。
+  - **行がどの事務所のものか**は `app/authz/ownership.py`（`company_of_artist`、`company_of_product`、
+    `company_of_ticket_type`）にある。商品はアルバム／グッズの詳細のアイドルかグループを通じて事務所にたどり着く。
+  - アカウントの種類についてのルールはサービスに残る: 購入できるのはファンだけ、マネージャーは作成後に価格を変えられない。
+  - **事務所のスタッフへの変更**（ロール、無効化、外す、昇格、削除）は `app/services/identity/membership.py` を通す:
+    ユーザーを変える前に `ensure_owner_remains(db, user, stays_owner=…, stays_member=…)` を呼び（事務所の行のロックを
+    取り、409 `last_owner` を送出する）、変更と一緒に `revoke_sessions(db, user.id)` を呼ぶ。招待の行は事務所の行より
+    先にロックする（`accept` と同じ順序）。
+  - **認可に関わる変更**（アクセス、アカウント、事務所、価格、抽選、上書き）は、コミットの前、拒否しうるすべての確認の
+    後、何かが変わるときだけ `audit.record(db, actor, AuditAction.X, AuditTarget.Y, target_id, company_id=…,
+    changes=audit.diff(before, after))`（`app/services/shared/audit.py`）を呼ぶ。それ自身ではコミットしない。新しい
+    操作は `AuditAction` と `api-spec_JP.md` §2 `Audit log` の表に加える。
 - **`app/cache/rate_limit.py::rate_limit(limit, window, key_func)`** — 依存性のファクトリ
   （`Depends(rate_limit(5, 60, ip_key))`）。キーにはルートのパスを含める（`_route_key`）ので、同じ `key_func` を
   共有するエンドポイント同士がカウンターを共有することはない。各リクエストは 1 つの `MULTI` トランザクションを
@@ -250,6 +275,15 @@ FastAPI は `async def` のハンドラーをイベントループ上で直接�
   `LocalStorageBackend`/`S3StorageBackend` があり、`get_storage()` を通じて `settings.STORAGE_BACKEND` で選択される。
   アップロードを行うすべての箇所は、バックエンドを直接使わず `get_storage()` を経由する。
 - ドメインの例外（§2）は、それを送出するルーターで一元的に捕捉する。
+- **流入制御（`app/middleware/concurrency_limit.py`）** — 処理中のリクエストを、FastAPI のワーカースレッド数より少ない
+  `MAX_CONCURRENT_REQUESTS` に制限する: 同期の依存関係はスレッドのホップをまたいでプールの接続を持ち続けるので、処理中の
+  リクエストがスレッドより多いと、スレッドとプールがデッドロックしうる（`docs/bugs_JP.md` #38）。残りは並び、その後
+  503 `server_busy` を受け取る。
+- **分析のパイプライン（`app/services/analytics/`）** — サービスはビジネスのイベントを、変更と同じトランザクションで
+  `domain_events` のアウトボックスに記録する（`DomainEvents.*`）。ワーカーの `app.tasks.analytics.run_etl` がそれを
+  `analytics.fact_*` テーブルにちょうど 1 回だけ適用する（`AnalyticsEtl`）。`GET /analytics/concerts/{id}` はファクトだけを
+  読む。数えるべき新しいコードは、変更がコミットされる場所でイベントを追加し、OLTP のテーブルを走査するジョブは作らない。
+  （`docs/project_status_JP.md` §4 項目 71。）
 
 ## 4. ローカルでの実行
 
@@ -259,7 +293,8 @@ docker compose up --build
 # API docs: http://localhost:8000/docs
 ```
 
-`docker compose up` は `worker` サービス（`celery -A app.celery_app worker`）も起動する。新しいテーブル／カラムは
+`docker compose up` は `worker` サービス（`/start-worker.sh`: `celery -A app.celery_app worker --beat`。
+`celery_app` の `beat_schedule` にある定期ジョブも実行する）も起動する。新しいテーブル／カラムは
 必ず Alembic のマイグレーションを通し、`Base.metadata.create_all()` は決して使わない。enum 型は、クラッシュループに
 対して安全ではない `Enum.create(bind, checkfirst=True)` ではなく、アトミックで冪等な `DO $$ BEGIN CREATE TYPE ...
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;` ブロックを使う。`GENERATED ALWAYS AS ... STORED` のカラムは

@@ -13,7 +13,7 @@ class Concert(Base):
     __tablename__ = "concerts"
 
     id = Column(UUID(as_uuid=True), primary_key=True, index=True, default=uuid.uuid4)
-    company_id = Column(UUID(as_uuid=True), ForeignKey("management_companies.id", onupdate="CASCADE", ondelete="CASCADE"), nullable=False)
+    company_id = Column(UUID(as_uuid=True), ForeignKey("management_companies.id", onupdate="CASCADE", ondelete="RESTRICT"), nullable=False)
     venue_id = Column(UUID(as_uuid=True), ForeignKey("venues.id", onupdate="CASCADE", ondelete="RESTRICT"), nullable=False)
     title = Column(String, nullable=False)
     description = Column(Text, nullable=True)

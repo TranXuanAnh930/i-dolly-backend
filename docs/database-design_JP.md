@@ -40,7 +40,8 @@
 
 4 つのクラスターがあり、そのうち 3 つが新規:
 
-1. **Identity**（既存の `users` テーブルを拡張）— ロールベースのアクセス制御: `admin`、`manager`、`fan`。
+1. **Identity**（既存の `users` テーブルを拡張）— ロールベースのアクセス制御: `admin`、`manager`、`fan`。マネージャーの
+   事務所のロール（`owner` / `editor` / `viewer`、§3.1）と `company_invitations`（§3.23）。
 2. **Talent**（新規）— `management_companies`、`groups`、`idols`、`idol_colors` ルックアップ（各アイドルの
    シグネチャー／メンバーカラー）、`positions` ルックアップ + `idol_positions` 結合テーブル（アイドルは複数の
    ポジションを持てる。例:「メインボーカル兼リードダンサー」— このリストは増え続けるので、固定の enum ではなく
@@ -57,8 +58,8 @@
    紐づくその他の公式グッズをカバーする）。`genres`/`album_genres` は、カテゴリに関係なくすべての `album_details` 行に
    多対多のジャンルタグを付けるので、既存のカート／購入／決済／配送の仕組みは、今日の汎用的な商品と同じように、
    アルバム、シングル、EP、グッズでもそのまま動き続ける。**これを使えるのはファンだけ** — §4.1 を参照。
-5. **Shared**（元の検討ラウンドの後に追加）— `notifications`（§3.19）と `inquiries`（§3.20）、加えて既存の
-   `refresh_tokens`。
+5. **Shared**（元の検討ラウンドの後に追加）— `notifications`（§3.19）、`inquiries`（§3.20）、`audit_events`（§3.24）、
+   加えて既存の `refresh_tokens`。
 
 ## 2. ERD
 
@@ -71,12 +72,25 @@ erDiagram
         string email
         user_role_enum role
         uuid company_id FK "nullable, set for role=manager"
+        company_role_enum company_role "nullable, set with company_id"
     }
 
     MANAGEMENT_COMPANIES ||--o{ GROUPS : owns
     MANAGEMENT_COMPANIES ||--o{ IDOLS : owns
     MANAGEMENT_COMPANIES ||--o{ CONCERTS : organizes
     MANAGEMENT_COMPANIES ||--o{ USERS : employs
+    MANAGEMENT_COMPANIES ||--o{ COMPANY_INVITATIONS : "invites (§3.23)"
+    USERS |o--o{ COMPANY_INVITATIONS : "sends (nullable)"
+    COMPANY_INVITATIONS {
+        uuid id PK
+        uuid company_id FK
+        string email "lower-cased"
+        company_role_enum company_role
+        string token_hash "SHA-256, unique"
+        timestamptz expires_at
+        timestamptz accepted_at "nullable"
+        timestamptz revoked_at "nullable"
+    }
 
     GROUPS ||--o{ IDOLS : "has members (optional)"
     GROUPS {
@@ -237,6 +251,12 @@ FK の関係を持つものがないので、ここでは描いていない。�
 `company_id` は `role = 'manager'` のときにだけ設定される — その組み合わせはサービス層（`user_service`）で強制する。
 コードベースがすでに `user_id` のスコープを DB 制約ではなくサービス関数で強制しているのと同じやり方である。
 
+**事務所のロール**（`project_status_JP.md` §4 項目 75）: `company_role company_role_enum NULL`（`owner` / `editor` /
+`viewer`、マネージャーが自分の事務所で何ができるか、`plans/rbac-redesign_JP.md` §3.4）。2 つの `CHECK` 制約が事務所と
+ロールを一緒に保ち、上で述べたサービス層での組み合わせの強制を置き換える: `ck_users_company_and_role_together`
+（`(company_id IS NULL) = (company_role IS NULL)`）と `ck_users_company_role_managers_only`（`company_role IS NULL OR
+role = 'manager'`）。`company_id` は `ON DELETE RESTRICT`: マネージャーのいる事務所は削除できない。
+
 **マイグレーションの進め方**（`project_status_JP.md` §4 の項目 3 と一致 — これの *前に* `base.py` の欠けている
 インポートを修正する）: 新しいマイグレーションで `role` を追加し、`is_admin = true` なら `role = 'admin'`、それ以外は
 `'fan'` でバックフィルし、どのコードも参照しなくなったら **別の後続のマイグレーション** で `is_admin` を削除する。
@@ -246,7 +266,9 @@ FK の関係を持つものがないので、ここでは描いていない。�
 ### 3.2 `management_companies`（新規）
 
 マネジメント／エンターテインメントの事務所 — `manager` アカウントのテナント境界。`id`、`name`、`description`、
-`contact_email`、`created_at`。
+`contact_email`、`is_active`、`created_at`。`is_active = false`（管理者が無効化）は、事務所のマネージャーをスタッフ用の
+すべてのルートで拒否する。公開のページはそのまま。削除には空の事務所が必要: `users.company_id` と `concerts.company_id`
+は `ON DELETE RESTRICT` で、サービスが先に 409 `company_not_empty` を返す。
 
 ### 3.3 `groups`（新規）
 
@@ -603,8 +625,9 @@ XOR ルール、下の相互排他のトリガーはすべて元の `lightstick_
 
 **`idol_id`/`group_id` の厳密な XOR**。`album_details` の「少なくとも一方」とは違う: グッズは常に 1 人のメンバーの個人の
 アイテムか、1 つのグループの公式のものかのどちらかで、両方という曖昧なことは決してないので、`CHECK` 制約はちょうど
-一方を要求する。`merch_details` の行をまったく持たない商品は完全に所有者なしのまま（どのマネージャーでも管理できる）—
-行を付けるのはオプトインで必須ではないので、素の／汎用的なグッズは影響を受けない。
+一方を要求する。`merch_details` の行をまったく持たない商品は所有者なしのまま — 行を付けるのはオプトインで必須では
+ないので、素の／汎用的なグッズは影響を受けない。所有者のない商品はプラットフォームのもの: 変更、アイドルやグループへの
+紐付け、注文の閲覧と発送は管理者だけ（`project_status_JP.md` §4 項目 73、`bugs_JP.md` #41）。
 
 **`color_id` は `idol_colors` を再利用する**。2 つ目の色のルックアップは導入しない — ペンライトの本体／発光の色や
 パーカーのプリントの色は、たいていすでにそこでモデル化されているグループやメンバーのシグネチャーカラーなので、
@@ -675,8 +698,9 @@ create_notification()` が加わった。これは別個の書き込みとして
 **このフェーズでは意図的に作らなかったもの**: `payment_deadline_at` が近づいてからの追加のリマインダー（上記の抽選時に
 発火するものとは別）には定期的なスキャン — Celery Beat／cron ジョブ — が必要になるが、このフェーズではそれを明示的に
 省いている（`docs/project_status_JP.md` §5）。今のところ、「ファンに支払いを促す」とは、繰り返しの催促ではなく、抽選時
-に一度だけ送る `lottery_payment_reminder` のことである。期限の接近に応じた本当のリマインダーが、それに必要な
-スケジューラーの基盤に見合う価値を持つようになったら見直す。
+に一度だけ送る `lottery_payment_reminder` のことである。スケジューラーは今はある（§5.2 の期限切れスイープのために
+ワーカーに内蔵した Celery Beat）ので、期限の接近に応じたリマインダーは `beat_schedule` にエントリーを 1 つ足すだけだが、
+まだ作っていない。
 
 マイグレーション `df79d71c6a2c`（テーブル、`10f9dfa05636` に連結）と `a3f7c9e2b6d4`（`password_reset` の enum 値を追加、
 `f8a3c1d9e4b2` に連結）は、このリポジトリのほとんどのマイグレーション（§3 の恒常的な隙間）とは違い、**稼働中の Postgres
@@ -744,22 +768,80 @@ create_notification()` が加わった。これは別個の書き込みとして
 
 マイグレーション: `a1c5e7f9b3d2`（列）、`b3d7f1a5c9e4`（注文明細の外部キー）、`c5e9a3b7d1f6`（カテゴリの外部キー）。
 
+### 3.23 `company_invitations`（新規、`plans/rbac-redesign_JP.md` §3.7）
+
+事務所にロール付きで加わるためのメールの招待。受諾すると招待された人の `manager` アカウントが作られる。`id`、
+`company_id`（`ON DELETE CASCADE`: 招待は事務所なしでは意味がない）、`email`（小文字）、`company_role`、`token_hash`
+（メールで送るトークンの SHA-256、一意。`refresh_tokens.token_hash` と同じやり方で、トークンそのものは保存しない）、
+`invited_by`（FK `users`、`ON DELETE SET NULL`）、`expires_at`（送信の 7 日後）、`accepted_at`、`revoked_at`、
+`created_at`。
+
+- `ck_company_invitations_one_outcome`: `accepted_at` / `revoked_at` のうち設定されるのは多くとも 1 つ。
+- `uq_company_invitations_pending`: どちらも設定されていない行に対する `(company_id, email)` の部分一意インデックス。
+  1 人が 1 つの事務所に持てる保留中の招待は多くとも 1 つ。期限切れの招待も取り消されるまで枠を占めるが、同じメール
+  アドレスをもう一度招待すると取り消される。再送は古い行を取り消して新しい行を挿入する。
+
+受諾は招待の行をロックし（`FOR UPDATE`）、トークンが 1 回だけ使えるようにしてから、最後のオーナーの規則もロックする
+事務所の行をロックする。招待と再送も同じ順序でロックする（`project_status_JP.md` §4 項目 76）。マイグレーション: `0f0df8bcf162`。
+
+### 3.24 `audit_events`（新規、`plans/rbac-redesign_JP.md` §3.8）
+
+認可の監査ログ: アクセスとお金について誰が何を変えたか。`id`（UUID）、`occurred_at`（`now()`、つまりトランザクションの
+開始時刻）、`seq`（identity: 書いた順序。1 つのトランザクションのイベント同士の順序を決める）、`actor_id`（`NULL`:
+システム）、`action`（例: `member.role_changed`。一覧は `api-spec_JP.md` §2 `Audit log`）、`company_id`（`NULL`:
+プラットフォーム全体、管理者だけが読む）、`target_type` + `target_id`、`changes`（JSONB、変わったフィールドだけの
+`{"field": {"before": …, "after": …}}`）。
+
+- **変更と同じトランザクションで書く**（`app/services/shared/audit.py`。`record` は呼び出し元のセッションに行を加え、
+  自分ではコミットしない）。`domain_events`（§10）と同じ保証: イベントは、その変更がコミットされたときに限り存在する。
+- **外部キーはない**。分析のファクトと同じ: ログは指しているユーザー、事務所、行より長く残らなければならず、外部キーは
+  それらの削除を妨げるか、履歴を書き換えてしまう。削除された操作者のイベントは `actor_id` を保つ。読み取り API は
+  その名前を出さない。
+- 2 つの読み取りと 1 つの対象の履歴のためのインデックス: `(company_id, occurred_at DESC)`、`(occurred_at DESC)`、
+  `(target_type, target_id)`。
+- **90 日間保持する**（`AUDIT_RETENTION_DAYS`）: ワーカーの Celery Beat の日次ジョブ
+  （`app.tasks.maintenance.prune_audit_events`）が、`occurred_at` のインデックスを使ってそれより古いイベントを削除する。
+  2026-12-09 に決定。
+- 追記専用はデータベースで強制しない（2026-12-09 に決定）: アプリは行を更新せず、90 日より新しい行を削除しないが、
+  トリガーがそれを拒否するわけではない（`project_status_JP.md` §4 項目 77）。
+
+マイグレーション: `1a6d3f8c2b47`。
+
 ## 4. ロールベースのアクセス制御
+
+2 つの軸（`plans/rbac-redesign_JP.md` §3.1）: アカウントの種類（`users.role`: `admin`、`manager`、`fan`）と、
+マネージャーなら事務所のロール（`users.company_role`: `owner`、`editor`、`viewer`）。コードはロールの文字列ではなく
+権限を確認する（`app/authz`、`project_status_JP.md` §4 項目 74〜78）。この表は `app/authz/roles.py` そのもので、
+`api-spec_JP.md` §0 にも同じ表があり、テストが一致を保つ。事務所の権限が及ぶのはマネージャー自身の事務所の行だけ。
+無効化された事務所のマネージャーは何も持たない。
+
+| 権限 | できること | owner | editor | viewer | admin |
+|---|---|---|---|---|---|
+| `console.read` | スタッフ用のページ、売上の数字、分析。購入者の身元は含まない | ✅ | ✅ | ✅ | ✅ |
+| `buyer.read` | 購入者の身元を含むもの（発送する注文、抽選の応募者） | ✅ | ✅ | ❌ | ✅ |
+| `talent.manage` | アイドル、グループ、アイドルのポジション | ✅ | ✅ | ❌ | ✅ |
+| `event.manage` | 公演、出演者、券種、抽選と一般販売のキャンペーン | ✅ | ✅ | ❌ | ✅ |
+| `lottery.draw` | 公演の抽選の実行 | ✅ | ✅ | ❌ | ✅ |
+| `product.manage` | 商品、アルバム／グッズの詳細、アルバムのジャンル | ✅ | ✅ | ❌ | ✅ |
+| `order.fulfil` | 事務所の商品を含む注文の発送 | ✅ | ✅ | ❌ | ✅ |
+| `members.manage` | 事務所のメンバーの招待、ロールの変更、外す操作 | ✅ | ❌ | ❌ | ✅ |
+| `audit.read` | 事務所の監査ログ | ✅ | ❌ | ❌ | ✅ |
+| `lookup.manage` | 共有の参照データ（メンバーカラー、ポジション、ジャンル）の作成／更新 | ✅ | ✅ | ❌ | ✅ |
+| `platform.companies` | 事務所の作成、更新、無効化、削除 | ❌ | ❌ | ❌ | ✅ |
+| `platform.users` | すべてのアカウント、任意の事務所の招待、監査ログ全体 | ❌ | ❌ | ❌ | ✅ |
+| `platform.catalog` | カテゴリ、会場、参照データの削除、所有者のない商品 | ❌ | ❌ | ❌ | ✅ |
+| `platform.tickets` | チケットの手動の発行、編集、削除 | ❌ | ❌ | ❌ | ✅ |
+| `platform.orders` | 注文の発送ステータスの上書き | ❌ | ❌ | ❌ | ✅ |
+
+アカウントの種類だけで決まること:
 
 | 操作 | admin | manager | fan |
 |---|---|---|---|
-| 自分の事務所のアイドル／グループの CRUD | ✅ | ✅（自分の `company_id` のみ） | ❌ |
-| 他の事務所のアイドル／グループの CRUD | ✅ | ❌ | ❌ |
-| 公演／券種／抽選 + 一般販売キャンペーンの CRUD（自分の事務所） | ✅ | ✅ | ❌ |
-| アルバム／シングル／EP／グッズの CRUD（自分の事務所のアイドル／グループ） | ✅ | ✅ | ❌ |
-| ユーザーの管理／ロールの割り当て | ✅ | ❌ | ❌ |
-| `categories` の管理（name、is_resale_capped） | ✅ | ❌ | ❌ |
+| アルバム／シングル／EP／グッズの購入、抽選への応募、当選したチケットの支払い、一般販売チケットの購入 | ❌ | ❌ | ✅（§4.1） |
 | アイドル／グループ／公演／アルバム／グッズの一覧の閲覧 | ✅ | ✅ | ✅ |
-| アルバム／シングル／EP／グッズの購入（カート → 購入手続き） | ❌ | ❌ | ✅ |
-| 抽選への直接の応募（購入不要） | ❌ | ❌ | ✅ |
-| 当選したチケットの枠への支払い | ❌ | ❌ | ✅ |
-| 一般販売チケットの購入（open なキャンペーンの期間内） | ❌ | ❌ | ✅ |
 | 自分の通知の閲覧／既読化 | ✅ | ✅（例: 抽選の状況） | ✅ |
+
+この節の残りは最初の版をどう作ったかで、その理由のために残している。
 
 **`require_manager_or_admin` は実装済み**（`app/deps/auth.py`、対応する `require_admin` と並んで）—
 `products.py`/`category.py`/`order.py`/`user.py` に重複していたインラインの `if not current_user.is_admin: raise
@@ -924,7 +1006,7 @@ sequenceDiagram
     Fan->>API: Pay for the won ticket (before payment_deadline_at) — the FIRST money that changes hands in this whole flow
     API->>DB: Create Payment row (existing Payment model/gateway logic, reused), tickets.status=paid, issued_code generated
 
-    Note over Job: Sweep job for expired unpaid tickets
+    Note over Job: Sweep job for expired unpaid tickets (app.tasks.maintenance, project_status_JP.md §4 項目 69)
     Job->>DB: tickets.status=expired, ticket_types.sold_quantity -= 1 (slot released — optionally re-drawn from the lost pool)
 ```
 
@@ -1022,7 +1104,9 @@ sequenceDiagram
 バグ修正ではなくポリシーの変更であり、商品の作成が 2 段階（まず素の `Product`、その後に所有者の行）であることと
 衝突する — DB レベルで強制するには、アトミックな作成フローか、コミット時にチェックされる `DEFERRABLE` 制約のどちらかが
 必要になる。これも未解決: これはすべての商品に適用されるのか、それともプラットフォームレベルの／ブランドのない
-グッズは正当に所有者なしのままでよいのか？
+グッズは正当に所有者なしのままでよいのか？ **一部に答えが出た**（`project_status_JP.md` §4 項目 73）: 所有者なしは
+正当な状態のままだがプラットフォームのもので、マネージャーはもう作れない（`add_with_detail` には自分のアイドルか
+グループが必要。`bulk_products` は管理者だけ）。すべての商品に所有者を必須にするかは、まだ未解決。
 
 ## 7. 優先順位: 緊急のものと次のフェーズのもの
 
@@ -1218,3 +1302,19 @@ IAM ロール — にフォールバックする）。`.env.example` とロー�
 
 **検証**: §8 と同じ静的解析による代用 — `app/`、`main.py`、`alembic/` 全体に対する `py_compile` はクリーンに通り、
 AST ベースの FK／リレーションシップとインポートの解決のチェックでは問題は見つからなかった。
+
+## 10. 分析のスキーマ（アウトボックス → ファクト）
+
+`domain_events`（public スキーマ）がアウトボックス: `id`（identity、処理の順序）、`event_type`、`aggregate_id`、`payload`
+（JSONB、ファクトに必要なすべて）、`occurred_at`、`processed_at`（イベントを適用するのと同じトランザクションで ETL が設定する。
+未処理の行に部分インデックス）。`analytics` スキーマは集計済みのカウンターを持ち、ETL だけが書き、レポートがまとめる次元を
+キーにする。日付は Asia/Tokyo:
+
+| テーブル | キー | 指標 |
+|---|---|---|
+| `fact_sales_by_concert` | concert_id、day、sale_method | tickets_sold、revenue |
+| `fact_lottery_conversion` | concert_id | entries、wins、losses、paid_wins |
+| `fact_fan_activity` | user_id、day | tickets_bought、lottery_entries、orders、spend |
+
+OLTP のテーブルへの外部キーはない: ファクトは OLTP の削除を超えて残る必要があり、生きている行と結合するのではなく、
+アウトボックスから作り直す（`AnalyticsEtl.rebuild`）。`project_status_JP.md` §4 項目 71 を参照。

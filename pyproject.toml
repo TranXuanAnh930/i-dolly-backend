@@ -46,6 +46,8 @@ ignore = [
 extend-immutable-calls = [
     "fastapi.Depends", "fastapi.Query", "fastapi.Path", "fastapi.Body",
     "fastapi.Header", "fastapi.Cookie", "fastapi.Form", "fastapi.File", "fastapi.Security",
+    # Cached: one dependency per permission, so it's the same object every call.
+    "app.authz.deps.require",
 ]
 
 [tool.ruff.lint.per-file-ignores]

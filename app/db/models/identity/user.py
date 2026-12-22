@@ -1,16 +1,21 @@
 import uuid
 
-from sqlalchemy import Boolean, Column, DateTime, Enum, ForeignKey, String, func
+from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, Enum, ForeignKey, String, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
 from app.db.base_class import Base
-from app.schema.identity.user import UserRole
+from app.schema.identity.user import CompanyRole, UserRole
 
 
 class Users(Base):
 
     __tablename__ = "users"
+    # A company and a company role come together, and only on a manager (plans/rbac-redesign.md §3.2).
+    __table_args__ = (
+        CheckConstraint("(company_id IS NULL) = (company_role IS NULL)", name="ck_users_company_and_role_together"),
+        CheckConstraint("company_role IS NULL OR role = 'manager'", name="ck_users_company_role_managers_only"),
+    )
 
     id = Column(UUID(as_uuid=True), primary_key=True, index=True, default=uuid.uuid4, nullable=False)
     name = Column(String, nullable=False)
@@ -18,7 +23,8 @@ class Users(Base):
     is_active = Column(Boolean, server_default=func.true(), nullable=False)
     is_admin = Column(Boolean, server_default=func.false(), nullable=False)  # deprecated; `role` is authoritative
     role = Column(Enum(UserRole, name="user_role_enum"), nullable=False, server_default="fan")
-    company_id = Column(UUID(as_uuid=True), ForeignKey("management_companies.id", onupdate="CASCADE", ondelete="SET NULL"), nullable=True)  # managers only; enforced in the service layer
+    company_id = Column(UUID(as_uuid=True), ForeignKey("management_companies.id", onupdate="CASCADE", ondelete="RESTRICT"), nullable=True)  # managers only
+    company_role = Column(Enum(CompanyRole, name="company_role_enum"), nullable=True)  # set with company_id
     hashed_password = Column(String, nullable=False)
     is_verified = Column(Boolean, server_default=func.false(), nullable=False)
     created_at = Column(

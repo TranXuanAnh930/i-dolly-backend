@@ -2,11 +2,11 @@ import uuid
 
 from sqlalchemy.orm import Session
 
+from app.authz import Permission, authorize
 from app.db.models.identity import Users
 from app.db.models.marketplace import AlbumDetail, AlbumGenre, Genre
 from app.db.models.talent import Group, Idol
-from app.exception.common import BadRequestError, ForbiddenError, NotFoundError
-from app.schema.identity import UserRole
+from app.exception.common import BadRequestError, NotFoundError
 from app.schema.marketplace import AlbumGenreAssign, GenreCreate
 
 
@@ -38,10 +38,6 @@ class GenreService:
     # --- album_genres (join table), scoped by the album's idol/group company.
 
     @staticmethod
-    def _manager_scope_violation(current_user: Users, company_id: uuid.UUID | None) -> bool:
-        return current_user.role == UserRole.manager and current_user.company_id != company_id
-
-    @staticmethod
     def _company_id_for_album(db: Session, product_id: uuid.UUID) -> tuple[AlbumDetail | None, uuid.UUID | None]:
         album = db.get(AlbumDetail, product_id)
         if not album:
@@ -59,8 +55,7 @@ class GenreService:
             raise NotFoundError("Album details or genre not found")
         if not db.get(Genre, data.genre_id):
             raise NotFoundError("Album details or genre not found")
-        if GenreService._manager_scope_violation(current_user, company_id):
-            raise ForbiddenError("Managers can only tag albums belonging to their own company's idols/groups")
+        authorize(current_user, Permission.product_manage, company_id, "Managers can only tag albums belonging to their own company's idols/groups")
         if db.get(AlbumGenre, (data.product_id, data.genre_id)):
             raise BadRequestError("This album is already tagged with this genre")
         db_link = AlbumGenre(product_id=data.product_id, genre_id=data.genre_id)
@@ -83,8 +78,7 @@ class GenreService:
         if not link:
             raise NotFoundError("Album details or genre not found")
         _, company_id = GenreService._company_id_for_album(db, product_id)
-        if GenreService._manager_scope_violation(current_user, company_id):
-            raise ForbiddenError("Managers can only tag albums belonging to their own company's idols/groups")
+        authorize(current_user, Permission.product_manage, company_id, "Managers can only tag albums belonging to their own company's idols/groups")
         db.delete(link)
         db.commit()
         return link

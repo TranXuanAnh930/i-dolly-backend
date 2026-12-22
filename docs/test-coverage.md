@@ -6,10 +6,11 @@ A snapshot of what the test suite covers, measured rather than estimated. It's k
 `project_status.md` because it's a point-in-time report: re-run the command below and update the
 tables when the numbers move meaningfully, rather than editing individual figures by hand.
 
-**Measured:** 2026-09-29, on `refactor/add-test-coverage` after merging `develop` (`e100b11`) and
-the manager-page auth fix. **Result:** 923 passed, 0 failed, 0 skipped. **94.6% line coverage** of
-`app/` (5,907 / 6,242 statements), up from 85.3% (745 tests, 6,211 statements) on `develop` at
-`3abc98b`, the baseline for every "Before" column below.
+**Measured:** 2026-12-11, on `test/analytics-and-sweep-gaps` merged with `develop` (`7783643`).
+**Result:** 1,556 passed, 0 failed, 0 skipped. **96.5% line coverage** of `app/` (7,547 / 7,819
+statements), up from 94.6% (923 tests, 6,242 statements) in the 2026-09-29 snapshot. Sections 4
+and 5 below keep that snapshot's "what each suite proves" and update what is still uncovered; its
+before/after numbers are historical.
 
 ## 1. How it was measured
 
@@ -29,36 +30,41 @@ This is **line coverage only**. Branch coverage isn't enabled (`--cov-branch`), 
 
 | Suite | Tests | Line coverage on its own | Needs Postgres? |
 |---|---:|---:|---|
-| `tests/unit` | 531 | 66% | No (mocked `Session`, `fakeredis`) |
-| `tests/integration` | 392 | — | Yes (real Postgres; Redis is `fakeredis`) |
-| **Both** | **923** | **94.6%** | |
+| `tests/unit` | 879 | 78% | No (mocked `Session`, `fakeredis`) |
+| `tests/integration` | 677 | 90% | Yes (real Postgres; Redis is `fakeredis`) |
+| **Both** | **1,556** | **96.5%** | |
 
-The unit suite on its own reaches 66% because routers, real SQL and DB triggers are exercised
-only by the integration suite. The two suites are complementary; neither is meant to reach the
-total alone.
+Each suite reaches its figure alone: the unit suite 78% (it was 66% on 2026-09-29), the
+integration suite 90%. Routers, real SQL and DB triggers are exercised mostly by the integration
+suite, so the unit suite alone stays lower. The two are complementary.
 
 ## 3. By package
 
-| Package | Statements | Before | After |
+| Package | Statements | 2026-09-29 | Now |
 |---|---:|---:|---:|
-| `app/services` | 2498 | 89.4% | 96.9% |
-| `app/router` | 1589 | 68.1% | 86.2% |
-| `app/schema` | 887 | 98.6% | 99.5% |
-| `app/db` | 541 | 100.0% | 100.0% |
-| `app/cache` | 327 | 97.6% | 98.8% |
-| `app/utils` | 195 | 58.5% | 85.1% |
-| `app/exception` | 81 | 79.0% | 100.0% |
-| `app/deps` | 48 | 100.0% | 100.0% |
-| `app/config` | 40 | 100.0% | 100.0% |
-| `app/tasks` | 31 | 0.0% | 100.0% |
-| `app/celery_app` | 5 | 100.0% | 100.0% |
-| **Total** | **6242** | **85.3%** | **94.6%** |
+| `app/services` | 3101 | 96.9% | 97.6% |
+| `app/router` | 1794 | 86.2% | 89.9% |
+| `app/schema` | 1035 | 99.5% | 99.6% |
+| `app/db` | 636 | 100.0% | 100.0% |
+| `app/cache` | 428 | 98.8% | 98.1% |
+| `app/utils` | 238 | 85.1% | 100.0% |
+| `app/authz` | 195 | — (new) | 98.5% |
+| `app/exception` | 170 | 100.0% | 99.4% |
+| `app/tasks` | 86 | 100.0% | 100.0% |
+| `app/config` | 58 | 100.0% | 100.0% |
+| `app/deps` | 42 | 100.0% | 100.0% |
+| `app/middleware` | 28 | — (new) | 100.0% |
+| `app/celery_app`, `app/__init__` | 8 | 100.0% | 100.0% |
+| **Total** | **7819** | **94.6%** | **96.5%** |
 
 `app/db` and `app/schema` are near 100% mostly because model and schema modules are declarative
 and execute at import. Their coverage says little about correctness; the trigger and constraint
 behavior behind them is what the integration tests below check.
 
-## 4. What this pass added, and what each suite proves
+## 4. What the 2026-09-29 pass added, and what each suite proves
+
+(Historical: the files and numbers below are that pass's. What has been added since is at the
+end of this section.)
 
 Files that moved by 5 points or more:
 
@@ -149,40 +155,61 @@ cleanup is complete.
   with a mocked boto3 client (upload, size limit, missing bucket, all three public-URL shapes);
   `get_storage()` backend selection and caching.
 
+### Since then
+
+- **Authorization**: `tests/unit/test_authz.py`, `tests/unit/test_route_permissions.py`,
+  `tests/integration/test_api_contract.py`. The role → permission matrix, `authorize` and
+  `scope_for`; drift tests that every gated route's heading in `api-spec.md` names its gate's
+  permission and that the spec's matrix matches `app/authz/roles.py`; `/profile/me` per role and
+  the 403 body (`forbidden` naming a missing permission, `other_company` naming none).
+- **Invitations and teams**: `tests/integration/identity/` (`test_invitations.py`,
+  `test_team_members.py`, `test_team_concurrency.py`). The invite → accept round trip, role
+  changes, removal, and the last-owner rule, including concurrent changes.
+- **Audit log**: `tests/unit/test_audit.py`, `tests/integration/shared/test_audit_log.py`. Events
+  written in the same transaction as the change, the read routes, and the 90-day prune task.
+- **Analytics**: `tests/integration/test_analytics.py` (28). The outbox event from every payment
+  path, the exactly-once ETL (concurrent runs, a failure mid-batch, rebuild), Japan days, and the
+  report's scoping and numbers.
+- **Unpaid-win sweep**: `tests/integration/events/test_lottery_expiry_sweep.py` (19). Expiry and
+  seat release, payment cancellation, races with late payments, batching and cache failures.
+- **PayPal**: `tests/unit/test_paypal_client.py` and `test_paypal_client_http.py` (the HTTP paths
+  and the webhook signature check), and `tests/integration/marketplace/test_paypal_decline.py`,
+  `test_abandoned_paypal.py`, `test_paypal_capture_unavailable.py`.
+
 ## 5. What's still not covered
 
 Files under 90%:
 
 | File | Coverage | Missed statements |
 |---|---:|---:|
-| `app/utils/paypal_client.py` | 51.7% | 28 |
-| `app/router/talent/idol_color.py` | 55.3% | 21 |
-| `app/router/marketplace/category.py` | 59.5% | 15 |
-| `app/router/talent/position.py` | 62.1% | 25 |
-| `app/router/marketplace/album_detail.py` | 64.6% | 17 |
-| `app/router/marketplace/merch_detail.py` | 64.6% | 17 |
-| `app/router/events/lottery_campaign.py` | 67.2% | 20 |
-| `app/router/events/ticket_type.py` | 67.9% | 18 |
-| `app/router/marketplace/genre.py` | 68.5% | 17 |
-| `app/router/events/lottery_entry.py` | 72.2% | 15 |
-| `app/router/events/direct_sale_campaign.py` | 73.8% | 16 |
-| `app/router/talent/management_company.py` | 80.9% | 9 |
+| `app/router/talent/idol_color.py` | 56.5% | 20 |
+| `app/router/talent/position.py` | 63.9% | 22 |
+| `app/router/marketplace/merch_detail.py` | 69.8% | 16 |
+| `app/router/events/lottery_campaign.py` | 70.0% | 18 |
+| `app/router/events/ticket_type.py` | 70.9% | 16 |
+| `app/router/marketplace/genre.py` | 71.4% | 14 |
+| `app/router/marketplace/category.py` | 74.4% | 10 |
+| `app/router/events/lottery_entry.py` | 76.0% | 12 |
+| `app/router/events/direct_sale_campaign.py` | 76.7% | 14 |
+| `app/router/marketplace/album_detail.py` | 81.1% | 10 |
 | `app/router/shared/inquiry.py` | 82.4% | 3 |
-| `app/services/events/lottery_entry_service.py` | 83.7% | 16 |
-| `app/router/marketplace/order.py` | 88.6% | 9 |
+| `app/services/events/lottery_entry_service.py` | 84.4% | 15 |
 
-- **`paypal_client.py`**: `get_access_token`, `verify_webhook_signature` and the HTTP error paths
-  of `create_order`/`capture_order` make real calls to PayPal's API. Covering them means mocking
-  `requests` responses. The end-to-end sandbox checkout in `project_status.md` §7 is the real
-  verification here.
-- **The small CRUD routers** (idol colors, categories, positions, album/merch details, genres,
-  campaigns, ticket types, lottery entries): their services are unit-tested and their role gates
-  are integration-tested. What's missing is mostly the `except ServiceError → HTTPException`
-  lines, which are the same pattern as the routers now fully covered.
-- **`lottery_entry_service.get_draw_results_for_concert`**: the draw-results read (14 lines) has
-  no test at either level.
-- **`order.py`'s `checkout_order`**: the `PaymentFailedError` branch and the post-commit
-  confirmation email. `single_placed_order` has no found-case test.
+- **The small CRUD routers** (idol colors, positions, merch and album details, campaigns, ticket
+  types, genres, categories, lottery entries): their services are unit-tested and their role gates
+  are integration-tested, but most of what is missed (about 70% of the 155 statements in these
+  eleven routers) is the **success path over HTTP**: the service call, the cache clearing after
+  it, and the `return`. An add, update or delete that succeeds is mostly never sent through the
+  router; the remaining lines are the `except ServiceError → HTTPException` mappings. This is the
+  largest gap left.
+- **`lottery_entry_service.get_draw_results_for_concert`** and its route
+  (`GET /lottery_entries/concert/{id}/results`): the draw-results read has no success-path test at
+  either level.
+- **`order.py`**: down to two lines, the defensive 403 when the scope is "none" (the route gate
+  refuses first) and the 404 of `single_placed_order`.
+- **PayPal against the real sandbox**: `paypal_client.py` is now at 100% line coverage with
+  mocked HTTP responses, but a real sandbox checkout, a real decline and PayPal refusing with an
+  HTTP error (`bugs.md` #8, #36) are still manual (`project_status.md` §7).
 
 ## 6. Limits of these numbers
 

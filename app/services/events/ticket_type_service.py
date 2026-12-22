@@ -2,6 +2,7 @@ import uuid
 
 from sqlalchemy.orm import Session
 
+from app.authz import Permission, authorize
 from app.db.models.events import Concert, TicketType
 from app.db.models.identity import Users
 from app.exception.common import BadRequestError, ForbiddenError, NotFoundError
@@ -9,6 +10,8 @@ from app.exception.db_triggers import commit_or_raise
 from app.schema.events import TicketTypeCreate, TicketTypeUpdate
 from app.schema.events.concert import ConcertStatus
 from app.schema.identity import UserRole
+from app.schema.shared import AuditAction, AuditTarget
+from app.services.shared import audit
 
 # While the parent concert is in one of these statuses, a ticket type's capacity can't change
 # (same rule as concert_service).
@@ -19,16 +22,11 @@ class TicketTypeService:
     # Company-scoped via the parent concert's company_id.
 
     @staticmethod
-    def _manager_scope_violation(current_user: Users, company_id: uuid.UUID) -> bool:
-        return current_user.role == UserRole.manager and current_user.company_id != company_id
-
-    @staticmethod
     def add_ticket_type(db: Session, data: TicketTypeCreate, current_user: Users) -> TicketType:
         concert = db.get(Concert, data.concert_id)
         if not concert:
             raise NotFoundError("Concert not found")
-        if TicketTypeService._manager_scope_violation(current_user, concert.company_id):
-            raise ForbiddenError("Managers can only manage ticket types for their own company's concerts")
+        authorize(current_user, Permission.event_manage, concert.company_id, "Managers can only manage ticket types for their own company's concerts")
         db_tt = TicketType(**data.model_dump())
         db.add(db_tt)
         commit_or_raise(db)
@@ -49,8 +47,7 @@ class TicketTypeService:
         if not db_tt:
             raise NotFoundError("Ticket type not found")
         concert = db.get(Concert, db_tt.concert_id)
-        if TicketTypeService._manager_scope_violation(current_user, concert.company_id):
-            raise ForbiddenError("Managers can only manage ticket types for their own company's concerts")
+        authorize(current_user, Permission.event_manage, concert.company_id, "Managers can only manage ticket types for their own company's concerts")
         if data.total_quantity is not None:
             if (
                 current_user.role == UserRole.manager
@@ -66,6 +63,10 @@ class TicketTypeService:
             # the DB value is a Decimal and the input is a float.
             if current_user.role == UserRole.manager and round(float(db_tt.price), 2) != round(data.price, 2):
                 raise ForbiddenError("Managers cannot change ticket price after creation — ask an admin")
+            changes = audit.diff({"price": round(float(db_tt.price), 2)}, {"price": round(data.price, 2)})
+            if changes:
+                audit.record(db, current_user, AuditAction.ticket_type_price_changed, AuditTarget.ticket_type, db_tt.id,
+                             company_id=concert.company_id, changes=changes)
             db_tt.price = data.price
         commit_or_raise(db)
         db.refresh(db_tt)
@@ -77,8 +78,7 @@ class TicketTypeService:
         if not db_tt:
             raise NotFoundError("Ticket type not found")
         concert = db.get(Concert, db_tt.concert_id)
-        if TicketTypeService._manager_scope_violation(current_user, concert.company_id):
-            raise ForbiddenError("Managers can only manage ticket types for their own company's concerts")
+        authorize(current_user, Permission.event_manage, concert.company_id, "Managers can only manage ticket types for their own company's concerts")
         db.delete(db_tt)
         db.commit()
         return db_tt

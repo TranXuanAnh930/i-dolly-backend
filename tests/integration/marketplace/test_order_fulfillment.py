@@ -105,11 +105,14 @@ def test_mixed_company_order_shippable_by_either_owning_manager(shop):
     assert client.patch(f"/order/{order.id}/ship", headers=seed.headers(shop["manager_b"])).status_code == 200
 
 
-def test_ownerless_product_order_shippable_by_any_manager(shop):
+def test_ownerless_product_order_shippable_by_admin_only(shop):
+    # Ownerless products belong to the platform (plans/rbac-redesign.md, 0.4): no company's
+    # manager ships their orders.
     seed = shop["seed"]
     order = seed.order(shop["fan"].id, [(shop["ownerless"], 1)])
 
-    assert client.patch(f"/order/{order.id}/ship", headers=seed.headers(shop["manager_b"])).status_code == 200
+    assert client.patch(f"/order/{order.id}/ship", headers=seed.headers(shop["manager_b"])).status_code == 403
+    assert client.patch(f"/order/{order.id}/ship", headers=seed.headers(shop["admin"])).status_code == 200
 
 
 def test_admin_ships_any_order(shop):
@@ -272,11 +275,17 @@ def test_manager_cannot_widen_scope_with_company_id_param(shop):
     assert page_orders(page, [only_b.id]) == {}
 
 
-def test_manager_sees_ownerless_product_orders(shop):
+def test_ownerless_product_orders_show_on_admin_pages_only(shop):
+    # The buyer's name and email are on these rows: a company's manager no longer sees orders for
+    # products that aren't their company's (plans/rbac-redesign.md, 0.4).
     seed = shop["seed"]
     order = seed.order(shop["fan"].id, [(shop["ownerless"], 1)])
 
-    assert str(order.id) in page_orders(manager_page(seed, shop["manager_b"], limit=50), [order.id])
+    assert page_orders(manager_page(seed, shop["manager_b"], limit=50), [order.id]) == {}
+    assert str(order.id) in page_orders(manager_page(seed, shop["admin"], limit=50), [order.id])
+    assert str(order.id) in page_orders(
+        manager_page(seed, shop["admin"], company_id=str(shop["company_b"].id), limit=50), [order.id]
+    )
 
 
 def test_admin_sees_all_or_filters_by_company(shop):

@@ -4,11 +4,12 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.authz import Permission
+from app.authz.deps import require
 from app.cache.cache_service import CacheService
 from app.cache.rate_limit import rate_limit, user_key
 from app.db.models.events import LotteryCampaign
 from app.db.models.identity import Users
-from app.deps.auth import require_manager_or_admin
 from app.deps.db import get_db
 from app.exception.common import ServiceError
 from app.schema.common import MessageResponse
@@ -24,7 +25,7 @@ def _concert_id_for(db: Session, ticket_type_id: uuid.UUID) -> uuid.UUID | None:
     return ticket_type.concert_id if ticket_type else None
 
 @router.post("/add", response_model=LotteryCampaignRead)
-def add_new_campaign(data: LotteryCampaignCreate, current_user: Users = Depends(require_manager_or_admin), _: None = Depends(rate_limit(20, 60, user_key)), db: Session = Depends(get_db)) -> LotteryCampaign:
+def add_new_campaign(data: LotteryCampaignCreate, current_user: Users = Depends(require(Permission.event_manage)), _: None = Depends(rate_limit(20, 60, user_key)), db: Session = Depends(get_db)) -> LotteryCampaign:
     try:
         result = LotteryCampaignService.add_campaign(db, data, current_user)
     except ServiceError as e:
@@ -50,7 +51,7 @@ def get_campaign_by_id(id: uuid.UUID, db: Session = Depends(get_db)) -> LotteryC
 
 # Not used by the frontend.
 @router.put("/update/{id}", response_model=LotteryCampaignRead)
-def update_existing_campaign(id: uuid.UUID, data: LotteryCampaignUpdate, current_user: Users = Depends(require_manager_or_admin), _: None = Depends(rate_limit(20, 60, user_key)), db: Session = Depends(get_db)) -> LotteryCampaign:
+def update_existing_campaign(id: uuid.UUID, data: LotteryCampaignUpdate, current_user: Users = Depends(require(Permission.event_manage)), _: None = Depends(rate_limit(20, 60, user_key)), db: Session = Depends(get_db)) -> LotteryCampaign:
     try:
         result = LotteryCampaignService.update_campaign(db, id, data, current_user)
     except ServiceError as e:
@@ -62,7 +63,7 @@ def update_existing_campaign(id: uuid.UUID, data: LotteryCampaignUpdate, current
 
 # Not used by the frontend.
 @router.delete("/delete/{id}", response_model=MessageResponse)
-def delete_existing_campaign(id: uuid.UUID, current_user: Users = Depends(require_manager_or_admin), _: None = Depends(rate_limit(20, 60, user_key)), db: Session = Depends(get_db)) -> MessageResponse:
+def delete_existing_campaign(id: uuid.UUID, current_user: Users = Depends(require(Permission.event_manage)), _: None = Depends(rate_limit(20, 60, user_key)), db: Session = Depends(get_db)) -> MessageResponse:
     try:
         result = LotteryCampaignService.delete_campaign(db, id, current_user)
     except ServiceError as e:

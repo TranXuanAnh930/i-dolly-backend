@@ -26,27 +26,58 @@
 **リフレッシュトークン** は違う: ログインと `/account/refresh` はそれを `refresh_token` という名前の
 `httponly; secure; samesite=none` の Cookie として設定するので、フロントエンドがそれを見ることはなく、ローテーション
 するには認証情報を含めて（`fetch(..., {credentials: "include"})` / `withCredentials`）`/account/refresh` を呼ばなければ
-ならない。🔒 のエンドポイントへのリクエストで、トークンがない／不正／期限切れなら `401`、トークンは有効だがロールが
-違えば `403`（ロールの凡例を参照）。`require_manager_or_admin` は *ロール* だけをチェックし、事務所の所有関係は
-チェックしない — いくつかのサービスは、マネージャーが自分の事務所のリソースの外で操作した場合にさらに 403 を返す
-（エンドポイントごとに「事務所スコープあり」と記載）。
+ならない。🔒 のエンドポイントへのリクエストで、トークンがない／不正／期限切れなら `401`、トークンは有効だがルートの
+権限がなければ `403`（認証の凡例を参照）。ルートの入口（`require(Permission.X)`、`app/authz`）は、呼び出し元が *どこかの*
+事務所でその権限を持つことだけをチェックする — サービスは、マネージャーが自分の事務所のリソースの外で操作した場合に
+さらに 403 を返す（エンドポイントごとに「事務所スコープあり」と記載）。
 
-**ロールの凡例**（`app/deps/auth.py` より、`Users.role` に対してチェック）:
+**認証の凡例**（`app/authz`）。各ルートは 1 つの権限を要求し、その見出しに権限名を書く。
+`tests/unit/test_route_permissions.py` が、すべてのルートの入口を表と照らし合わせ、このファイルがそれを書いていること、
+この節の表が `app/authz/roles.py` と一致することを確認する。
 - 🔓 — 認証不要（公開）
-- 🔒 fan — 認証済みの任意のユーザー（`get_current_user`）。ログインしていること以外のロールの制限なし
-- 🔒 manager+ — `require_manager_or_admin`: ロールが `manager` または `admin`
-- 🔒 admin — `require_admin`: ロールが `admin` のみ
+- 🔒 fan — 認証済みの任意のユーザー（`get_current_user`）。ルートは呼び出し元自身のデータに対して動く
+- 🔒 `<permission>` — 呼び出し元がそれを持っていなければならない。事務所の権限はリソースの事務所に対しても確認する
+  （「事務所スコープあり」）: マネージャーは自分の事務所に対してだけ操作できる。事務所のないマネージャーは `403`
+  `no_company`、無効化された事務所のマネージャーは `403` `company_inactive`。`/companies/me` のルートは呼び出し元自身の
+  事務所に対して動くので、管理者はそこで `403` `no_company` になり、代わりに `/admin/companies/{id}` を使う。
+
+誰が何を持つか（`plans/rbac-redesign_JP.md` §3.4）。マネージャーの列はその `company_role`。`GET /profile/me` が
+サインインしているアカウントの一覧を返すので、フロントエンドはロールを比べるのではなく
+`permissions.includes("buyer.read")` を確認する:
+
+| Permission | owner | editor | viewer | admin |
+|---|---|---|---|---|
+| `console.read` | ✅ | ✅ | ✅ | ✅ |
+| `buyer.read` | ✅ | ✅ | ❌ | ✅ |
+| `talent.manage` | ✅ | ✅ | ❌ | ✅ |
+| `event.manage` | ✅ | ✅ | ❌ | ✅ |
+| `lottery.draw` | ✅ | ✅ | ❌ | ✅ |
+| `product.manage` | ✅ | ✅ | ❌ | ✅ |
+| `order.fulfil` | ✅ | ✅ | ❌ | ✅ |
+| `members.manage` | ✅ | ❌ | ❌ | ✅ |
+| `audit.read` | ✅ | ❌ | ❌ | ✅ |
+| `lookup.manage` | ✅ | ✅ | ❌ | ✅ |
+| `platform.companies` | ❌ | ❌ | ❌ | ✅ |
+| `platform.users` | ❌ | ❌ | ❌ | ✅ |
+| `platform.catalog` | ❌ | ❌ | ❌ | ✅ |
+| `platform.tickets` | ❌ | ❌ | ❌ | ✅ |
+| `platform.orders` | ❌ | ❌ | ❌ | ✅ |
 
 **エラーの形。** すべてのエラーボディは `{"detail": ..., "code": "<snake_case>"}`。
 - `detail` は人間が読める英語の文字列 — ただしリクエスト検証による `422` の場合は、FastAPI の `{loc, msg, type}` の
   フィールドエラーのリストになる。せいぜい補足のテキストとして表示し、解析はしないこと。
 - `code` は安定している: UI ではこれで分岐（し、翻訳）する。一覧にないコードが後で追加されることもある —
   その場合はステータスコードにフォールバックすること。
+- 権限がないことによる `403` `forbidden` には `permission`（呼び出し元に必要だった権限）が加わる。例:
+  `{"detail": "Missing permission: buyer.read", "code": "forbidden", "permission": "buyer.read"}`。ルートの入口が
+  拒否しても、サービスが拒否しても付く。権限は持っているマネージャーが他の事務所（またはプラットフォーム）のリソースに
+  触れた場合は、代わりに `other_company` で `permission` は付かない。それ以外の 403（`no_company`、`company_inactive`、
+  `fan_only_purchase` など）にも付かない。
 
 | コード | ステータス | 発生する場面 |
 |---|---|---|
-| `not_authenticated` | 401 | アクセストークンがない、不正、期限切れ、またはそのユーザーがもう存在しない |
-| `invalid_credentials` | 401 | `POST /account/login`: メールアドレスまたはパスワードが違う |
+| `not_authenticated` | 401 | アクセストークンがない、不正、期限切れ、またはそのユーザーがもう存在しないか無効化されている |
+| `invalid_credentials` | 401 | `POST /account/login`: メールアドレスまたはパスワードが違う、または無効化されたアカウント |
 | `too_many_login_attempts` | 429 | `POST /account/login`: このメールアドレスで 15 分以内に 5 回失敗した |
 | `too_many_reset_requests` | 429 | `POST /profile/forgot-password`: このメールアドレスで 1 時間に 3 回を超えて依頼した |
 | `invalid_refresh_token` | 401 | `POST /account/refresh`: Cookie がない、期限切れ、または失効済み |
@@ -54,11 +85,22 @@
 | `incorrect_password` | 400 | `PUT /profile/change-password`: 現在のパスワードが違う |
 | `email_taken` | 400 | 既存のメールアドレスでの登録／マネージャーの作成 |
 | `already_verified` | 409 | 認証済みのアカウントでの `GET /account/verify` |
-| `forbidden` | 403 | ロールが違う、またはマネージャーが自分の事務所の外で操作した |
+| `forbidden` | 403 | 呼び出し元が持たない権限（`permission` に書く） |
+| `other_company` | 403 | マネージャーが、持っている権限で他の事務所のリソース、またはプラットフォームのリソース（所有者のない商品）に触れた |
+| `no_company` | 403 | 事務所に紐付いていないマネージャーのアカウントがスタッフ用のルートを呼んだ、または管理者が `/companies/me` のルートを呼んだ |
+| `company_inactive` | 403 / 409 | 無効化された事務所のマネージャーがスタッフ用のルートを呼んだ（403）。無効化された事務所への招待、またはその招待の再送（409） |
+| `last_owner` | 409 | 事務所に他の有効なメンバーか有効な招待がある間、またはそのオーナーが別のロールで残る場合に、事務所の最後の有効なオーナーを失わせる変更（ロールの変更、削除、無効化、昇格／降格、`DELETE /profile/delete`） |
+| `invitation_invalid` | 400 | `/invitations/preview` または `/invitations/accept`: トークンが不明、期限切れ、取り消し済み、使用済み、または事務所が無効化された |
+| `invitation_pending` | 409 | その事務所への有効な招待がすでにあるメールアドレスを招待した: そちらを再送する |
+| `email_in_use` | 409 | `POST /invitations/accept`: 招待されたメールアドレスのアカウントがすでにある |
+| `cannot_change_self` | 400 | `PATCH /admin/users/{id}`: 管理者が自分自身を降格または無効化しようとした |
+| `not_company_staff` | 400 | `PATCH /admin/users/{id}`: 事務所に属していないアカウントへの `company_role` |
+| `company_not_empty` | 409 | `DELETE /management_companies/delete/{id}`: 事務所にまだ公演、アイドル、グループ、マネージャーがある |
 | `fan_only_purchase` | 403 | マネージャーまたは管理者が購入、カートへの追加、抽選への参加を試みた |
 | `not_found` | 404 | 要求されたリソースが存在しない（または呼び出し元のものではない） |
 | `validation_error` | 422 | リクエストのボディ／クエリ／パスの検証に失敗した |
 | `rate_limited` | 429 | リクエストが多すぎる。`detail` に何秒待てばよいかが書かれている |
+| `server_busy` | 503 | すべてのルート: 空き枠がないままサーバーが 10 秒待たせた（アクセスの急増）。`Retry-After` 秒後に再試行する |
 | `method_not_allowed` | 405 | HTTP メソッドが違う |
 | `internal_error` | 500 | 予期しないサーバーエラー（サーバー側でログに出力）。読み取りは再試行しても安全 |
 | `invalid_image` | 400 | 画像のアップロードが拒否された: 未対応の形式、5 MB 超過、またはストレージの設定ミス |
@@ -118,9 +160,10 @@ PayPal の購入手続きは `status: "pending"` とともに **200** を返す�
 **ページのエンドポイント。** 多くの画面には、そのページに必要なものをすべて 1 回のレスポンスで返す `*-page` または
 `/{id}/detail` のエンドポイントが 1 つある（例: `GET /products/store-page`、`GET /concerts/{id}/detail`）。これらは
 Redis でキャッシュされている（TTL 5 分、書き込み時に無効化）ので、以下のリソースごとの CRUD の読み取りをつなぎ
-合わせるよりも、これらを優先すること。`manager-*-page` の読み取りは 🔒 manager+ で、**サーバー側で事務所に
-スコープされている**: マネージャーは常に自分の事務所の行（と所有者のない商品）だけを受け取り、`company_id` を渡して
-事務所を選べるのは管理者だけである。フロントエンドがそれらを事務所でフィルタする必要はない。
+合わせるよりも、これらを優先すること。`manager-*-page` の読み取りは `console.read` が必要で、**サーバー側で事務所に
+スコープされている**: マネージャーは常に自分の事務所の行だけを受け取り、`company_id` を渡して事務所を選べるのは
+管理者だけである。所有者のない商品（アルバム／グッズの詳細なし）はプラットフォームのもの: 見られるのは管理者だけで、
+選んだ事務所と一緒に表示される。フロントエンドがそれらを事務所でフィルタする必要はない。
 
 **画像のアップロード。** `POST /idols/add` と `POST /products/add_product` は JSON ではなく `multipart/form-data` で
 ある — この一覧の他のすべての書き込み系エンドポイントは JSON。正確なフォームのフィールドは §3（`Idols`）と §5
@@ -149,6 +192,7 @@ Redis でキャッシュされている（TTL 5 分、書き込み時に無効�
 - ストア + 商品の詳細 — `GET /products/store-page`、`GET /products/{id}/detail`（§5）
 - お問い合わせページ — §8 `Inquiries`（FAQ の即時回答、その後フォーム）
 - ログイン／登録／メール認証／パスワード忘れ／パスワードリセット — §2
+- 招待の受諾 — `/invite/accept?token=…`、招待メールのリンク（§2 `Invitations`）
 
 **ファン（ログイン済み、任意のロール）:**
 - マイプロフィール — §2 `Profile`
@@ -170,16 +214,19 @@ Redis でキャッシュされている（TTL 5 分、書き込み時に無効�
 - 発送待ちの注文 — `GET /order/manager-orders-page`、`PATCH /order/{order_id}/ship`（§6）
 - 商品、アルバムの詳細、グッズの詳細、ジャンルの割り当ての管理 — §5（商品画像のアップロード／置き換え、更新、削除は
   事務所スコープあり — `Products` の下の 403 に関する注記を参照）
+- チーム（オーナーのみ）— メンバーと招待、§2 `Company team`。アクティビティ、§2 `Audit log`
 
 **管理者（サイト全体）:**
 - 事務所の管理 — §2 `Management Companies`
 - カテゴリ、ジャンル（削除）、会場の管理 — §5、§4
-- ユーザーの管理者への昇格 — §2 `Profile`（`/make-admin`）
+- ユーザー — 検索、無効化、マネージャーの事務所ロールの変更、管理者への昇格／ファンへの降格（§2 `Admin users`）
+- 事務所の最初のオーナーの招待と、任意の事務所の招待の管理 — §2 `Admin users`
+- 監査ログ — §2 `Audit log`（`/admin/audit`）
 - チケットの手動発行／編集／削除 — §4 `Tickets`（サポート／テスト用のツール。通常のチケットは抽選または一般販売の
   購入から生まれる）
 - 注文の発送ステータスの更新 — §6 `Order`（`/update_shipping_status`）
-- 任意のメンバーカラー／ジャンル／ポジション／会場／事務所の削除 — manager+ が作成／更新できるものでも、削除は
-  一律に管理者専用（各セクションのロールの列を参照）
+- 任意のメンバーカラー／ジャンル／ポジション／会場／事務所の削除 — スタッフが作成／更新できるもの（`lookup.manage`）
+  でも、削除は一律に管理者専用（`platform.catalog`）
 
 ---
 
@@ -226,9 +273,14 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - UI: 認証メールのリンクが開くランディングページ
 
 ### `GET /profile/me` 🔒 fan
-- レスポンス（`UserOut`）: 登録のレスポンスと同じ形 — `role`/`company_id` が含まれるので、フロントエンドは
-  `currentUser.role`/`currentUser.company_id` を直接読める
-- UI: プロフィールページ、ヘッダーのユーザーメニュー
+- レスポンス（`MeOut`）: 登録のレスポンス（`UserOut`、`role`、`company_id`、`company_role` を含む）に加えて:
+  - `company`: 事務所のあるマネージャーなら `{"id", "name", "role", "is_active"}`、それ以外は `null`。`role` は
+    事務所のロール。`is_active: false` は事務所が無効化されていることを表す
+  - `permissions`: アカウントが今できること、表（§0）の順で: 管理者はすべての権限、マネージャーは事務所のロールの
+    権限、ファンと無効化された事務所のマネージャーは `[]`
+- スタッフ用のページ、メニュー、ボタンの表示は `role` ではなく `permissions` で決める（例: `buyer.read` がなければ
+  注文のメニューを出さない）。`role` は引き続きアカウントの種類を表す（購入できるのはファンだけ）
+- UI: プロフィールページ、ヘッダーのユーザーメニュー、ルートガード
 
 ### `PUT /profile/change-password` 🔒 fan
 - リクエスト（`ChangePasswordRequest`）: `old_password`（str）、`new_password`（str、6〜128 文字）
@@ -254,20 +306,24 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
   ままの間だけ使える。この変更より前にメールで送られたリンクも拒否される。アカウントがもう存在しなければ `404`
 - UI:「パスワードをお忘れですか？」のフロー、ステップ 2（リンクの遷移先）。`401` のときは新しいリンクの送信を促す
 
-### `POST /profile/make-admin` 🔒 admin
+### `POST /profile/make-admin` 🔒 `platform.users` — 非推奨
+`{"role": "admin"}` で `PATCH /admin/users/{id}` を使う。この別名は 1 リリース後に削除する。
+昇格したマネージャーは事務所を離れる（`company_id` は `null` になる）: 管理者はすべての事務所に対して操作する。
+昇格したユーザーのセッションは終了する。
 - リクエスト（`MakeAdminRequest`）: `user_id`（uuid）
 - レスポンス: `{"msg": "user <id> promoted to admin successfully"}`
-- UI: 管理者のユーザー管理画面
+- エラー: `404`。すでに管理者なら `400`。`409` `last_owner`
 
-### `POST /profile/create-manager` 🔒 admin
-事務所に紐づく新しい `role="manager"` のアカウントを 1 回の呼び出しで作成する — `/make-admin` は *既存のユーザーを
+### `POST /profile/create-manager` 🔒 `platform.users` — 非推奨
+マネージャーは招待で加わるようになった（`POST /admin/companies/{id}/invitations`、またはオーナーの
+`POST /companies/me/invitations`）。このルートは 1 リリース後に削除する。事務所に紐づく新しい `role="manager"` のアカウントを 1 回の呼び出しで作成する — `/make-admin` は *既存のユーザーを
 昇格させる* だけで事務所の概念を持たないので、それとは別物である。「事務所のユーザーアカウントを作成する」フローに
 はこれを使う。
 - リクエスト（`ManagerCreate`）: `name`（str）、`email`（str、検証済みのメールアドレス）、`password`（str、6〜128 文字）、
-  `company_id`（uuid、既存の事務所を参照しなければならない）
+  `company_id`（uuid、既存の事務所を参照しなければならない）、`company_role`（`"owner"|"editor"|"viewer"`、任意、
+  デフォルトは `"editor"`）
 - レスポンス（`UserOut`）: 登録のレスポンスと同じ形 — `role` は `"manager"`、`company_id` は指定した事務所
 - エラー: `400`（メールアドレスは登録済み）、`404`（company_id が存在しない）
-- UI: 管理者の「事務所のユーザーを作成」画面
 
 ### `POST /profile/logout` 🔓
 現在のリフレッシュトークンを無効にする。
@@ -278,11 +334,12 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 ### `DELETE /profile/delete` 🔒 fan
 呼び出し元自身のアカウントを削除する。
 - レスポンス: `{"msg": "user <id> deleted successfully"}`
+- エラー: 他のメンバーか有効な招待がある事務所の最後のオーナーには `409` `last_owner`: 先に別のオーナーを指名する
 - UI: アカウント設定の「アカウントを削除」、確認の後
 
-### `POST /management_companies/add` 🔒 admin
+### `POST /management_companies/add` 🔒 `platform.companies`
 - リクエスト（`ManagementCompanyCreate`）: `name`（str）、`description`（str、任意）、`contact_email`（str、任意）
-- レスポンス（`ManagementCompanyRead`）: `id` が加わる
+- レスポンス（`ManagementCompanyRead`）: `id` と `is_active`（bool）が加わる
 - UI: 管理者 — 事務所の管理
 
 ### `GET /management_companies/all` 🔓
@@ -293,20 +350,173 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - レスポンス: `ManagementCompanyRead`
 - UI: 事務所の詳細（管理者）
 
-### `PUT /management_companies/update/{id}` 🔒 admin
+### `PUT /management_companies/update/{id}` 🔒 `platform.companies`
 - リクエスト（`ManagementCompanyBase`）: `name`、`description`、`contact_email`
 - レスポンス: `ManagementCompanyRead`
 - UI: 管理者 — 事務所の編集
 
-### `DELETE /management_companies/delete/{id}` 🔒 admin
-- レスポンス: `{"msg": "Management company deleted successfully"}`
+### `PATCH /management_companies/deactivate/{id}` 🔒 `platform.companies`
+事務所を無効化する: 再び有効化されるまで、そのマネージャーはスタッフ用のすべてのルートで `403` `company_inactive` に
+なる。公開のページ（アイドル、グループ、公演、ストア）は変わらない。
+- レスポンス: `is_active: false` の `ManagementCompanyRead`
+- エラー: `404`
 - UI: 管理者 — 事務所一覧
+
+### `PATCH /management_companies/activate/{id}` 🔒 `platform.companies`
+- レスポンス: `is_active: true` の `ManagementCompanyRead`
+- エラー: `404`
+- UI: 管理者 — 事務所一覧
+
+### `DELETE /management_companies/delete/{id}` 🔒 `platform.companies`
+- レスポンス: `{"msg": "Management company deleted successfully"}`
+- エラー: `404`。事務所に公演、アイドル、グループ、マネージャーがある間は `409` `company_not_empty`。論理削除された
+  アイドルとグループ、キャンセルされた公演も数えるので、一度でもそれらがあった事務所は削除できない: 代わりに無効化する
+- UI: 管理者 — 事務所一覧
+
+### Company team
+
+オーナー自身の事務所（`plans/rbac-redesign_JP.md` フェーズ 3）。すべてのルートは `members.manage`（オーナー）が必要。
+管理者は `403` `no_company` になり、下の `/admin/companies/{id}` のルートを使う。メンバーへのすべての変更は、
+そのメンバーのセッションを終了させる（リフレッシュトークンを失効させる。次のリクエストはもう新しいロールを見る）。
+
+### `POST /companies/me/invitations` 🔒 `members.manage`
+事務所にロール付きで加わる招待をメールで送る。メールアドレスにアカウントがあるかどうかに関係なく応答は同じ（確認する
+のは受諾のとき）なので、登録済みのメールアドレスを探るのには使えない。メールは
+`{FRONTEND_BASE_URL}/invite/accept?token=…` にリンクし、招待は 7 日間有効。オーナーは別のオーナーを招待できる。
+- リクエスト（`InvitationCreate`）: `email`（検証済みのメールアドレス、小文字で保存）、`company_role`
+  （`"owner"|"editor"|"viewer"`）
+- レスポンス `201`（`InvitationRead`）: `id`、`company_id`、`email`、`company_role`、`invited_by`（uuid または
+  `null`）、`expires_at`、`is_expired`（bool）、`created_at`
+- エラー: `409` `invitation_pending`（このメールアドレスへの有効な招待がある: 再送する。期限切れのものは置き換える）
+- UI: チームページ —「メンバーを招待」フォーム
+
+### `GET /companies/me/invitations` 🔒 `members.manage`
+- レスポンス: `List[InvitationRead]`、新しい順: まだ受諾も取り消しもされていないすべての招待。期限切れのものも含む
+  （`is_expired: true`、「再送」を出す）
+- UI: チームページ — 保留中の招待
+
+### `POST /companies/me/invitations/{invitation_id}/resend` 🔒 `members.manage`
+招待を取り消し、同じメールアドレスに同じロールで新しい招待（新しいトークン、新しい 7 日間）を送る。新しい招待は新しい
+`id` を持つ。
+- レスポンス: `InvitationRead`
+- エラー: `404`（この事務所の保留中の招待ではない）
+
+### `DELETE /companies/me/invitations/{invitation_id}` 🔒 `members.manage`
+- レスポンス: `{"msg": "Invitation revoked"}`。リンクは使えなくなる
+- エラー: `404`（この事務所の保留中の招待ではない）
+
+### `GET /companies/me/members` 🔒 `members.manage`
+- レスポンス（`List[MemberRead]`）、古い順: `id`、`name`、`email`、`company_role`、`is_active`、`created_at`。
+  外されたメンバーは `is_active: false` で一覧に残る
+- UI: チームページ — メンバー一覧
+
+### `PATCH /companies/me/members/{user_id}` 🔒 `members.manage`
+- リクエスト（`MemberUpdate`）: `company_role`（`"owner"|"editor"|"viewer"`）
+- レスポンス: `MemberRead`
+- エラー: `404`（この事務所のメンバーではない）。`409` `last_owner`
+- UI: チームページ — ロールのドロップダウン
+
+### `DELETE /companies/me/members/{user_id}` 🔒 `members.manage`
+メンバーを外す: アカウントを無効化し（ログインできず、セッションは終了する）、事務所には残したまま無効として一覧に
+出す。メールアドレスは使われたまま。管理者は再び有効化できる。
+- レスポンス: `is_active: false` の `MemberRead`
+- エラー: `404`。`409` `last_owner`
+- UI: チームページ —「外す」、確認の後
+
+### Invitations
+
+🔓 公開: 招待メールのトークンが資格情報になる。IP ごとにレート制限あり。
+
+### `GET /invitations/preview?token=…` 🔓
+- レスポンス（`InvitationPreview`）: `company_name`、`email`、`company_role`、`expires_at`
+- エラー: `400` `invitation_invalid`（不明、期限切れ、取り消し済み、使用済みのトークン、または無効化された事務所:
+  すべて同じ答え）
+- UI: 招待の受諾ページ、読み込み時
+
+### `POST /invitations/accept` 🔓
+招待された人のアカウントを作る: 招待されたロールでその事務所に属する `manager`、認証済み（リンクがアドレスを証明した）。
+その後 `POST /account/login` でログインする。
+- リクエスト（`InvitationAccept`）: `token`、`name`（1〜100 文字）、`password`（6〜128 文字）
+- レスポンス `201`（`UserOut`）
+- エラー: `400` `invitation_invalid`。`409` `email_in_use`（そのメールアドレスのアカウントがある: 既存のアカウントは
+  変換しない）
+- UI: 招待の受諾ページ — 名前とパスワードのフォーム。その後ログインへ
+
+### Admin users
+
+すべてのルートは `platform.users`（管理者）が必要。
+
+### `GET /admin/users` 🔒 `platform.users`
+- クエリ: `q`（名前またはメールアドレスの一部、大文字小文字を区別しない、100 文字以内）、`role`（`admin|manager|fan`）、
+  `company_id`、`page`（デフォルト 1）、`limit`（デフォルト 20、最大 100）
+- レスポンス（`AdminUsersPage`）: `page`、`limit`、`count`（一致した総数）、`data`（`List[UserOut]`、新しい順）
+- UI: 管理者 — ユーザーページ（検索ボックス、ロールと事務所のフィルター）
+
+### `PATCH /admin/users/{user_id}` 🔒 `platform.users`
+アカウントを変更する。省いた（または `null` の）フィールドはそのまま。どの変更でもユーザーのセッションは終了する。
+- リクエスト（`AdminUserUpdate`）: `is_active`（bool）、`company_role`（`"owner"|"editor"|"viewer"`、事務所に属する
+  マネージャーのみ）、`role`（`"admin"|"fan"`: ユーザーを事務所から外す。`company_role` と一緒には送れない）。
+  マネージャーのアカウントは招待からしか生まれない。少なくとも 1 つのフィールド
+- レスポンス: `UserOut`
+- エラー: `404`。`400` `cannot_change_self`（管理者が自分自身を降格または無効化する）、`400` `not_company_staff`。
+  `409` `last_owner`。`422`（フィールドがない、`role` と `company_role` を一緒に送った、それ以外の `role`）
+- UI: 管理者 — ユーザーページ（有効化／無効化、「オーナーにする」、昇格／降格）。フェーズ 2 のマイグレーション後は
+  どの事務所にもオーナーがいない: ここで事務所ごとに 1 人指名する
+
+### `POST /admin/companies/{company_id}/invitations` 🔒 `platform.users`
+新しい事務所が最初のオーナーを得る方法。任意の事務所に対する `POST /companies/me/invitations` と同じ。
+- エラー: `404`（その事務所がない）。`409` `company_inactive`。`409` `invitation_pending`
+
+### `GET /admin/companies/{company_id}/invitations` 🔒 `platform.users`
+### `POST /admin/companies/{company_id}/invitations/{invitation_id}/resend` 🔒 `platform.users`
+### `DELETE /admin/companies/{company_id}/invitations/{invitation_id}` 🔒 `platform.users`
+上の `/companies/me/invitations` のルートを、任意の事務所に対して。
+
+### Audit log
+
+アクセスとお金について誰が何を変えたか（`plans/rbac-redesign_JP.md` §3.8）。各イベントは変更と同じトランザクションで
+書くので、拒否されたリクエストや何も変えないリクエストは何も書かない。読み取り専用。
+
+| `action` | `target_type` | `company_id` | `changes` |
+|---|---|---|---|
+| `invitation.sent`、`invitation.resent` | `invitation` | その事務所 | `email`、`company_role`。再送: `invitation_id` の旧 → 新 |
+| `invitation.revoked`、`invitation.accepted` | `invitation` | その事務所 | `status` `pending` → `revoked` / `accepted`。受諾: 操作者は新しいアカウント |
+| `member.role_changed` | `user` | その事務所 | `company_role`（オーナーまたは管理者による変更） |
+| `member.removed` | `user` | その事務所 | `is_active` `true` → `false`（オーナーが外す） |
+| `user.deactivated`、`user.reactivated` | `user` | ユーザーの事務所、または `null` | `is_active` |
+| `user.role_changed` | `user` | ユーザーが属していた事務所、または `null` | `role`、`company_id`、`company_role`（昇格／降格、`make-admin`） |
+| `user.created` | `user` | その事務所 | `role`、`company_id`、`company_role`（`create-manager`） |
+| `user.deleted` | `user` | その事務所、または `null` | `role`、`company_role`（マネージャーか管理者が自分のアカウントを削除） |
+| `company.created`、`.updated`、`.deactivated`、`.reactivated`、`.deleted` | `company` | その事務所 | `name`、`description`、`contact_email` / `is_active` |
+| `ticket_type.price_changed` | `ticket_type` | 公演の事務所 | `price` |
+| `lottery.drawn` | `concert` | 公演の事務所 | `status` `open` → `drawn`、`entries`、`winners` |
+| `order.status_overridden` | `order` | `null`（1 つの注文が複数の事務所の商品を含みうる） | `shipping_status` |
+| `ticket.created`、`.updated`、`.deleted` | `ticket` | 公演の事務所 | チケットの変わったフィールド |
+
+`changes` は変わったフィールドだけの `{"<field>": {"before": …, "after": …}}`。作成では `before`、削除では `after` が
+`null`。イベントは 90 日間保持する。
+
+### `GET /companies/me/audit` 🔒 `audit.read`
+呼び出し元の事務所のイベント。管理者による変更も含む。`audit.read`（オーナー）が必要。管理者は `403` `no_company` に
+なり、`/admin/audit` を使う。
+- クエリ: `action`（表のいずれか）、`target_type`、`target_id`、`actor_id`、`page`（デフォルト 1）、`limit`（デフォルト
+  20、最大 100）
+- レスポンス（`AuditPage`）: `page`、`limit`、`count`、`data`（`List[AuditEventRead]`、新しい順）: `id`、`occurred_at`、
+  `actor_id`（uuid、システムなら `null`）、`actor_name`（アカウントが削除されると `null`）、`action`、`company_id`、
+  `target_type`、`target_id`、`changes`
+- エラー: `422`（不明な `action` または `target_type`）
+- UI: チームページ —「アクティビティ」タブ
+
+### `GET /admin/audit` 🔒 `platform.users`
+すべてのイベント。プラットフォーム全体のもの（`company_id: null`）も含む。上と同じクエリに `company_id` が加わり、
+レスポンスも同じ。
+- UI: 管理者 — 監査ログのページ（フィルター: 事務所、操作、対象、操作者）
 
 ---
 
 ## 3. タレント — アイドル、グループ、ポジション、カラー
 
-### `POST /idol_colors/add` 🔒 manager+
+### `POST /idol_colors/add` 🔒 `lookup.manage`
 アイドルの「ブランドカラー」（アイドルのプロフィール／ペンライトのテーマ付けに使う — `database-design_JP.md` を参照）。
 - リクエスト（`IdolColorCreate`）: `name`（str）、`hex_code`（str、`^#[0-9A-Fa-f]{6}$`）
 - レスポンス（`IdolColorRead`）: `id` が加わる
@@ -316,15 +526,15 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - レスポンス: `List[IdolColorRead]`
 - UI: アイドルを作成／編集するあらゆる場所でのカラーのドロップダウン
 
-### `PUT /idol_colors/update/{id}` 🔒 manager+
+### `PUT /idol_colors/update/{id}` 🔒 `lookup.manage`
 - リクエスト（`IdolColorBase`）: `name`、`hex_code`
 - UI: マネージャー — カラーの編集
 
-### `DELETE /idol_colors/delete/{id}` 🔒 admin
+### `DELETE /idol_colors/delete/{id}` 🔒 `platform.catalog`
 - レスポンス: `{"msg": "Idol color deleted successfully"}`
 - UI: カラーはそれ以外ではマネージャーが編集できるが、削除は管理者のみ
 
-### `POST /positions/add` 🔒 manager+
+### `POST /positions/add` 🔒 `lookup.manage`
 ポジション／役割のカタログ（例:「Leader」、「Main Vocalist」）— 事務所ごとではなく、すべてのグループで共有される。
 - リクエスト（`PositionCreate`）: `name`（str）
 - レスポンス（`PositionRead`）: `id` が加わる
@@ -334,13 +544,13 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - レスポンス: `List[PositionRead]`
 - UI: メンバーをグループに割り当てるときのポジションの選択肢
 
-### `PUT /positions/update/{id}` 🔒 manager+
+### `PUT /positions/update/{id}` 🔒 `lookup.manage`
 - リクエスト（`PositionBase`）: `name`
 
-### `DELETE /positions/delete/{id}` 🔒 admin
+### `DELETE /positions/delete/{id}` 🔒 `platform.catalog`
 - レスポンス: `{"msg": "Position deleted successfully"}`
 
-### `POST /positions/idol_positions/assign` 🔒 manager+
+### `POST /positions/idol_positions/assign` 🔒 `talent.manage`
 アイドルにポジションを割り当てる。
 - リクエスト（`IdolPositionAssign`）: `idol_id`（uuid）、`position_id`（uuid）、`is_primary`（bool、デフォルト `false`）
 - レスポンス（`IdolPositionRead`）: `idol_id`、`position_id`、`is_primary`、ネストした `position`（`PositionRead`）
@@ -355,17 +565,17 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - レスポンス: `List[IdolPositionRead]`（`idol_id`、`position_id`、`is_primary`、`position`）
 - エラー: まだポジションを持つアイドルがいなければ `404`
 
-### `PUT /positions/idol_positions/{idol_id}/{position_id}` 🔒 manager+
+### `PUT /positions/idol_positions/{idol_id}/{position_id}` 🔒 `talent.manage`
 このポジションがアイドルのメインのものかどうかを切り替える。
 - リクエスト: クエリ／ボディのパラメータ `is_primary`（bool）— リクエストのスキーマはなく、素のパラメータ
 - レスポンス（`IdolPositionRead`）
 - UI: アイドルの編集ページ —「メインの役割に設定」
 
-### `DELETE /positions/idol_positions/{idol_id}/{position_id}` 🔒 manager+
+### `DELETE /positions/idol_positions/{idol_id}/{position_id}` 🔒 `talent.manage`
 - レスポンス: `{"msg": "Position unassigned from idol successfully"}`
 - UI: アイドルの編集ページ — 役割の削除
 
-### `POST /groups/add` 🔒 manager+
+### `POST /groups/add` 🔒 `talent.manage`
 - リクエスト（`GroupCreate`）: `name`（str）、`debut_date`（date、任意）、`description`（str、任意、2000 文字以内）、
   `company_id`（uuid）
 - レスポンス（`GroupRead`）: `id`、`is_active`（作成時は常に `true`）、`created_at`、`updated_at` が加わる
@@ -392,27 +602,27 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - エラー: グループが存在しなければ `404`
 - UI: グループのプロフィールページ
 
-### `GET /groups/manager-groups-page` 🔒 manager+ (company-scoped)
+### `GET /groups/manager-groups-page` 🔒 `console.read` (company-scoped)
 - レスポンス（`ManagerGroupsPageRead`）: `groups`（`List[GroupRead]`）— マネージャーには自分の事務所のグループ、
   管理者にはすべての事務所のもの。無効なグループも含まれる（`is_active`）
 - エラー: トークンなしなら `401`、ファンなら `403`
 - UI: マネージャー — グループのテーブル
 
-### `PUT /groups/update/{id}` 🔒 manager+ (company-scoped)
+### `PUT /groups/update/{id}` 🔒 `talent.manage` (company-scoped)
 - リクエスト（`GroupUpdate`）: `name`、`debut_date`、`description` — `is_active` はここでは **設定できない**。下の
   削除／有効化のエンドポイントを使う
 - UI: マネージャー — グループの編集
 
-### `DELETE /groups/delete/{id}` 🔒 manager+ (company-scoped)
+### `DELETE /groups/delete/{id}` 🔒 `talent.manage` (company-scoped)
 論理削除 — `is_active = false` にし、行は削除しない（database-design_JP.md §3.3）。
 - レスポンス: `{"msg": "Group deleted successfully"}`
 
-### `PATCH /groups/activate/{id}` 🔒 manager+ (company-scoped)
+### `PATCH /groups/activate/{id}` 🔒 `talent.manage` (company-scoped)
 上の削除を元に戻す — `is_active = true` にする。
 - レスポンス（`GroupRead`）: 再有効化されたグループ全体
 - UI: マネージャー — 設定ページ、無効化されたグループの「再有効化」
 
-### `POST /idols/add` 🔒 manager+ — **multipart/form-data**, not JSON
+### `POST /idols/add` 🔒 `talent.manage` — **multipart/form-data**, not JSON
 （JSON ではなく **multipart/form-data**）
 - リクエスト（フォームのフィールド）: `name`（str、必須）、`company_id`（uuid、必須）、`group_id`（uuid、任意）、
   `date_of_birth`（date、任意）、`hometown`（str、任意）、`color_id`（uuid、任意）、`short_intro`（str、任意、500 文字
@@ -444,21 +654,21 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - エラー: アイドルが存在しなければ `404`
 - UI: アイドルのプロフィールページ
 
-### `GET /idols/manager-idols-page` 🔒 manager+ (company-scoped)
+### `GET /idols/manager-idols-page` 🔒 `console.read` (company-scoped)
 - レスポンス（`ManagerIdolsPageRead`）: `idols`（`List[IdolRead]`、無効なものも含む）、`groups`（`id`、`name` —
   それらのアイドルが所属するグループで、テーブルの「グループ」列用）。マネージャーには自分の事務所のもの、管理者には
   すべての事務所のもの
 - エラー: トークンなしなら `401`、ファンなら `403`
 - UI: マネージャー — アイドルのテーブル
 
-### `GET /idols/manager-idol-form-page` 🔒 manager+ (company-scoped)
+### `GET /idols/manager-idol-form-page` 🔒 `console.read` (company-scoped)
 - レスポンス（`ManagerIdolFormPageRead`）: `idols`、`groups`（`id`、`name`、`company_id`、`is_active` — グループの
   選択肢用）、`colors`（`List[IdolColorRead]`、すべての事務所で共有）。`idols`/`groups` はマネージャーの自分の事務所の
   もの。管理者はすべての事務所のものを受け取り、フォームで選んだ事務所でグループの選択肢をフィルタする
 - エラー: トークンなしなら `401`、ファンなら `403`
 - UI: マネージャー — アイドルの作成／編集フォーム
 
-### `PUT /idols/update/{id}` 🔒 manager+ (company-scoped) — **JSON**, not multipart
+### `PUT /idols/update/{id}` 🔒 `talent.manage` (company-scoped) — **JSON**, not multipart
 （multipart ではなく **JSON**）
 画像以外のすべてのフィールドを更新する — 画像には下の専用の画像エンドポイントを使う。
 - リクエスト（`IdolUpdate`）: `IdolCreate` と同じフィールドから `company_id` を除いたもの（所有者は変更できない）—
@@ -468,16 +678,16 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
   される（database-design_JP.md §3.3）
 - UI: マネージャー — アイドルの編集（テキストのフィールド）
 
-### `DELETE /idols/delete/{id}` 🔒 manager+ (company-scoped)
+### `DELETE /idols/delete/{id}` 🔒 `talent.manage` (company-scoped)
 論理削除 — `is_active = false` にし、行は削除しない（database-design_JP.md §3.4）。
 - レスポンス: `{"msg": "Idol deleted successfully"}`
 
-### `PATCH /idols/activate/{id}` 🔒 manager+ (company-scoped)
+### `PATCH /idols/activate/{id}` 🔒 `talent.manage` (company-scoped)
 上の削除を元に戻す — `is_active = true` にする。
 - レスポンス（`IdolRead`）: 再有効化されたアイドル全体
 - UI: マネージャー — 設定ページ、無効化されたアイドルの「再有効化」
 
-### `POST /idols/{id}/image` 🔒 manager+ (company-scoped)
+### `POST /idols/{id}/image` 🔒 `talent.manage` (company-scoped)
 他のフィールドには触れずに、アイドルの写真だけを置き換える。
 - リクエスト: `multipart/form-data`、`image`（ファイル、必須）
 - レスポンス（`IdolRead`）: 更新されたアイドル全体
@@ -487,7 +697,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 
 ## 4. イベントとチケット
 
-### `POST /venues/add` 🔒 admin
+### `POST /venues/add` 🔒 `platform.catalog`
 - リクエスト（`VenueCreate`）: `name`、`address`、`city`、`country`（すべて str、必須）、`total_capacity`（int、>0）、
   `contact_info`（str、任意）
 - レスポンス（`VenueRead`）: `id`、`size`（導出されたラベル）、`created_at` が加わる
@@ -501,13 +711,13 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - レスポンス: `VenueRead`
 - UI: 会場の詳細（独立したページになることはまれ — 通常は公演ページ内に表示）
 
-### `PUT /venues/update/{id}` 🔒 admin
+### `PUT /venues/update/{id}` 🔒 `platform.catalog`
 - リクエスト（`VenueUpdate`）: 作成と同じフィールド
 
-### `DELETE /venues/delete/{id}` 🔒 admin
+### `DELETE /venues/delete/{id}` 🔒 `platform.catalog`
 - レスポンス: `{"msg": "Venue deleted successfully"}`
 
-### `POST /concerts/add` 🔒 manager+
+### `POST /concerts/add` 🔒 `event.manage`
 - リクエスト（`ConcertCreate`）: `venue_id`（uuid）、`title`（str）、`description`（str、任意）、`capacity`（int、>0）、
   `event_datetime`（datetime）、`doors_open_at`（datetime、任意）、`company_id`（uuid）
 - レスポンス（`ConcertRead`）: `id`、`status`、`created_at`、`updated_at` が加わる
@@ -539,20 +749,20 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - UI: 公演の詳細ページ — キャンペーンのリストからティアごとに「抽選に応募」か「今すぐ購入」かを選び、閲覧者ごとの
   フィールドを使ってファンが取れない操作を隠す
 
-### `GET /concerts/manager-events-page` 🔒 manager+ (company-scoped)
+### `GET /concerts/manager-events-page` 🔒 `console.read` (company-scoped)
 - レスポンス（`ManagerEventsPageRead`）: `concerts`（`List[ConcertRead]` — マネージャーには自分の事務所のもの、
   管理者にはすべての事務所のもの）、`venues`（`List[VenueRead]`、すべての会場 — 会場は共有）
 - エラー: トークンなしなら `401`、ファンなら `403`
 - UI: マネージャー — 公演のテーブルと作成フォーム
 
-### `PUT /concerts/update/{id}` 🔒 manager+ (company-scoped)
+### `PUT /concerts/update/{id}` 🔒 `event.manage` (company-scoped)
 - リクエスト（`ConcertUpdate`）: 作成と同じ、加えて `status`（str、任意）
 - UI: マネージャー — 公演の編集
 
-### `DELETE /concerts/delete/{id}` 🔒 manager+ (company-scoped)
+### `DELETE /concerts/delete/{id}` 🔒 `event.manage` (company-scoped)
 - レスポンス: `{"msg": "Concert deleted successfully"}`
 
-### `POST /concerts/performers/assign` 🔒 manager+
+### `POST /concerts/performers/assign` 🔒 `event.manage`
 アイドルまたはグループを公演の出演者として紐づける。
 - リクエスト（`ConcertPerformerAssign`）: `concert_id`（uuid）、`idol_id`（uuid、任意）、`group_id`（uuid、任意）—
   実際には `idol_id`/`group_id` のちょうど一方
@@ -568,11 +778,11 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - レスポンス: `List[ConcertPerformerRead]`
 - エラー: 出演者のいる公演がなければ `404`
 
-### `DELETE /concerts/performers/{id}` 🔒 manager+
+### `DELETE /concerts/performers/{id}` 🔒 `event.manage`
 - レスポンス: `{"msg": "Performer unassigned from concert successfully"}`
 - UI: マネージャー — ラインナップの項目の削除
 
-### `PUT /concerts/lottery-draw/{id}` 🔒 manager+ (company-scoped)
+### `PUT /concerts/lottery-draw/{id}` 🔒 `lottery.draw` (company-scoped)
 1 つの公演のすべてのティアについて抽選を実行する。リクエストはそれを予約するだけ: 抽選は Celery ワーカーで実行
 され、公演の事務所のマネージャーは今 `lottery_draw_triggered` を、終わったときに `lottery_draw_completed` または
 `lottery_draw_failed` を受け取る（§7）。ファンは `lottery_result` 通知を受け取り、当選者は
@@ -583,7 +793,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - エラー: マネージャーの事務所の外なら `403`、未知の公演なら `404`
 - UI: マネージャー — 公演の編集ページの「抽選を実行」ボタン。受付が終わるまで無効にしておく
 
-### `POST /ticket_types/add` 🔒 manager+
+### `POST /ticket_types/add` 🔒 `event.manage`
 公演の券種のティア（例:「VIP」、「一般」）— `sale_method` によって、抽選で販売するか、（実装されれば —
 `project_status_JP.md` §5 を参照）直接購入で販売するかが決まる。
 - リクエスト（`TicketTypeCreate`）: `tier`（str）、`price`（float、≥0）、`total_quantity`（int、≥0）、`sale_method`（str、
@@ -599,14 +809,14 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - レスポンス: `TicketTypeRead`
 - UI: 券種のティアの詳細／抽選応募の確認ステップ
 
-### `PUT /ticket_types/update/{id}` 🔒 manager+
+### `PUT /ticket_types/update/{id}` 🔒 `event.manage`
 - リクエスト（`TicketTypeUpdate`）: `price`（任意）、`total_quantity`（任意）— 作成後に編集できるのはこの 2 つだけ
 - UI: マネージャー — 券種のティアの編集
 
-### `DELETE /ticket_types/delete/{id}` 🔒 manager+
+### `DELETE /ticket_types/delete/{id}` 🔒 `event.manage`
 - レスポンス: `{"msg": "Ticket type deleted successfully"}`
 
-### `POST /lottery_campaigns/add` 🔒 manager+
+### `POST /lottery_campaigns/add` 🔒 `event.manage`
 - リクエスト（`LotteryCampaignCreate`）: `entry_start_at`、`entry_end_at`（どちらも datetime）、`payment_deadline_hours`
   （int、デフォルト 48）、`ticket_type_id`（uuid）。`max_entries_per_user` は受け付けない（送られても無視される）—
   今のところサーバー側で 1 に固定されている。
@@ -623,13 +833,13 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - レスポンス: `LotteryCampaignRead`
 - UI: 抽選の応募ページ
 
-### `PUT /lottery_campaigns/update/{id}` 🔒 manager+
+### `PUT /lottery_campaigns/update/{id}` 🔒 `event.manage`
 - リクエスト（`LotteryCampaignUpdate`）: 作成と同じ、加えて `status`（任意）
 
-### `DELETE /lottery_campaigns/delete/{id}` 🔒 manager+
+### `DELETE /lottery_campaigns/delete/{id}` 🔒 `event.manage`
 - レスポンス: `{"msg": "Lottery campaign deleted successfully"}`
 
-### `POST /direct_sale_campaigns/add` 🔒 manager+ (company-scoped)
+### `POST /direct_sale_campaigns/add` 🔒 `event.manage` (company-scoped)
 `sale_method="direct"` の券種の販売期間（`database-design_JP.md` §3.21）。一般販売のティアは、そのキャンペーンの
 いずれかが `open` で、現在時刻が期間内にある間だけ購入できる。
 - リクエスト（`DirectSaleCampaignCreate`）: `ticket_type_id`（uuid、一般販売のティアでなければならない）、
@@ -647,13 +857,13 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 フロントエンドでは未使用。
 - レスポンス: `DirectSaleCampaignRead`
 
-### `PUT /direct_sale_campaigns/update/{id}` 🔒 manager+ (company-scoped)
+### `PUT /direct_sale_campaigns/update/{id}` 🔒 `event.manage` (company-scoped)
 フロントエンドでは未使用。
 - リクエスト（`DirectSaleCampaignUpdate`）: `sale_start_at`、`sale_end_at`（どちらも必須）、`status`（任意 —
   `cancelled` で販売を早めに止める）
 - レスポンス: `DirectSaleCampaignRead`
 
-### `DELETE /direct_sale_campaigns/delete/{id}` 🔒 manager+ (company-scoped)
+### `DELETE /direct_sale_campaigns/delete/{id}` 🔒 `event.manage` (company-scoped)
 フロントエンドでは未使用。
 - レスポンス: `{"msg": "Direct sale campaign deleted successfully"}`
 
@@ -679,11 +889,11 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - レスポンス: `List[LotteryEntryRead]`
 - UI:「抽選の応募履歴」ページ — `status`（pending/won/lost）と `drawn_at` を表示する
 
-### `GET /lottery_entries/campaign/{campaign_id}` 🔒 manager+
+### `GET /lottery_entries/campaign/{campaign_id}` 🔒 `buyer.read`
 - レスポンス: `List[LotteryEntryRead]`
 - UI: マネージャー — キャンペーンの応募者を確認する（抽選前、または抽選後の監査）
 
-### `GET /lottery_entries/concert/{concert_id}/results` 🔒 manager+
+### `GET /lottery_entries/concert/{concert_id}/results` 🔒 `buyer.read`
 公演全体の抽選結果を一度に（すべての券種のティアのキャンペーンをまとめて。抽選自体の公演単位の粒度と一致する —
 `PUT /concerts/lottery-draw/{id}` を参照）。上の `/campaign/{campaign_id}` のような生の応募の行ではない: 決着した
 （`won`/`lost`）応募だけで、それぞれにすでに当選者のメールアドレスと、当選者についてはチケットの支払い状況がまとめ
@@ -739,7 +949,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
   される）なら `400`。冪等性キーが再利用されていれば `409`
 - UI:「マイチケット」／抽選結果のページ — 期限前の「今すぐ支払う」
 
-### `POST /tickets/add` 🔒 admin
+### `POST /tickets/add` 🔒 `platform.tickets`
 手動発行 — サポート／テスト用のツール。通常のチケットは抽選（`PUT /concerts/lottery-draw/{id}`）または一般販売の
 購入（`POST /tickets/checkout`）から生まれる。受取人は、その公演の有効なチケットを持っていないファンでなければ
 ならない。
@@ -754,28 +964,29 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - UI:「マイチケット」ページ
 
 ### `GET /tickets/{id}` 🔒 fan
+チケットの持ち主か管理者だけ。それ以外は、マネージャーも含めて `403`。
 - レスポンス: `TicketRead`
 - UI: チケットの詳細（例: `issued_code` を QR／バーコードのペイロードとして表示する）
 
-### `GET /tickets/concert/{concert_id}/sales` 🔒 manager+ (company-scoped)
+### `GET /tickets/concert/{concert_id}/sales` 🔒 `console.read` (company-scoped)
 フロントエンドでは未使用。
 - リクエスト: クエリパラメータ `page`（デフォルト 1）、`limit`（デフォルト 10、最大 50）
 - レスポンス（`TicketSalesPageRead`）: `ticket_id`、`tier`、`status`、`price`、`source`（`lottery` | `direct`）、
   `created_at` のページ分けされた `data`
 - エラー: マネージャーの事務所の外なら `403`、未知の公演なら `404`
 
-### `PUT /tickets/update/{id}` 🔒 admin
+### `PUT /tickets/update/{id}` 🔒 `platform.tickets`
 - リクエスト（`TicketUpdate`）: `status`、`issued_code`、`payment_id`、`payment_deadline_at`（すべて任意）
 - UI: 管理者 — チケットのレコードの編集
 
-### `DELETE /tickets/delete/{id}` 🔒 admin
+### `DELETE /tickets/delete/{id}` 🔒 `platform.tickets`
 - レスポンス: `{"msg": "Ticket deleted successfully"}`
 
 ---
 
 ## 5. マーケットプレイス — 商品、カテゴリ、アルバム／グッズの詳細、ジャンル
 
-### `POST /categories/add` 🔒 admin
+### `POST /categories/add` 🔒 `platform.catalog`
 - リクエスト（`CategoryBase`）: `name`（str、1〜100 文字）
 - レスポンス: `{"msg": "Category added successfully"}` — 作成されたカテゴリでは **ない**。`id` を得るには
   `/categories/all` を再取得する
@@ -785,12 +996,12 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - レスポンス: `List[CategoryRead]`（`id`、`name`、`is_resale_capped`）
 - UI: グッズのカタログページのカテゴリのフィルタ／ナビゲーション。商品フォームのカテゴリの選択肢
 
-### `PUT /categories/update` 🔒 admin
+### `PUT /categories/update` 🔒 `platform.catalog`
 注: ここでは `id` はパスのセグメントではなくクエリパラメータ。
 - リクエスト: クエリパラメータ `id`（uuid）+ ボディ（`CategoryUpdate`）: `name`、`is_resale_capped`（任意）
 - レスポンス: `{"msg": "Category updated successfully"}`
 
-### `DELETE /categories/delete/{id}` 🔒 admin
+### `DELETE /categories/delete/{id}` 🔒 `platform.catalog`
 - レスポンス: `{"msg": "Category deleted successfully"}`
 - エラー: 無効化されたものを含め、カテゴリに商品がある間は `400` `category_in_use`
 
@@ -813,15 +1024,15 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - エラー: 商品が存在しない、または無効化されていれば `404`。無効化された商品は `recommendations` にも含まれない
 - UI: 商品の詳細ページ
 
-### `GET /products/manager-products-page` 🔒 manager+ (company-scoped)
+### `GET /products/manager-products-page` 🔒 `console.read` (company-scoped)
 - リクエスト: クエリパラメータ `company_id`（uuid、任意、**管理者のみ** — マネージャーは常に自分の事務所のものを
   受け取り、パラメータは無視される。管理者が省略するとすべての商品を受け取る）
-- レスポンス（`ManagerProductsPageRead`）: `products`（`List[ProductRead]`）— その事務所の商品と、所有者のない商品
-  （アルバム／グッズの詳細なし）。無効化された商品も含まれ、各行に `is_active`（bool）がある
+- レスポンス（`ManagerProductsPageRead`）: `products`（`List[ProductRead]`）— その事務所の商品。管理者は所有者のない
+  商品（アルバム／グッズの詳細なし）も受け取る。無効化された商品も含まれ、各行に `is_active`（bool）がある
 - エラー: トークンなしなら `401`、ファンなら `403`
 - UI: マネージャー — 商品のテーブル
 
-### `GET /products/manager-product-form-page` 🔒 manager+ (company-scoped)
+### `GET /products/manager-product-form-page` 🔒 `console.read` (company-scoped)
 - リクエスト: クエリパラメータ `company_id`（uuid、任意、**管理者のみ** — 上と同じ）
 - レスポンス（`ManagerProductFormPageRead`）: `products`（上と同じスコープ、`is_active` を含む）、`categories`、`idols`、`groups`、`colors` —
   作成／編集フォームの選択肢に必要なものすべて。マネージャーの場合、`idols` と `groups` は自分の事務所のもの。
@@ -829,7 +1040,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - エラー: トークンなしなら `401`、ファンなら `403`
 - UI: マネージャー — 商品の作成／編集フォーム
 
-### `GET /products/{id}/sales` 🔒 manager+ (company-scoped)
+### `GET /products/{id}/sales` 🔒 `console.read` (company-scoped)
 - リクエスト: クエリパラメータ `page`（デフォルト 1）、`limit`（デフォルト 10、最大 50）
 - レスポンス（`ProductSalesPageRead`）: `order_id`、`order_status`、`order_created_at`、`quantity`、`price`、
   `line_total` のページ分けされた `data`
@@ -853,8 +1064,10 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - レスポンス: `/pagination` と同じ形
 - UI: フィルタ／検索を適用したグッズのカタログ
 
-### `POST /products/add_product` 🔒 manager+ — **multipart/form-data**, not JSON
+### `POST /products/add_product` 🔒 `platform.catalog` — **multipart/form-data**, not JSON
 （JSON ではなく **multipart/form-data**）
+作られる商品にはアルバム／グッズの詳細がないので、所有者なしでプラットフォームのものになる。マネージャーは自分の
+事務所の商品を `POST /products/add_with_detail` で作る。
 - リクエスト（フォームのフィールド）: `name`（str）、`price`（float）、`description`（str）、`quantity`（int）、
   `category_id`（uuid）、`image`（ファイル、任意、アイドルの画像と同じ制約）
 - レスポンス: `{"msg": "Product added successfully"}` — 新しい商品の `id` を得るには再取得する
@@ -862,7 +1075,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
   項目 10 を参照）— 素の商品は、アルバム／グッズの詳細が紐づけられる（下記）まで、アイドル／グループとの結びつきを
   持たない
 
-### `POST /products/add_with_detail` 🔒 manager+ (company-scoped) — **multipart/form-data**
+### `POST /products/add_with_detail` 🔒 `product.manage` (company-scoped) — **multipart/form-data**
 商品とそのアルバムまたはグッズの詳細の行を 1 つのトランザクションで作成するので、商品が所有者なしのまま残ることは
 ない。マネージャーの商品フォームが使うのはこれ。
 - リクエスト（フォームのフィールド）: `add_product` のフィールド（`name`、`price`、`description`、`quantity`、
@@ -873,7 +1086,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - エラー: 不正なフィールドの組み合わせなら `422`、拒否された画像なら `400`、マネージャーの事務所の外のアイドル／
   グループなら `403`
 
-### `PUT /products/update/{id}` 🔒 manager+ — **company-scoped once the product has album/merch details attached**
+### `PUT /products/update/{id}` 🔒 `product.manage` — **company-scoped once the product has album/merch details attached**
 （**アルバム／グッズの詳細が紐づけられた後は事務所スコープあり**）
 - リクエスト（`ProductCreate`）: `name`、`price`、`description`、`quantity`、`image_url`、`category_id`
 - レスポンス: `{"msg": "Product Updated successfully"}` — `category_id` が既存のカテゴリを参照していなければ `400`
@@ -881,33 +1094,34 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - UI: マネージャー — 商品の編集。商品が（アルバム／グッズの詳細を通じて）マネージャーとは別の事務所に紐づいていれば
   `403`
 
-### `POST /products/{id}/image` 🔒 manager+ (same company-scoping as update)
+### `POST /products/{id}/image` 🔒 `product.manage` (same company-scoping as update)
 （更新と同じ事務所スコープ）
 商品の画像だけを置き換える。
 - リクエスト: `multipart/form-data`、`image`（ファイル、必須）
 - レスポンス: `{"msg": "Product image updated successfully"}`
 - UI: マネージャー — 商品の編集、「写真を変更」
 
-### `DELETE /products/delete/{id}` 🔒 manager+ (same company-scoping as update)
+### `DELETE /products/delete/{id}` 🔒 `product.manage` (same company-scoping as update)
 （更新と同じ事務所スコープ）
 論理削除 — `is_active = false` を設定する。行と、それを参照するすべての注文の明細は残る。商品はストアとすべての
 カートから消え、購入できなくなる。
 - レスポンス: `{"msg": "Product Deleted successfully"}`
 - UI: マネージャー — 商品のテーブルの「削除」（表示は「無効化」のほうが正確）
 
-### `PATCH /products/activate/{id}` 🔒 manager+ (same company-scoping as update)
+### `PATCH /products/activate/{id}` 🔒 `product.manage` (same company-scoping as update)
 （更新と同じ事務所スコープ）
 上の削除を取り消す — `is_active = true` を設定する。削除で空になったカートは元に戻らない。
 - レスポンス: `{"msg": "Product activated successfully"}`
 - エラー: `404`（その商品がない）、`403`（他の事務所の商品）
 - UI: マネージャー — 商品のテーブルで、無効化された商品の「再有効化」
 
-### `POST /products/bulk_products` 🔒 manager+
+### `POST /products/bulk_products` 🔒 `platform.catalog`
+作られる商品にはアルバム／グッズの詳細がないので、所有者なしでプラットフォームのものになる。
 - リクエスト: `List[ProductCreate]`（JSON の配列。各項目に `category_id` が必要 — 一括では画像をサポートしない）
 - レスポンス: `{"msg": "<n> bulk products added successfully"}`
 - UI: マネージャー — CSV／一括インポートのツール（作るなら）
 
-### `POST /album_details/add` 🔒 manager+
+### `POST /album_details/add` 🔒 `product.manage`
 既存の商品にアルバム固有のデータを紐づけるもので、これがその商品の事務所の所有関係を確立する。
 - リクエスト（`AlbumDetailCreate`）: `product_id`（uuid、すでに存在していなければならない）、`idol_id`（uuid、任意）、
   `group_id`（uuid、任意 — 2 つのうちちょうど一方が必須）、`release_date`（date、任意）、`track_count`（int、任意、
@@ -917,6 +1131,8 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - レスポンス（`AlbumDetailRead`）: `product_id`、`idol_id`、`group_id`、加えて基本のフィールド
 - 参照している `idol_id`/`group_id` が無効化されている（`is_active=false`）なら `400` — 無効なアーティストに新しい
   リリースを紐づけることはできない（database-design_JP.md §3.3/§3.4）
+- マネージャーなら `403`: 詳細の行のない商品は所有者なしなので、アイドルやグループに紐付けられるのは管理者だけ
+  （マネージャーは `POST /products/add_with_detail` で、所有者のある商品を 1 回で作る）
 - UI: マネージャー — 商品フォームの「これはアルバム」のトグルで、これらのフィールドを表示する
 
 ### `GET /album_details/all` 🔓
@@ -927,14 +1143,14 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - レスポンス: `AlbumDetailRead`
 - UI: 商品の詳細ページ（アルバム版）
 
-### `PUT /album_details/update/{product_id}` 🔒 manager+ (company-scoped)
+### `PUT /album_details/update/{product_id}` 🔒 `product.manage` (company-scoped)
 - リクエスト（`AlbumDetailUpdate`）: `release_date`、`track_count`、`format`（`idol_id`/`group_id` は作成後に変更
   できない）
 
-### `DELETE /album_details/delete/{product_id}` 🔒 manager+ (company-scoped)
+### `DELETE /album_details/delete/{product_id}` 🔒 `product.manage` (company-scoped)
 - レスポンス: `{"msg": "Album details deleted successfully"}`
 
-### `POST /genres/add` 🔒 manager+
+### `POST /genres/add` 🔒 `lookup.manage`
 - リクエスト（`GenreCreate`）: `name`（str、1〜100 文字）
 - レスポンス（`GenreRead`）: `id` が加わる
 - UI: マネージャー — ジャンルのカタログ（共有、事務所ごとではない）
@@ -943,10 +1159,10 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - レスポンス: `List[GenreRead]`
 - UI: アルバムの編集フォームのジャンルの選択肢
 
-### `DELETE /genres/delete/{id}` 🔒 admin
+### `DELETE /genres/delete/{id}` 🔒 `platform.catalog`
 - レスポンス: `{"msg": "Genre deleted successfully"}`
 
-### `POST /genres/album_genres/assign` 🔒 manager+
+### `POST /genres/album_genres/assign` 🔒 `product.manage`
 - リクエスト（`AlbumGenreAssign`）: `product_id`（uuid）、`genre_id`（uuid）
 - レスポンス（`AlbumGenreRead`）: `product_id`、`genre_id`
 - UI: アルバムの編集ページ —「ジャンル」の複数選択
@@ -960,11 +1176,11 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - レスポンス: `List[AlbumGenreRead]`（`product_id`、`genre_id`）
 - エラー: ジャンルを持つアルバムがなければ `404`
 
-### `DELETE /genres/album_genres/{product_id}/{genre_id}` 🔒 manager+
+### `DELETE /genres/album_genres/{product_id}/{genre_id}` 🔒 `product.manage`
 - レスポンス: `{"msg": "Genre unassigned from album successfully"}`
 - UI: アルバムの編集ページ — ジャンルのタグの削除
 
-### `POST /merch_details/add` 🔒 manager+
+### `POST /merch_details/add` 🔒 `product.manage`
 アルバムの詳細と同じパターンで、1 人のアイドルまたは 1 つのグループに紐づく公式グッズのためのもの — ペンライト、
 ツアーパーカー、1 つの明確な看板のもとで販売されるものなら何でも。（元は `/lightstick_details/*` でペンライトだけに
 スコープされていた。`Lightstick` カテゴリが `Merch` に統合されたときに一般化した — `database-design_JP.md`
@@ -974,6 +1190,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - レスポンス（`MerchDetailRead`）: `created_at` が加わる
 - 参照している `idol_id`/`group_id` が無効化されている（`is_active=false`）なら `400` — `POST /album_details/add` と
   同じルール
+- マネージャーなら `POST /album_details/add` と同じく `403`: 所有者のない商品を紐付けられるのは管理者だけ
 - UI: マネージャー — 商品フォームで所有者を紐づける（これがペンライトだけでなくあらゆるブランドのグッズをカバーする
   ようになった今、ペンライト固有のトグルはもう意味をなさない）
 
@@ -984,10 +1201,10 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - レスポンス: `MerchDetailRead`
 - UI: 商品の詳細ページ（グッズ版）
 
-### `PUT /merch_details/update/{product_id}` 🔒 manager+ (company-scoped)
+### `PUT /merch_details/update/{product_id}` 🔒 `product.manage` (company-scoped)
 - リクエスト（`MerchDetailUpdate`）: `edition`、`color_id`
 
-### `DELETE /merch_details/delete/{product_id}` 🔒 manager+ (company-scoped)
+### `DELETE /merch_details/delete/{product_id}` 🔒 `product.manage` (company-scoped)
 - レスポンス: `{"msg": "Merch details deleted successfully"}`
 
 ---
@@ -1067,7 +1284,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
   `updated_at`（`status` が最後に変わった時刻）
 - UI: 注文の詳細ページ — 配送の追跡
 
-### `PATCH /order/update_shipping_status/{order_id}` 🔒 admin
+### `PATCH /order/update_shipping_status/{order_id}` 🔒 `platform.orders`
 自由な上書き — 後戻りを含め、任意のステータスを設定できる。日常の発送処理の経路ではなく、手動の修正ツールである。
 そちらは下の `PATCH /order/{order_id}/ship` を参照。
 - リクエスト（`ShippingStatus` enum）: `"pending" | "processing" | "shipped" | "delivered" | "cancelled"`
@@ -1077,9 +1294,9 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
   `400`（`order_not_paid`）
 - UI: 管理者 — 発送処理／配送のダッシュボード、手動の上書き
 
-### `PATCH /order/{order_id}/ship` 🔒 manager+ (company-scoped)
+### `PATCH /order/{order_id}/ship` 🔒 `order.fulfil` (company-scoped)
 日常の「発送済みにする」操作 — ボタン 1 つで、ステータスの選択肢はない。`pending`/`processing` → `shipped` にだけ
-進め、対象は支払い済み（`confirmed`）の注文だけ。マネージャーは、自分の事務所の商品を少なくとも 1 つ含む注文しか発送できない（管理者はスコープされない）。
+進め、対象は支払い済み（`confirmed`）の注文だけ。マネージャーは、自分の事務所の商品を少なくとも 1 つ含む注文しか発送できない（所有者のない商品はどの事務所のものとも数えない。管理者はスコープされない）。
 ステータスの切り替えと同じコミットで、購入者に `order_shipped` のアプリ内通知を書き込む。
 - レスポンス（`Order`）: 更新された注文全体で、`POST /order/checkout` のレスポンスと同じ形 —
   `shippingstatus.status` は `"shipped"` になり、`updated_at` も新しくなる
@@ -1089,11 +1306,11 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - UI: マネージャーの注文ページ — 注文の行ごと、または注文の詳細ページの「発送」ボタン。注文の `status` が
   `"confirmed"` のときだけ表示する
 
-### `GET /order/manager-orders-page` 🔒 manager+ (company-scoped)
+### `GET /order/manager-orders-page` 🔒 `buyer.read` (company-scoped)
 - リクエスト: クエリパラメータ `page`（デフォルト 1）、`limit`（デフォルト 10、最大 50）、`company_id`（uuid、
   管理者のみ — マネージャーは常に自分の事務所のものを受け取る）
 - レスポンス（`ManagerOrdersPageRead`）: `id`、`buyer_name`、`buyer_email`、`status`、`created_at`、`items`（この事務所の
-  明細と、所有者のない商品のみ）、`company_total`、`shippingstatus` のページ分けされた `data`
+  明細のみ。管理者は所有者のない商品の明細も受け取る）、`company_total`、`shippingstatus` のページ分けされた `data`
 - UI: マネージャー — 発送待ちの注文
 
 ### `GET /payment/status/order/{order_id}` 🔒 fan
@@ -1237,3 +1454,15 @@ WebSocket／SSE のレイヤーは存在しない — これはショートポ�
   `answerable: false` と同じように扱うこと。
 - 数秒かかることがある。読み込み中の状態を表示し、ユーザーがそのまま送信に進めるようにすること。
 - UI: お問い合わせページで、質問の入力と送信ボタンの間。回答が AI によって生成されたものであることを表示すること。
+
+## 9. 分析（マネージャー／管理者）
+
+### `GET /analytics/concerts/{concert_id}` 🔒 `console.read` (company-scoped)
+1 つの公演の売上と抽選のファネルを、分析のファクトから読む。数字は実際の購入から最大で ETL の 1 間隔（デフォルト 60 秒）
+遅れる。
+- レスポンス（`ConcertAnalyticsRead`）: `concert_id`、`tickets_sold`、`revenue`（円、税込み）、`by_day`
+  （`[{day, sale_method, tickets_sold, revenue}]`、日付は日本時間）、`lottery`
+  （`{entries, wins, losses, paid_wins, win_rate, payment_rate}`。率は割るものができるまで `null`）
+- エラー: `403`（ファンは `forbidden`、他の事務所のマネージャーは `other_company`）、`404`（未知の公演）、
+  `429`（毎分 30）
+- UI: コンソールのイベントの分析ページ（`/console/events/:id/analytics`）
