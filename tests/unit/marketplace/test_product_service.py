@@ -400,7 +400,8 @@ class TestProductSalesPage:
         sale_item = MagicMock()
         sale_item.order_id = uuid.uuid4()
         sale_item.quantity = 2
-        sale_item.price = 50.0
+        sale_item.price = 55
+        sale_item.line_total = 110
         sale_item.order.status = "confirmed"
         sale_item.order.created_at = MagicMock()
 
@@ -412,4 +413,4 @@ class TestProductSalesPage:
 
         assert result.count == 25  # bugs.md #23: the total across pages, not this page's length
         assert len(result.data) == 1
-        assert result.data[0].line_total == 100.0
+        assert result.data[0].line_total == 110

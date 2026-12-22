@@ -8,11 +8,12 @@ from app.schema.marketplace.artist import ArtistRef
 from app.schema.marketplace.category import CategoryRead
 from app.schema.marketplace.genre import GenreRead
 from app.schema.marketplace.order import OrderStatus
+from app.utils.tax import MAX_PRICE_YEN
 
 
 class ProductBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
-    price: float = Field(..., gt=0)
+    price: int = Field(..., gt=0, le=MAX_PRICE_YEN)  # yen, tax-exclusive
     description: str = Field(..., min_length=1, max_length=1000)
     quantity: int = Field(..., ge=0)
     image_url: str | None = None
@@ -46,7 +47,7 @@ class ProductsPageRead(BaseModel):
 # fields below apply.
 class ProductWithDetailCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
-    price: float = Field(..., gt=0)
+    price: int = Field(..., gt=0, le=MAX_PRICE_YEN)  # yen, tax-exclusive
     description: str = Field(..., min_length=1, max_length=1000)
     quantity: int = Field(..., ge=0)
     category_id: uuid.UUID
@@ -83,7 +84,7 @@ class AlbumMini(BaseModel):
 class ProductCard(BaseModel):
     id: uuid.UUID
     name: str
-    price: float
+    price: int
     description: str
     quantity: int
     image_url: str | None = None
@@ -129,8 +130,8 @@ class ProductSaleRead(BaseModel):
     order_status: OrderStatus
     order_created_at: datetime
     quantity: int
-    price: float
-    line_total: float
+    price: int
+    line_total: int
 
 class ProductSalesPageRead(BaseModel):
     page: int

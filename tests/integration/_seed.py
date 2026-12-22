@@ -110,7 +110,8 @@ class Seed:
         self.db.add(order)
         self.db.flush()
         for product, qty in items:
-            self.db.add(OrderItem(order_id=order.id, product_id=product.id, quantity=qty, price=product.price))
+            self.db.add(OrderItem(order_id=order.id, product_id=product.id, quantity=qty, price=product.price,
+                                  line_total=product.price * qty))
         if shipping_status is not None:
             self.db.add(ShippingStatus(order_id=order.id, status=shipping_status))
         self.db.commit()

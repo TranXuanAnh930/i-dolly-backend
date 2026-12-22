@@ -16,7 +16,8 @@ class OrderItem(BaseModel):
     order_id : uuid.UUID
     product_id : uuid.UUID
     quantity : int
-    price : float
+    price : int  # unit price, tax included
+    line_total : int  # what was charged for the line, tax included
     # From the product row, whether or not it is still on sale.
     product_name : str
 
@@ -26,7 +27,7 @@ class Order(BaseModel):
     id : uuid.UUID
     user_id : uuid.UUID
     shipping_address_id :uuid.UUID
-    total_price : float
+    total_price : int
     status : OrderStatus
     created_at : datetime
     items : list[OrderItem]
@@ -42,7 +43,7 @@ class ManagerOrderItemRead(BaseModel):
     product_id: uuid.UUID
     product_name: str
     quantity: int
-    price: float
+    price: int
 
 class ManagerOrderRead(BaseModel):
     id: uuid.UUID
@@ -51,7 +52,7 @@ class ManagerOrderRead(BaseModel):
     status: OrderStatus
     created_at: datetime
     items: list[ManagerOrderItemRead]
-    company_total: float
+    company_total: int
     # None if the order has no ShippingStatus row.
     shippingstatus: ShippingStatusResponse | None
 

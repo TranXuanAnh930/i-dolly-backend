@@ -105,7 +105,7 @@ class OrderService:
             if product.quantity < item.quantity:
                 raise InsufficientStockError("Insufficient Stock")
 
-        order = Order(user_id=user_id, shipping_address_id=payment_data.shipping_address_id, total_price=float(total_amount))
+        order = Order(user_id=user_id, shipping_address_id=payment_data.shipping_address_id, total_price=total_amount)
         db.add(order)
         flush_or_raise(db)
         # PaymentService.create_payment creates the ShippingStatus row.
@@ -116,7 +116,9 @@ class OrderService:
                 order_id=order.id,
                 product_id=item.product_id,
                 quantity=item.quantity,
-                price=with_tax(item.price)
+                price=with_tax(item.price),
+                # Taxed per line, like total_amount, so the lines add up to what is charged.
+                line_total=with_tax(item.total_price),
             )
             db.add(order_item)
         flush_or_raise(db)
@@ -359,7 +361,7 @@ class OrderService:
                     )
                     for item in items
                 ],
-                company_total=sum(item.price * item.quantity for item in items),
+                company_total=sum(item.line_total for item in items),
                 shippingstatus=order.shippingstatus,
             ))
 

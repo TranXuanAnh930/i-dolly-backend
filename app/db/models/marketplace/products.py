@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import Boolean, Column, Float, ForeignKey, Integer, String, func
+from sqlalchemy import Boolean, CheckConstraint, Column, ForeignKey, Integer, String, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
@@ -13,7 +13,7 @@ class Product(Base):
 
     id = Column(UUID(as_uuid=True), primary_key=True, index= True, default=uuid.uuid4)
     name = Column(String)
-    price = Column(Float)
+    price = Column(Integer, nullable=False)  # yen, tax-exclusive
     description = Column(String)
     quantity = Column(Integer)
     category_id = Column(UUID(as_uuid=True), ForeignKey("categories.id", onupdate="CASCADE", ondelete="RESTRICT"), nullable=False)
@@ -23,3 +23,5 @@ class Product(Base):
     cart_items = relationship("Cart", back_populates="product")
     category = relationship("Category", back_populates="products")
     order_items = relationship("OrderItem", back_populates="order_product")
+
+    __table_args__ = (CheckConstraint("price > 0", name="chk_products_price"),)

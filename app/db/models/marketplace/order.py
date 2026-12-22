@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import Column, DateTime, Enum, Float, ForeignKey, Integer, func
+from sqlalchemy import BigInteger, Column, DateTime, Enum, ForeignKey, Integer, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
@@ -15,7 +15,7 @@ class Order(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, index=True, default=uuid.uuid4)
     user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     shipping_address_id = Column(UUID(as_uuid=True), ForeignKey("shipping_addresses.id", ondelete="CASCADE"), nullable=False)
-    total_price = Column(Float, nullable=False)
+    total_price = Column(BigInteger, nullable=False)  # yen charged, tax included
     status = Column(Enum(OrderStatus, name="order_status_enum"), default=OrderStatus.pending)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
@@ -33,7 +33,8 @@ class OrderItem(Base):
     order_id = Column(UUID(as_uuid=True), ForeignKey("orders.id", ondelete="CASCADE"), nullable=False)
     product_id = Column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="RESTRICT"), nullable=False)
     quantity = Column(Integer, nullable=False)
-    price = Column(Float, nullable=False)
+    price = Column(Integer, nullable=False)  # unit price, tax included
+    line_total = Column(BigInteger, nullable=False)  # what was charged for the line, tax included
 
     order = relationship("Order", back_populates="items")
     order_product = relationship("Product", back_populates="order_items")
