@@ -312,7 +312,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - UI:「パスワードをお忘れですか？」のフロー、ステップ 2（リンクの遷移先）。`401` のときは新しいリンクの送信を促す
 
 ### `POST /profile/make-admin` 🔒 `platform.users` — 非推奨
-`{"role": "admin"}` で `PATCH /admin/users/{id}` を使う。この別名は 1 リリース後に削除する。
+`{"role": "admin"}` で `PATCH /admin/users/{id}` を使う。この別名は後のリリースで削除する。
 昇格したマネージャーは事務所を離れる（`company_id` は `null` になる）: 管理者はすべての事務所に対して操作する。
 昇格したユーザーのセッションは終了する。
 - リクエスト（`MakeAdminRequest`）: `user_id`（uuid）
@@ -321,7 +321,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 
 ### `POST /profile/create-manager` 🔒 `platform.users` — 非推奨
 マネージャーは招待で加わるようになった（`POST /admin/companies/{id}/invitations`、またはオーナーの
-`POST /companies/me/invitations`）。このルートは 1 リリース後に削除する。事務所に紐づく新しい `role="manager"` のアカウントを 1 回の呼び出しで作成する — `/make-admin` は *既存のユーザーを
+`POST /companies/me/invitations`）。このルートは後のリリースで削除する。事務所に紐づく新しい `role="manager"` のアカウントを 1 回の呼び出しで作成する — `/make-admin` は *既存のユーザーを
 昇格させる* だけで事務所の概念を持たないので、それとは別物である。「事務所のユーザーアカウントを作成する」フローに
 はこれを使う。
 - リクエスト（`ManagerCreate`）: `name`（str）、`email`（str、検証済みのメールアドレス）、`password`（str、6〜128 文字）、

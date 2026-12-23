@@ -1,11 +1,11 @@
-# Integration test cases: the unreleased changes on dev
+# Integration test cases: release 1.7.0 on dev
 
 English | [日本語](it-test-cases_JP.md)
 
 Manual integration tests to run on the dev deployment (Render API and worker, Supabase, the
-frontend built from `i-dolly-frontend`'s `develop`) before the release that ships what is under
-*Unreleased* in `CHANGELOG.md`. Written 2026-12-23 for the integer-yen change
-(`plans/integer-yen.md`, `bugs.md` #44), on branch `feat/integer-yen` (backend and frontend).
+frontend built from `i-dolly-frontend`'s `develop`) before releasing 1.7.0 (`CHANGELOG.md`,
+backend and frontend): whole-yen money (`plans/integer-yen.md`, `bugs.md` #44), and the frontend's
+fixes to PayPal tickets, unpaid lottery wins and the guest cart. Written 2026-12-23.
 
 The automated suites already prove the logic (`test-coverage.md`, CI, the frontend's mocked
 Playwright suite). These cases check what only a real deployment shows: the migrations against the
@@ -16,9 +16,9 @@ data that was on dev before, and the deployed frontend against the deployed API.
 - **URLs.** `{FRONTEND}` and `{API}` in the steps are the dev frontend and API. The API cases use
   Swagger at `{API}/docs`: copy the account's bearer token from DevTools (the `Authorization`
   header of any API request) and use **Authorize**.
-- **Builds.** Backend and frontend from `feat/integer-yen` (or `develop` once merged), migration
-  head `9e4a6c1f3d52`.
-- **Database access.** DEP-01, DEP-02 and DEP-03 need the Render shell or Supabase SQL.
+- **Builds.** Backend and frontend from `develop` (or `release/1.7.0`), migration head
+  `9e4a6c1f3d52`. Deploy the backend first.
+- **Database access.** DEP-01, DEP-02, DEP-03 and TKT-03 need the Render shell or Supabase SQL.
 - **Recording results.** Copy the cases into a sheet with a Result column (Pass, Fail, Blocked)
   and a bug link per case; a failure goes to `bugs.md` with its case id.
 
@@ -31,7 +31,8 @@ data that was on dev before, and the deployed frontend against the deployed API.
 
 Seeded accounts use `SEED_PASSWORD` (`Password123!` by default).
 
-**Run order:** Deployment (DEP-01 before deploying) → Integer yen → Regression. A case's **Needs**
+**Run order:** Deployment (DEP-01 before deploying) → Integer yen → Tickets, wins and cart
+→ Regression. A case's **Needs**
 names the cases it depends on.
 
 ## 2. Summary
@@ -40,8 +41,9 @@ names the cases it depends on.
 |---|---|---|---|
 | Deployment and data (`DEP-`) | 3 | 3 | The pre-check, the migrations at head, existing orders backfilled. |
 | Integer yen (`YEN-`) | 6 | 4 | Whole-yen prices in the forms and API, line totals that add up, integer JSON. |
+| Tickets, wins and cart (`TKT-`) | 5 | 2 | PayPal opens for a ticket, unpaid wins stop asking for payment, the guest cart after login. |
 | Regression (`REG-`) | 15 | 6 | The fan flows and the rest of the app still work. |
-| **Total** | **24** | **13** | |
+| **Total** | **29** | **15** | |
 
 ## 3. Cases
 
@@ -155,7 +157,68 @@ sent. Step 3: saved; the store shows ¥1,650 tax included.
 
 **Expected:** The `ticket_type.price_changed` event shows before 3000, after 3500 (no decimals).
 
-### 3.3 Regression
+### 3.3 Tickets, wins and cart
+
+#### TKT-01 · A direct-sale ticket paid with PayPal
+
+`P1` · UI · **Account:** FAN · **Needs:** PayPal sandbox configured on dev; an event with an open
+direct-sale campaign
+
+**Steps**
+
+1. Buy a ticket with PayPal.
+2. Approve in the sandbox.
+
+**Expected:** Step 1: PayPal opens (not a "payment failed" message). Step 2: back on the site, the
+ticket is in History as confirmed.
+
+#### TKT-02 · A PayPal ticket left unpaid
+
+`P2` · UI · **Account:** FAN · **Needs:** As TKT-01, another event
+
+**Steps**
+
+1. Buy a ticket with PayPal, and close the PayPal page without approving.
+2. History.
+
+**Expected:** The ticket is shown as awaiting PayPal payment, not as confirmed.
+
+#### TKT-03 · A win past its deadline stops asking for payment
+
+`P1` · UI · **Account:** a fan who won · **Needs:** A lottery won and not paid (REG-05 without step
+3); database access
+
+**Steps**
+
+1. In SQL, set that ticket's `payment_deadline_at` one hour in the past.
+2. Wait for the sweep (up to 5 minutes).
+3. Open History and the lottery result page.
+
+**Expected:** History says the payment deadline passed and the ticket expired. The result page has
+no payment link. The tier's remaining count is one higher.
+
+#### TKT-04 · A paid win doesn't ask for payment
+
+`P2` · UI · **Account:** the winner of REG-05 · **Needs:** REG-05
+
+**Steps**
+
+1. Open History and the lottery result page.
+
+**Expected:** Neither asks to pay.
+
+#### TKT-05 · Remove a guest cart item right after login
+
+`P2` · UI · **Account:** FAN · **Needs:** —
+
+**Steps**
+
+1. Logged out, add a product to the cart.
+2. Log in, open the cart and remove the product. Reload.
+
+**Expected:** The product is removed with no error, and is still gone after the reload.
+
+### 3.4 Regression
 
 #### REG-01 · Public pages, logged out
 

@@ -16,13 +16,25 @@ Dates are the release commit dates (JST). Bug numbers refer to `docs/bugs.md`.
 
 ## Unreleased
 
-**Upgrading:** before deploying, run the read-only pre-check in `docs/plans/integer-yen.md` on
-production. All zeros means the migrations change no values; a product with no price or a price of
-zero makes `9e4a6c1f3d52` fail, so fix those rows first. Release with the frontend's matching
-version (its product form takes whole yen and its order page reads `line_total`).
+## 1.7.0 — 2026-12-23
 
-- **Fixed — the seed scripts crashed on an empty database** (#45). A lottery's closing date was fixed
-  at 15 December 2026. Dates are now relative to the day the script runs.
+**Upgrading** (deploy the backend first, then the frontend 1.7.0, whose order page reads the new
+`line_total`; the frontend 1.6.0 keeps working in between):
+
+- **Before deploying, run the read-only pre-check** in `docs/plans/integer-yen.md` on production. All
+  zeros means the migrations change no values. A product with no price, or a price that rounds to
+  zero, makes `9e4a6c1f3d52` fail, so fix those rows first.
+- **Migrations:** `alembic upgrade head` runs three, ending at `9e4a6c1f3d52`:
+  - `7c2e4a9d1b30`: money columns to whole yen
+  - `8d3f5b0e2c41`: `orders_items.line_total`, backfilled so each order's lines add up to its total
+  - `9e4a6c1f3d52`: `products.price` `NOT NULL` and above zero
+- **Settings:** none added or changed. The worker stays at one instance.
+- **API changes clients may notice:** amounts are JSON integers, and a fractional `price` is a 422.
+  `POST /profile/make-admin` and `/profile/create-manager` are still deprecated and still work; 1.6.0
+  announced their removal for this release, and it moves to a later one.
+
+### Money in whole yen
+
 - **Changed — money is whole yen.** Every price and total is an integer number of yen in the database
   and the API. `price` fields take whole yen only (`1000.0` is still accepted, `1000.5` is a 422, at
   most ¥10,000,000), and amounts come back as JSON integers (`1000`, not `1000.0`). `products.price`
@@ -32,10 +44,20 @@ version (its product form takes whole yen and its order page reads `line_total`)
 - **Fixed — order lines didn't add up to what was charged** (#44). Lines were shown as the taxed unit
   price times quantity, while checkout taxes each line: 2 x ¥15 was charged ¥33 and shown as ¥34.
   Existing orders are backfilled so their lines add up to their totals.
+
+### API schema
+
 - **Added — `openapi.json`, the committed API schema.** The frontend generates its types from it.
   `make openapi` rewrites it, and CI fails when it doesn't match the app.
 - **Changed — every route declares its response model**, and the schema marks every response field as
   required, since all of them are always sent. The JSON itself is unchanged.
+- **Docs — an unpaid PayPal ticket is `pending_payment`.** `api-spec.md` said `pending`, which no ticket
+  is, and the frontend followed it (fixed in the frontend 1.7.0).
+
+### Seed scripts
+
+- **Fixed — the seed scripts crashed on an empty database** (#45). A lottery's closing date was fixed
+  at 15 December 2026. Dates are now relative to the day the script runs.
 
 ## 1.6.0 — 2026-12-22
 

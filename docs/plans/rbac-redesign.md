@@ -3,8 +3,8 @@
 English | [日本語](rbac-redesign_JP.md)
 
 **Status:** v3 (2026-12-08). Phases 0–5 are built (`project_status.md` §4 items 73–78): the
-backend is done except M7 and removing the two deprecated routes, both waiting a release. F0–F5
-(frontend) are built on `i-dolly-frontend`'s `feat/rbac-permissions` branch (not merged yet); §5
+backend is done except M7 and removing the two deprecated routes, both left for a later release (still
+there in 1.7.0). F0–F5 (frontend) were released in 1.6.0; §5
 notes where they differ from this plan. v2 recorded the product decisions (§2.1) and the fixes from
 reviewing v1 against the code; v3 adds what a second review found while starting phase 0 (§9,
 items 14–16). Phase 0 fixes five bugs found while surveying (`bugs.md` #39–#43) and ships on its
@@ -362,8 +362,8 @@ invite. After deploying, an admin names one owner per company (`PATCH /admin/use
 
 Removing a member deactivates the account rather than turning it into a fan: it was created as a
 staff account, its email is taken, and keeping it lets the audit log keep pointing at a real user.
-`POST /profile/make-admin` and `POST /profile/create-manager` stay for one release as thin aliases,
-then go.
+`POST /profile/make-admin` and `POST /profile/create-manager` stay as thin aliases for at least one
+release, then go.
 
 Decided while building (2026-12-09):
 - **The last-owner rule, exactly:** a change that takes away a company's last active owner is

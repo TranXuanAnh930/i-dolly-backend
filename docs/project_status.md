@@ -10,7 +10,7 @@ a known issue gets fixed, don't let it drift into aspirational state.
 
 ## 1. Current migration state
 
-**Chain head: `1a6d3f8c2b47`** (`create_audit_events`, §4 item 77) — 81 migrations, one linear
+**Chain head: `9e4a6c1f3d52`** (`products_price_not_null_positive`, §4 item 82) — 84 migrations, one linear
 chain, no branches. Each migration after `c5e9a3b7d1f6` is described with its item in §4;
 CI applies the whole chain from empty on every push. The rest of this section is older history:
 `a1c5e7f9b3d2`, `b3d7f1a5c9e4` and `c5e9a3b7d1f6` (item 51 in §4) were applied to a local Postgres by the integration suite's `alembic upgrade head`
@@ -259,8 +259,8 @@ ownership, and ticket/concert router error mapping; a service-level suite for
 **`docs/test-coverage.md`**.
 
 **Manual integration tests on dev** (before a release): **`docs/it-test-cases.md`** lists the
-cases for what is under *Unreleased* in `CHANGELOG.md` (157 cases, written 2026-12-09, updated 2026-12-12: the
-authorization redesign, the one console, analytics, the unpaid-win sweep, #37, #38). They check
+cases for the release being prepared (29 cases for 1.7.0: whole yen, PayPal tickets, lottery wins that
+can't be paid, and the regression area). They check
 what only a real deployment shows (migrations and scheduled jobs on dev, real emails, the deployed
 frontend against the deployed API, pre-migration data); the automated suites prove the logic.
 
@@ -1858,9 +1858,10 @@ newly introduced.
       test.
     - Verified: 878 unit and 657 integration tests pass, ruff clean.
     - **The redesign is complete** except two release-gated removals: `users.is_admin` (M7) and the
-      deprecated `POST /profile/make-admin` / `POST /profile/create-manager`. The frontend work,
+      deprecated `POST /profile/make-admin` / `POST /profile/create-manager` (both still there in
+      1.7.0). The frontend work,
       F0–F5, is handed off in `docs/frontend-tasks/rbac-handoff.md` (detail in `rbac-phase-0.md` …
-      `rbac-phase-5.md`) and built on `i-dolly-frontend`'s `feat/rbac-permissions` branch (not merged yet), including the
+      `rbac-phase-5.md`) and built on `i-dolly-frontend`'s `feat/rbac-permissions` branch (released in 1.6.0), including the
       optional F5: one console at `/console/*`, the old `/manager/*` and `/admin/*` URLs redirecting.
 
 79. **Payment test gaps closed: the order payment status and PayPal declines** (tests only).

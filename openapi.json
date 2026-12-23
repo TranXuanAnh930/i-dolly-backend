@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "i-dolly-backend",
-    "version": "1.6.0"
+    "version": "1.7.0"
   },
   "paths": {
     "/": {

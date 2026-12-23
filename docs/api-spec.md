@@ -325,7 +325,7 @@ Complete a password reset using the token from the emailed link.
 - UI: "Forgot password?" flow, step 2 (the link target). On `401`, offer to send a new link
 
 ### `POST /profile/make-admin` 🔒 `platform.users` — deprecated
-Use `PATCH /admin/users/{id}` with `{"role": "admin"}`; this alias goes after one release.
+Use `PATCH /admin/users/{id}` with `{"role": "admin"}`; this alias goes in a later release.
 A promoted manager leaves their company (`company_id` becomes `null`): admins act on every company.
 The promoted user's sessions end.
 - Request (`MakeAdminRequest`): `user_id` (uuid)
@@ -334,7 +334,7 @@ The promoted user's sessions end.
 
 ### `POST /profile/create-manager` 🔒 `platform.users` — deprecated
 Managers now join through an invitation (`POST /admin/companies/{id}/invitations`, or an owner's
-`POST /companies/me/invitations`); this route goes after one release. Creates a brand-new `role="manager"` account tied to a company in one call — distinct from
+`POST /companies/me/invitations`); this route goes in a later release. Creates a brand-new `role="manager"` account tied to a company in one call — distinct from
 `/make-admin`, which only *promotes an existing user* and has no company concept. Use this for
 "create a company user account" flows.
 - Request (`ManagerCreate`): `name` (str), `email` (str, validated email), `password` (str,

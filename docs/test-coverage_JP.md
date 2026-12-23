@@ -6,8 +6,8 @@
 `project_status_JP.md` とは分けています: 数値が意味のある形で動いたら、個々の数字を手で編集するのではなく、下記の
 コマンドを再実行して表を更新してください。
 
-**計測日:** 2026-12-11。`develop`（`7783643`）をマージした `test/analytics-and-sweep-gaps` 上。
-**結果:** 1,556 件成功、0 件失敗、0 件スキップ。`app/` の **行カバレッジ 96.5%**（7,547 / 7,819 ステートメント）。
+**計測日:** 2026-12-23。`release/1.7.0` 上。
+**結果:** 1,776 件成功、0 件失敗、0 件スキップ。`app/` の **行カバレッジ 96.5%**（7,586 / 7,858 ステートメント）。
 2026-09-29 のスナップショットの 94.6%（923 テスト、6,242 ステートメント）から上昇。下の §4 と §5 は、そのスナップ
 ショットの「各スイートが証明していること」を残し、まだカバーされていないものを更新した。その前後の数値は過去のもの。
 
@@ -19,7 +19,8 @@ CI の `test` ジョブ（`.github/workflows/test.yml`）と同じ方法を、�
   触れることはない: `tests/conftest.py` がすべての接続を `<name>_test` に向け直し、`tests/integration/conftest.py` が
   セッションごとに一度、そのデータベースを削除・再作成・マイグレーション（空の状態から `alembic upgrade head`）する。
 - JWT／Resend のシークレットにはダミーの値。メールを送信したり PayPal に到達したりするテストはない。
-- コマンド: `pytest --cov=app --cov-report=term-missing`。
+- コマンド: `pytest --cov=app --cov-report=term-missing`。今回はスイートを 5 つに分け、それぞれ専用のデータベースで
+  実行し、カバレッジのファイルを結合した。
 
 これは **行カバレッジのみ** である。ブランチカバレッジ（`--cov-branch`）は有効にしていないので、一方向にしか
 実行されなかった `if` を含む行もカバー済みとして数えられる。
@@ -28,23 +29,23 @@ CI の `test` ジョブ（`.github/workflows/test.yml`）と同じ方法を、�
 
 | スイート | テスト数 | 単独での行カバレッジ | Postgres が必要か |
 |---|---:|---:|---|
-| `tests/unit` | 879 | 78% | 不要（モックの `Session`、`fakeredis`） |
-| `tests/integration` | 677 | 90% | 必要（本物の Postgres。Redis は `fakeredis`） |
-| **両方** | **1,556** | **96.5%** | |
+| `tests/unit` | 1,088 | 79% | 不要（モックの `Session`、`fakeredis`） |
+| `tests/integration` | 688 | 90% | 必要（本物の Postgres。Redis は `fakeredis`） |
+| **両方** | **1,776** | **96.5%** | |
 
-各スイートは単独でこの数字になる: ユニットテストは 78%（2026-09-29 は 66%）、結合テストは 90%。ルーター、実際の SQL、
+各スイートは単独でこの数字になる: ユニットテストは 79%（2026-09-29 は 66%）、結合テストは 90%。ルーター、実際の SQL、
 DB トリガーは主に結合テストで実行されるため、ユニットテスト単独では低めになる。2 つのスイートは補完関係にある。
 
 ## 3. パッケージ別
 
 | パッケージ | ステートメント数 | 2026-09-29 | 現在 |
 |---|---:|---:|---:|
-| `app/services` | 3101 | 96.9% | 97.6% |
-| `app/router` | 1794 | 86.2% | 89.9% |
-| `app/schema` | 1035 | 99.5% | 99.6% |
-| `app/db` | 636 | 100.0% | 100.0% |
+| `app/services` | 3098 | 96.9% | 97.6% |
+| `app/router` | 1797 | 86.2% | 89.9% |
+| `app/schema` | 1071 | 99.5% | 99.6% |
+| `app/db` | 638 | 100.0% | 100.0% |
 | `app/cache` | 428 | 98.8% | 98.1% |
-| `app/utils` | 238 | 85.1% | 100.0% |
+| `app/utils` | 239 | 85.1% | 100.0% |
 | `app/authz` | 195 | —（新規） | 98.5% |
 | `app/exception` | 170 | 100.0% | 99.4% |
 | `app/tasks` | 86 | 100.0% | 100.0% |
@@ -52,7 +53,7 @@ DB トリガーは主に結合テストで実行されるため、ユニット�
 | `app/deps` | 42 | 100.0% | 100.0% |
 | `app/middleware` | 28 | —（新規） | 100.0% |
 | `app/celery_app`、`app/__init__` | 8 | 100.0% | 100.0% |
-| **合計** | **7819** | **94.6%** | **96.5%** |
+| **合計** | **7858** | **94.6%** | **96.5%** |
 
 `app/db` と `app/schema` がほぼ 100% なのは、主にモデルとスキーマのモジュールが宣言的で、インポート時に実行される
 ためである。そのカバレッジは正しさについてほとんど何も語らない。その裏にあるトリガーや制約の振る舞いこそが、以下の
@@ -155,6 +156,12 @@ DB トリガーは主に結合テストで実行されるため、ユニット�
 - **PayPal**: `tests/unit/test_paypal_client.py` と `test_paypal_client_http.py`（HTTP の経路と webhook の署名の確認）、
   `tests/integration/marketplace/test_paypal_decline.py`、`test_abandoned_paypal.py`、
   `test_paypal_capture_unavailable.py`。
+- **円の整数**: `tests/unit/test_money.py`、`tests/integration/marketplace/test_integer_yen.py`、
+  `tests/integration/test_migrations.py`。税の計算、小数の価格の拒否、整数の JSON、注文と一致する明細、
+  マイグレーションの丸めとバックフィル。
+- **API スキーマ**: `tests/unit/test_openapi.py`、`tests/integration/test_response_shapes.py`。コミットした
+  `openapi.json` がアプリと一致し、すべてのルートにレスポンスモデルがある。
+- **シードスクリプト**: `tests/integration/test_seed_scripts.py`。どちらも空のデータベースで動く。
 
 ## 5. まだカバーされていないもの
 

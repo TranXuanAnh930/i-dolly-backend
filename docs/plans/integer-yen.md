@@ -1,6 +1,6 @@
 # Plan: money as integer yen
 
-Status: **implemented** (2026-12-23), unreleased. `project_status.md` §4 item 82, `bugs.md` #44.
+Status: **implemented** (2026-12-23), released in 1.7.0. `project_status.md` §4 item 82, `bugs.md` #44.
 
 ## Problem
 
