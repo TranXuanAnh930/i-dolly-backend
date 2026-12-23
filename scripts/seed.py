@@ -208,12 +208,9 @@ def seed_ready_to_draw_lottery(db, concert, tt_vip, tt_premium, tt_regular, grou
 
 def seed(db):
     now = datetime.now(timezone.utc)
-    # Fixed (not "now + N days") — concert_sakura's and concert_kessho's
-    # lottery campaigns close on this date (see the lottery section below),
-    # and both concerts' event_datetime are set relative to it further down
-    # so the concert always happens after its own lottery closes, regardless
-    # of what "now" is when this script actually runs.
-    LOTTERY_ENTRY_CLOSE_DEC = datetime(2026, 12, 15, tzinfo=timezone.utc)
+    # When concert_sakura's and concert_kessho's lotteries close. Two months out, so a seeded
+    # database has lotteries to apply to for a while; both concerts are dated relative to it.
+    LOTTERY_ENTRY_CLOSE = now + timedelta(days=60)
 
     # --- management companies -------------------------------------------
     nova = ManagementCompany(
@@ -525,12 +522,9 @@ def seed(db):
         title="Sakura Prism: Hanabi Ranman Tour - Tokyo",
         description="Sakura Prism's hometown stop on the Hanabi Ranman Tour.",
         capacity=11000,
-        # Relative to LOTTERY_ENTRY_CLOSE_DEC, not "now" — this concert's own
-        # lottery campaign (see the lottery section below) closes entries on
-        # that fixed date, and the concert has to happen after that
-        # regardless of when this script actually runs.
-        event_datetime=LOTTERY_ENTRY_CLOSE_DEC + timedelta(days=14),
-        doors_open_at=LOTTERY_ENTRY_CLOSE_DEC + timedelta(days=14, hours=-1), status="on_sale",
+        # The concert has to happen after its own lottery closes.
+        event_datetime=LOTTERY_ENTRY_CLOSE + timedelta(days=14),
+        doors_open_at=LOTTERY_ENTRY_CLOSE + timedelta(days=14, hours=-1), status="on_sale",
     )
     concert_nagisa = Concert(
         company_id=nova.id, venue_id=grove_hall.id,
@@ -544,11 +538,9 @@ def seed(db):
         title="Kessho Stars: Starlight Oath Tour - Osaka",
         description="Kessho Stars' arena show built around their anime tie-in discography.",
         capacity=28000,
-        # Same reasoning as concert_sakura above — relative to the fixed
-        # lottery close date, not "now". A different offset than sakura's so
-        # the two don't land on the same calendar day.
-        event_datetime=LOTTERY_ENTRY_CLOSE_DEC + timedelta(days=21),
-        doors_open_at=LOTTERY_ENTRY_CLOSE_DEC + timedelta(days=21, hours=-1), status="scheduled",
+        # As concert_sakura above, on a different day.
+        event_datetime=LOTTERY_ENTRY_CLOSE + timedelta(days=21),
+        doors_open_at=LOTTERY_ENTRY_CLOSE + timedelta(days=21, hours=-1), status="scheduled",
     )
     concert_yozora = Concert(
         company_id=kuroyuri.id, venue_id=harbor_point.id,
@@ -679,17 +671,11 @@ def seed(db):
     db.flush()
 
     # --- direct sale campaigns: every direct-sale ticket type needs one now
-    # (ticket_service.checkout_ticket) or it's simply unpurchasable. Fixed
-    # calendar dates rather than "now - 10 days" through each concert's own
-    # event_datetime — a relative sale_end_at tied to event_datetime quietly
-    # closes the window the moment that concert's date passes, which used to
-    # make POST /tickets/checkout untestable for whichever concert was
-    # soonest. This window is deliberately wide (open well before, and
-    # through the end of, every concert's event_datetime above) so direct
-    # ticket purchase stays exercisable regardless of when this script runs
-    # relative to those dates.
-    DIRECT_SALE_START = datetime(2026, 8, 1, tzinfo=timezone.utc)
-    DIRECT_SALE_END = datetime(2026, 12, 31, tzinfo=timezone.utc)
+    # (ticket_service.checkout_ticket) or it's simply unpurchasable. One wide
+    # window, past the last concert above, so direct purchase stays testable
+    # even for the soonest concert.
+    DIRECT_SALE_START = now - timedelta(days=30)
+    DIRECT_SALE_END = now + timedelta(days=120)
     for ticket_type in [
         tt_sakura_regular_direct, tt_nagisa_regular_direct, tt_kessho_vip_direct,
         tt_yozora_regular_direct, tt_program_regular_direct, tt_showcase_regular_direct,
@@ -831,14 +817,8 @@ def seed(db):
     # untestable for them. concert_kessho has no lottery vip tier at all
     # (vip is direct-sale only there — see the ticket types section).
     #
-    # entry_end_at is LOTTERY_ENTRY_CLOSE_DEC (defined at the top of seed(),
-    # a fixed December 2026 date) rather than "now + 5 days" — a relative
-    # close date meant these campaigns silently flipped from "still open" to
-    # "needs drawing" a few days after whoever seeded the DB ran this
-    # script, which is exactly the kind of moving-target fixture that's
-    # annoying to demo/test against. concert_sakura's/concert_kessho's own
-    # event_datetime are set relative to this same constant, so the concert
-    # always happens after its lottery closes.
+    # sakura's and kessho's entries close at LOTTERY_ENTRY_CLOSE (top of
+    # seed()), which their event_datetime is set relative to.
     db.add_all([
         LotteryPreference(concert_id=concert_sakura.id, user_id=fan_alex.id, ticket_type_id=tt_sakura_vip.id, rank=1),
         LotteryPreference(concert_id=concert_sakura.id, user_id=fan_priya.id, ticket_type_id=tt_sakura_premium_lottery.id, rank=1),
@@ -857,33 +837,29 @@ def seed(db):
 
     campaign_sakura_vip = LotteryCampaign(
         ticket_type_id=tt_sakura_vip.id,
-        entry_start_at=now - timedelta(days=2), entry_end_at=LOTTERY_ENTRY_CLOSE_DEC,
+        entry_start_at=now - timedelta(days=2), entry_end_at=LOTTERY_ENTRY_CLOSE,
         status="open",  # draw_at stays NULL — not drawn yet
     )
     campaign_sakura_regular = LotteryCampaign(
         ticket_type_id=tt_sakura_premium_lottery.id,
-        entry_start_at=now - timedelta(days=2), entry_end_at=LOTTERY_ENTRY_CLOSE_DEC,
+        entry_start_at=now - timedelta(days=2), entry_end_at=LOTTERY_ENTRY_CLOSE,
         status="open",  # draw_at stays NULL — not drawn yet
     )
     campaign_kessho_premium = LotteryCampaign(
         ticket_type_id=tt_kessho_premium_lottery.id,
-        entry_start_at=now - timedelta(days=2), entry_end_at=LOTTERY_ENTRY_CLOSE_DEC,
+        entry_start_at=now - timedelta(days=2), entry_end_at=LOTTERY_ENTRY_CLOSE,
         status="open",  # draw_at stays NULL — not drawn yet
     )
     campaign_kessho_regular = LotteryCampaign(
         ticket_type_id=tt_kessho_regular_lottery.id,
-        entry_start_at=now - timedelta(days=2), entry_end_at=LOTTERY_ENTRY_CLOSE_DEC,
+        entry_start_at=now - timedelta(days=2), entry_end_at=LOTTERY_ENTRY_CLOSE,
         status="open",  # draw_at stays NULL — not drawn yet
     )
     # nagisa/yozora/program/solo_showcase: entry_end_at is relative to each
     # concert's OWN event_datetime (closes a week before showtime), not
-    # LOTTERY_ENTRY_CLOSE_DEC — those four concerts still happen well before
-    # December (event_datetime is "now + 15..50 days" for all of them, see
-    # the concerts section), so reusing the December date here would reopen
-    # the same "lottery closes after the concert" inconsistency that was
-    # just fixed for concert_sakura/concert_kessho by moving their dates
-    # instead. entry_start_at matches the sakura/kessho pattern above
-    # (already open as of "now").
+    # LOTTERY_ENTRY_CLOSE — those four concerts happen before that date.
+    # entry_start_at matches the sakura/kessho pattern above (already open as
+    # of "now").
     campaign_nagisa_vip = LotteryCampaign(
         ticket_type_id=tt_nagisa_vip.id,
         entry_start_at=now - timedelta(days=2), entry_end_at=concert_nagisa.event_datetime - timedelta(days=7),
