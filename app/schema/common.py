@@ -1,7 +1,7 @@
 """Response models shared across routers."""
 
-from pydantic import BaseModel
+from app.schema.base import ApiModel
 
 
-class MessageResponse(BaseModel):
+class MessageResponse(ApiModel):
     msg: str

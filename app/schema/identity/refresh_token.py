@@ -1,10 +1,10 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel
+from app.schema.base import ApiModel
 
 
-class RefreshTokenCreate(BaseModel):
+class RefreshTokenCreate(ApiModel):
 
     id : uuid.UUID
     user_id : uuid.UUID

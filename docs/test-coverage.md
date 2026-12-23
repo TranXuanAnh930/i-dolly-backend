@@ -6,8 +6,8 @@ A snapshot of what the test suite covers, measured rather than estimated. It's k
 `project_status.md` because it's a point-in-time report: re-run the command below and update the
 tables when the numbers move meaningfully, rather than editing individual figures by hand.
 
-**Measured:** 2026-12-11, on `test/analytics-and-sweep-gaps` merged with `develop` (`7783643`).
-**Result:** 1,556 passed, 0 failed, 0 skipped. **96.5% line coverage** of `app/` (7,547 / 7,819
+**Measured:** 2026-12-23, on `release/1.7.0`.
+**Result:** 1,776 passed, 0 failed, 0 skipped. **96.5% line coverage** of `app/` (7,586 / 7,858
 statements), up from 94.6% (923 tests, 6,242 statements) in the 2026-09-29 snapshot. Sections 4
 and 5 below keep that snapshot's "what each suite proves" and update what is still uncovered; its
 before/after numbers are historical.
@@ -21,7 +21,8 @@ The same way CI's `test` job runs it (`.github/workflows/test.yml`), locally:
   `<name>_test`, and `tests/integration/conftest.py` drops, recreates and migrates that database
   (`alembic upgrade head` from empty) once per session.
 - Dummy values for the JWT/Resend secrets. No test sends email or reaches PayPal.
-- Command: `pytest --cov=app --cov-report=term-missing`.
+- Command: `pytest --cov=app --cov-report=term-missing`. For this run the suite was split into five
+  parts, each with its own database, and the coverage files combined.
 
 This is **line coverage only**. Branch coverage isn't enabled (`--cov-branch`), so a line with an
 `if` that only ever ran one way still counts as covered.
@@ -30,11 +31,11 @@ This is **line coverage only**. Branch coverage isn't enabled (`--cov-branch`), 
 
 | Suite | Tests | Line coverage on its own | Needs Postgres? |
 |---|---:|---:|---|
-| `tests/unit` | 879 | 78% | No (mocked `Session`, `fakeredis`) |
-| `tests/integration` | 677 | 90% | Yes (real Postgres; Redis is `fakeredis`) |
-| **Both** | **1,556** | **96.5%** | |
+| `tests/unit` | 1,088 | 79% | No (mocked `Session`, `fakeredis`) |
+| `tests/integration` | 688 | 90% | Yes (real Postgres; Redis is `fakeredis`) |
+| **Both** | **1,776** | **96.5%** | |
 
-Each suite reaches its figure alone: the unit suite 78% (it was 66% on 2026-09-29), the
+Each suite reaches its figure alone: the unit suite 79% (it was 66% on 2026-09-29), the
 integration suite 90%. Routers, real SQL and DB triggers are exercised mostly by the integration
 suite, so the unit suite alone stays lower. The two are complementary.
 
@@ -42,12 +43,12 @@ suite, so the unit suite alone stays lower. The two are complementary.
 
 | Package | Statements | 2026-09-29 | Now |
 |---|---:|---:|---:|
-| `app/services` | 3101 | 96.9% | 97.6% |
-| `app/router` | 1794 | 86.2% | 89.9% |
-| `app/schema` | 1035 | 99.5% | 99.6% |
-| `app/db` | 636 | 100.0% | 100.0% |
+| `app/services` | 3098 | 96.9% | 97.6% |
+| `app/router` | 1797 | 86.2% | 89.9% |
+| `app/schema` | 1071 | 99.5% | 99.6% |
+| `app/db` | 638 | 100.0% | 100.0% |
 | `app/cache` | 428 | 98.8% | 98.1% |
-| `app/utils` | 238 | 85.1% | 100.0% |
+| `app/utils` | 239 | 85.1% | 100.0% |
 | `app/authz` | 195 | — (new) | 98.5% |
 | `app/exception` | 170 | 100.0% | 99.4% |
 | `app/tasks` | 86 | 100.0% | 100.0% |
@@ -55,7 +56,7 @@ suite, so the unit suite alone stays lower. The two are complementary.
 | `app/deps` | 42 | 100.0% | 100.0% |
 | `app/middleware` | 28 | — (new) | 100.0% |
 | `app/celery_app`, `app/__init__` | 8 | 100.0% | 100.0% |
-| **Total** | **7819** | **94.6%** | **96.5%** |
+| **Total** | **7858** | **94.6%** | **96.5%** |
 
 `app/db` and `app/schema` are near 100% mostly because model and schema modules are declarative
 and execute at import. Their coverage says little about correctness; the trigger and constraint
@@ -175,6 +176,12 @@ cleanup is complete.
 - **PayPal**: `tests/unit/test_paypal_client.py` and `test_paypal_client_http.py` (the HTTP paths
   and the webhook signature check), and `tests/integration/marketplace/test_paypal_decline.py`,
   `test_abandoned_paypal.py`, `test_paypal_capture_unavailable.py`.
+- **Whole yen**: `tests/unit/test_money.py`, `tests/integration/marketplace/test_integer_yen.py`,
+  `tests/integration/test_migrations.py`. Tax arithmetic, fractional prices refused, integer JSON,
+  lines that add up to the order, and the migrations' rounding and backfill.
+- **The API schema**: `tests/unit/test_openapi.py`, `tests/integration/test_response_shapes.py`. The
+  committed `openapi.json` matches the app and every route has a response model.
+- **Seed scripts**: `tests/integration/test_seed_scripts.py`. Both run on an empty database.
 
 ## 5. What's still not covered
 

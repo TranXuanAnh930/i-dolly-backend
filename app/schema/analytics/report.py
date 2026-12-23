@@ -1,17 +1,17 @@
 import uuid
 from datetime import date
 
-from pydantic import BaseModel
+from app.schema.base import ApiModel
 
 
-class SalesByDay(BaseModel):
+class SalesByDay(ApiModel):
     day: date  # Asia/Tokyo
     sale_method: str  # direct | lottery
     tickets_sold: int
     revenue: int  # yen, tax included
 
 
-class LotteryFunnel(BaseModel):
+class LotteryFunnel(ApiModel):
     entries: int
     wins: int
     losses: int
@@ -20,7 +20,7 @@ class LotteryFunnel(BaseModel):
     payment_rate: float | None  # paid_wins / wins
 
 
-class ConcertAnalyticsRead(BaseModel):
+class ConcertAnalyticsRead(ApiModel):
     concert_id: uuid.UUID
     tickets_sold: int
     revenue: int

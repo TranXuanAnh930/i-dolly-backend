@@ -1,8 +1,9 @@
 import uuid
 from datetime import date, datetime
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
+from app.schema.base import ApiModel
 from app.schema.events import ConcertWithVenue
 
 # Submodule import (not the package) to avoid the talent <-> marketplace schema import cycle.
@@ -10,7 +11,7 @@ from app.schema.marketplace.products import ProductCard
 from app.schema.talent.idol import IdolWithPositions
 
 
-class GroupBase(BaseModel):
+class GroupBase(ApiModel):
     name: str = Field(..., min_length=1, max_length=200)
     debut_date: date | None = None
     description: str | None = Field(None, max_length=2000)
@@ -35,15 +36,15 @@ class GroupRead(GroupBase):
 class GroupWithCount(GroupRead):
     member_count: int
 
-class GroupsPageRead(BaseModel):
+class GroupsPageRead(ApiModel):
     groups: list[GroupWithCount]
 
-class GroupDetailRead(BaseModel):
+class GroupDetailRead(ApiModel):
     group: GroupRead
     members: list[IdolWithPositions]
     events: list[ConcertWithVenue]
     products: list[ProductCard]
 
 # --- manager/admin settings page (an empty list is a normal result, not a 404).
-class ManagerGroupsPageRead(BaseModel):
+class ManagerGroupsPageRead(ApiModel):
     groups: list[GroupRead]

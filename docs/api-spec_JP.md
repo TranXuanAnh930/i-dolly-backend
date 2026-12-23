@@ -8,11 +8,12 @@
 作り、その後セクションごとに実際のエンドポイントにつなぎ込めます。
 
 `app/router/` と `app/schema/` の実際のルート／スキーマ定義から生成したもの（手で書き写したものではない）なので、
-以下のメソッド／パス／パラメータ名はコードと正確に一致します。`response_model` を宣言しているエンドポイントの
-レスポンスの *形* は Pydantic で強制されており信頼できます。`response_model` を持たず素の dict や ORM オブジェクトを
-返すエンドポイントもいくつかあり（エンドポイントごとに記載）— その形はサービス／ルーターの実際の `return` 文から
-記述していますが、FastAPI が強制しているわけではないので、契約ではなく「現時点での最善の記述」として扱ってください。
-「フロントエンドでは未使用」と記したルートは、ルーターのソースにも同じコメントがあります。
+以下のメソッド／パス／パラメータ名はコードと正確に一致します。すべてのルートが `response_model` を宣言しており、
+レスポンスのすべてのフィールドは常に返されます（値がなければ `null`）。「フロントエンドでは未使用」と記したルートは、
+ルーターのソースにも同じコメントがあります。
+
+機械可読な版はリポジトリのルートの `openapi.json` で、フロントエンドはここから型を生成します。ルートやスキーマを
+変えたら `make openapi` を実行してファイルをコミットしてください。古いままだとユニットテストが失敗します。
 
 ## 0. 規約
 
@@ -144,6 +145,11 @@
 空のリストを持つオブジェクトを返す。空のカートでの `GET /cart/see_cart` は `{"items": [], "total_price": 0}` を返す。
 `404` は常に、特定のリソースが存在しないことを意味する。
 
+**お金は円の整数。** すべての価格と金額は円の JSON の整数（`1000` であり、`1000.0` ではない）。カタログの価格（商品、
+券種、カートの行）は税抜き、注文の合計、注文の明細の価格、`line_total`、決済、分析の売上は税込み。リクエストの `price` は
+整数でなければならない（`1000.0` は受け付け、`1000.5` は `422`）、最大 ¥10,000,000。税は 10 % で、行ごとに四捨五入する
+（`with_tax(単価 × 数量)`）。
+
 エラーではない決済の結果: 拒否されたモック決済は、注文またはチケットの `status: "cancelled"` とともに **200** を返す。
 PayPal の購入手続きは `status: "pending"` とともに **200** を返す。
 
@@ -246,22 +252,21 @@ Redis でキャッシュされている（TTL 5 分、書き込み時に無効�
 OAuth2 のパスワードグラント — すべての 🔒 エンドポイントのためのトークンの入手元。
 - リクエスト: `application/x-www-form-urlencoded`（JSON ではなく OAuth2 のフォーム）— `username`（このフィールドに
   ユーザーの **メールアドレス** を送る）、`password`
-- レスポンス: スキーマで強制されていない。標準的なトークンのペア（`access_token`、`refresh_token`、`token_type`）
+- レスポンス（`AccessTokenRead`）: `access_token` と、`refresh_token` の Cookie（httponly。ボディには決して含めない）
 - UI: ログインページ。レート制限あり（10/分/IP）。加えて、メールアドレスごとに 15 分あたり 5 回の失敗まで:
   それ以降は、期間が終わるまで、正しいパスワードでもそのメールアドレスのログインはすべて 429
   `too_many_login_attempts` を返す。「しばらくしてからもう一度お試しください」と表示する。
 
 ### `POST /account/refresh` 🔓
 リフレッシュトークンを新しいアクセストークンと交換する。
-- リクエスト: リクエストからリフレッシュトークンを読む（`Request` パラメータ、宣言されたボディのスキーマはない —
-  つなぎ込む前に、現在の Cookie／ボディの規約を `/docs` で確認すること）
-- レスポンス: スキーマで強制されていない。新しいトークンのペア
+- リクエスト: ボディなし。リフレッシュトークンは Cookie から読むので、credentials 付きで送る
+- レスポンス（`SessionRenewedRead`）: `msg`、`access_token` と、新しい `refresh_token` の Cookie
 - UI: アクセストークンの期限切れ時のバックグラウンドでの呼び出しで、ユーザー向けの画面ではない
 
 ### `POST /account/verify-request` 🔒 fan
 現在のユーザーにメール認証のリンクを送る／再送する。
 - リクエスト: なし
-- レスポンス: スキーマで強制されていない
+- レスポンス（`MessageResponse`）: `msg`
 - UI: 「認証メールを再送」ボタン（例:「メールアドレスを認証してください」のバナー上）
 
 ### `GET /account/verify` 🔓
@@ -284,7 +289,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 
 ### `PUT /profile/change-password` 🔒 fan
 - リクエスト（`ChangePasswordRequest`）: `old_password`（str）、`new_password`（str、6〜128 文字）
-- レスポンス: `{"msg": "Password changed successfully", "access_token": "..."}` と新しい `refresh_token` の Cookie —
+- レスポンス（`SessionRenewedRead`）: `msg`、`access_token` と新しい `refresh_token` の Cookie —
   `POST /account/refresh` と同じ。変更前に発行されたリフレッシュトークンはすべて失効するので、呼び出し元はこの
   リクエストを credentials 付きで送り（Cookie を受け取るため）、返されたアクセストークンに切り替える必要がある。
   そうしないと、現在のアクセストークンの期限が切れた時点でログアウトされる。未使用のパスワードリセットのリンクも
@@ -307,7 +312,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - UI:「パスワードをお忘れですか？」のフロー、ステップ 2（リンクの遷移先）。`401` のときは新しいリンクの送信を促す
 
 ### `POST /profile/make-admin` 🔒 `platform.users` — 非推奨
-`{"role": "admin"}` で `PATCH /admin/users/{id}` を使う。この別名は 1 リリース後に削除する。
+`{"role": "admin"}` で `PATCH /admin/users/{id}` を使う。この別名は後のリリースで削除する。
 昇格したマネージャーは事務所を離れる（`company_id` は `null` になる）: 管理者はすべての事務所に対して操作する。
 昇格したユーザーのセッションは終了する。
 - リクエスト（`MakeAdminRequest`）: `user_id`（uuid）
@@ -316,7 +321,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 
 ### `POST /profile/create-manager` 🔒 `platform.users` — 非推奨
 マネージャーは招待で加わるようになった（`POST /admin/companies/{id}/invitations`、またはオーナーの
-`POST /companies/me/invitations`）。このルートは 1 リリース後に削除する。事務所に紐づく新しい `role="manager"` のアカウントを 1 回の呼び出しで作成する — `/make-admin` は *既存のユーザーを
+`POST /companies/me/invitations`）。このルートは後のリリースで削除する。事務所に紐づく新しい `role="manager"` のアカウントを 1 回の呼び出しで作成する — `/make-admin` は *既存のユーザーを
 昇格させる* だけで事務所の概念を持たないので、それとは別物である。「事務所のユーザーアカウントを作成する」フローに
 はこれを使う。
 - リクエスト（`ManagerCreate`）: `name`（str）、`email`（str、検証済みのメールアドレス）、`password`（str、6〜128 文字）、
@@ -328,7 +333,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 ### `POST /profile/logout` 🔓
 現在のリフレッシュトークンを無効にする。
 - リクエスト: なし（`Request` から読む）
-- レスポンス: スキーマで強制されていない
+- レスポンス（`MessageResponse`）: `msg`
 - UI: ログアウトボタン
 
 ### `DELETE /profile/delete` 🔒 fan
@@ -796,7 +801,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 ### `POST /ticket_types/add` 🔒 `event.manage`
 公演の券種のティア（例:「VIP」、「一般」）— `sale_method` によって、抽選で販売するか、（実装されれば —
 `project_status_JP.md` §5 を参照）直接購入で販売するかが決まる。
-- リクエスト（`TicketTypeCreate`）: `tier`（str）、`price`（float、≥0）、`total_quantity`（int、≥0）、`sale_method`（str、
+- リクエスト（`TicketTypeCreate`）: `tier`（str）、`price`（円の int、≥0）、`total_quantity`（int、≥0）、`sale_method`（str、
   デフォルト `"lottery"`）、`concert_id`（uuid）
 - レスポンス（`TicketTypeRead`）: `id`、`sold_quantity`、`created_at` が加わる
 - UI: マネージャー — 公演の編集、「券種のティア」のセクション
@@ -928,7 +933,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 販売キャンペーンがある間だけ（上の `Direct Sale Campaigns` を参照）。
 - リクエスト（`TicketCheckoutCreate`）: `ticket_type_id`（uuid、`sale_method="direct"` でなければならない）、`amount`、
   `gateway`、`simulate_succ`、`idempotency_key` — `POST /order/checkout` の決済フィールドと同じ形。`amount` は税込みの
-  ティアの価格と等しくなければならない。`gateway="paypal"` の場合、チケットと決済は `pending` で作成される。
+  ティアの価格と等しくなければならない。`gateway="paypal"` の場合、チケットは `pending_payment`、決済は `pending` で作成される。
   `GET /payment/status/ticket/{ticket_id}` から `pg_approval_url` を読む — §6 の PayPal のフローを参照。
 - レスポンス（`TicketRead`）
 - エラー: `400` は、とりわけ、この公演に未解決の抽選応募を持つファンをカバーする — 同じ公演の *別の* ティアに対する
@@ -1043,7 +1048,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 ### `GET /products/{id}/sales` 🔒 `console.read` (company-scoped)
 - リクエスト: クエリパラメータ `page`（デフォルト 1）、`limit`（デフォルト 10、最大 50）
 - レスポンス（`ProductSalesPageRead`）: `order_id`、`order_status`、`order_created_at`、`quantity`、`price`、
-  `line_total` のページ分けされた `data`
+  `line_total`（行ごとに請求した金額）のページ分けされた `data`
 - エラー: マネージャーの事務所の外なら `403`、未知の商品なら `404`
 - UI: マネージャー — 商品ごとの販売テーブル
 
@@ -1068,7 +1073,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 （JSON ではなく **multipart/form-data**）
 作られる商品にはアルバム／グッズの詳細がないので、所有者なしでプラットフォームのものになる。マネージャーは自分の
 事務所の商品を `POST /products/add_with_detail` で作る。
-- リクエスト（フォームのフィールド）: `name`（str）、`price`（float）、`description`（str）、`quantity`（int）、
+- リクエスト（フォームのフィールド）: `name`（str）、`price`（円の int、>0）、`description`（str）、`quantity`（int）、
   `category_id`（uuid）、`image`（ファイル、任意、アイドルの画像と同じ制約）
 - レスポンス: `{"msg": "Product added successfully"}` — 新しい商品の `id` を得るには再取得する
 - UI: マネージャー — 商品の作成。作成時には意図的にどの事務所にもスコープされない（`project_status_JP.md` §4 の
@@ -1213,13 +1218,13 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 
 ### `POST /cart/add_cart` 🔒 fan
 - リクエスト（`CartItem`）: `product_id`（uuid）、`quantity`（int、≥1）
-- レスポンス: スキーマで強制されていない。生の `Cart` の行（`id`、`product_id`、`quantity`、`user_id`、`price`、
+- レスポンス（`CartRead`）: カートの行（`id`、`product_id`、`quantity`、`user_id`、`price`、
   `total_price`）— すでにカートにある商品を追加すると、重複した行を作るのではなく数量が増える
 - エラー: 商品が存在しない、または無効化されていれば `404`。`400` `insufficient_stock`
 - UI: 商品が表示されるあらゆる場所の「カートに追加」ボタン
 
 ### `GET /cart/see_cart` 🔒 fan
-- レスポンス: スキーマで強制されていない。`{"items": [Cart...], "total_price": float}`
+- レスポンス（`CartDetailRead`）: `{"items": [CartRead...], "total_price": int}`
 - UI: カートページ／カートのドロワー
 
 ### `DELETE /cart/delete_cart/{cart_id}` 🔒 fan
@@ -1261,7 +1266,8 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
   返る）
 - レスポンス（`Order`）: `id`、`user_id`、`shipping_address_id`、`total_price`、`status`
   （`"pending"|"confirmed"|"cancelled"` — `paypal` の購入手続きは、決済がキャプチャされるまで `"confirmed"` ではなく
-  `"pending"` で返ってくる）、`created_at`、`items`、`shippingstatus`（常に存在する — すべての注文は、後から遅延して
+  `"pending"` で返ってくる）、`created_at`、`items`（`product_id`、`product_name`、`quantity`、税込みの単価の `price`、
+  行ごとに請求した金額の `line_total`。明細の `line_total` の合計は `total_price` と一致する）、`shippingstatus`（常に存在する — すべての注文は、後から遅延して
   作成されるのではなく、同じ購入手続きのトランザクションで `"pending"` の `shipping_status` 行を得る）、
   `shippingaddress`
 - エラー: `404`（`cart_empty` / `address_not_found`）、`400`（`insufficient_stock`、`product_unavailable`、`amount_mismatch`、
@@ -1280,16 +1286,14 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - UI: 注文の詳細ページ
 
 ### `GET /order/shipping_status/{order_id}` 🔒 fan
-- レスポンス: スキーマで強制されていない（生の `shipping_status` の行）。`ShippingStatusResponse` の形 — `status`、
-  `updated_at`（`status` が最後に変わった時刻）
+- レスポンス（`ShippingStatusRead`）: `id`、`order_id`、`status`、`updated_at`（`status` が最後に変わった時刻）
 - UI: 注文の詳細ページ — 配送の追跡
 
 ### `PATCH /order/update_shipping_status/{order_id}` 🔒 `platform.orders`
 自由な上書き — 後戻りを含め、任意のステータスを設定できる。日常の発送処理の経路ではなく、手動の修正ツールである。
 そちらは下の `PATCH /order/{order_id}/ship` を参照。
 - リクエスト（`ShippingStatus` enum）: `"pending" | "processing" | "shipped" | "delivered" | "cancelled"`
-- レスポンス: スキーマで強制されていない（型ヒントには `Order` とあるが、上の `GET` と同じ形の生の `shipping_status`
-  の行 — サービスは注文ではなく `shipping_status` の行を返す）
+- レスポンス（`ShippingStatusRead`）: 注文ではなく、上の `GET` と同じ配送のステータス
 - 注文がすでに `cancelled` なら `400`。注文が `confirmed` でなく、新しいステータスが `"cancelled"` 以外の場合も
   `400`（`order_not_paid`）
 - UI: 管理者 — 発送処理／配送のダッシュボード、手動の上書き
@@ -1310,7 +1314,8 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - リクエスト: クエリパラメータ `page`（デフォルト 1）、`limit`（デフォルト 10、最大 50）、`company_id`（uuid、
   管理者のみ — マネージャーは常に自分の事務所のものを受け取る）
 - レスポンス（`ManagerOrdersPageRead`）: `id`、`buyer_name`、`buyer_email`、`status`、`created_at`、`items`（この事務所の
-  明細のみ。管理者は所有者のない商品の明細も受け取る）、`company_total`、`shippingstatus` のページ分けされた `data`
+  明細のみ。管理者は所有者のない商品の明細も受け取る）、`company_total`（それらの明細の `line_total` の合計）、`shippingstatus` の
+  ページ分けされた `data`
 - UI: マネージャー — 発送待ちの注文
 
 ### `GET /payment/status/order/{order_id}` 🔒 fan

@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from enum import Enum
 
-from pydantic import BaseModel
+from app.schema.base import ApiModel
 
 
 class PaymentStatus(str, Enum):
@@ -15,14 +15,14 @@ class PaymentGateway(Enum):
     mock = "mock"
     paypal = "paypal"
 
-class PaymentCreate(BaseModel):
+class PaymentCreate(ApiModel):
     amount : int
     shipping_address_id : uuid.UUID
     gateway : PaymentGateway = PaymentGateway.mock
     simulate_succ : bool | None = None
     idempotency_key: uuid.UUID
 
-class PaymentResponse(BaseModel):
+class PaymentResponse(ApiModel):
     id : uuid.UUID
     # Exactly one of order_id/ticket_id is set.
     order_id : uuid.UUID | None = None

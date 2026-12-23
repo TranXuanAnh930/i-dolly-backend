@@ -1,6 +1,5 @@
 import uuid
 from datetime import datetime, timezone
-from decimal import Decimal
 from unittest.mock import MagicMock
 
 from app.db.models.shared import AuditEvent
@@ -24,11 +23,11 @@ def test_diff_of_a_creation_and_a_deletion():
 def test_diff_values_are_json_ready():
     some_id = uuid.uuid4()
     when = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
-    changes = audit.diff({}, {"id": some_id, "role": CompanyRole.owner, "price": Decimal("12.50"), "at": when})
+    changes = audit.diff({}, {"id": some_id, "role": CompanyRole.owner, "price": 1250, "at": when})
     assert changes == {
         "id": {"before": None, "after": str(some_id)},
         "role": {"before": None, "after": "owner"},
-        "price": {"before": None, "after": 12.5},
+        "price": {"before": None, "after": 1250},
         "at": {"before": None, "after": when.isoformat()},
     }
 

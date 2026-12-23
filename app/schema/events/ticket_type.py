@@ -2,7 +2,10 @@ import uuid
 from datetime import datetime
 from enum import Enum
 
-from pydantic import BaseModel, Field
+from pydantic import Field
+
+from app.schema.base import ApiModel
+from app.utils.tax import MAX_PRICE_YEN
 
 
 class TicketTier(str, Enum):
@@ -14,17 +17,17 @@ class SaleMethod(str, Enum):
     lottery = "lottery"
     direct = "direct"
 
-class TicketTypeBase(BaseModel):
+class TicketTypeBase(ApiModel):
     tier: TicketTier
-    price: float = Field(..., ge=0)
+    price: int = Field(..., ge=0, le=MAX_PRICE_YEN)  # yen, tax-exclusive
     total_quantity: int = Field(..., ge=0)
     sale_method: SaleMethod = SaleMethod.lottery
 
 class TicketTypeCreate(TicketTypeBase):
     concert_id: uuid.UUID
 
-class TicketTypeUpdate(BaseModel):
-    price: float | None = Field(None, ge=0)
+class TicketTypeUpdate(ApiModel):
+    price: int | None = Field(None, ge=0, le=MAX_PRICE_YEN)
     total_quantity: int | None = Field(None, ge=0)
 
 class TicketTypeRead(TicketTypeBase):

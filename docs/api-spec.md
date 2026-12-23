@@ -8,12 +8,13 @@ the backend exposes today, grouped by the page a frontend would use it from, so 
 against a page inventory and then wired to real endpoints one section at a time.
 
 Generated from the live route/schema definitions in `app/router/` and `app/schema/` (not hand
-transcribed), so method/path/param names below match the code exactly. Response *shapes* for
-endpoints that declare a `response_model` are Pydantic-enforced and reliable. A few endpoints
-return a plain dict or ORM object with no `response_model` (noted per-endpoint below) — their
-shape is documented from the actual `return` statement in the service/router, but FastAPI isn't
-enforcing it, so treat those as "best current description," not a contract. Routes marked
-"Not used by the frontend" carry that comment in the router source too.
+transcribed), so method/path/param names below match the code exactly. Every route declares a
+`response_model`, and every field of a response is always sent (`null` when there is no value).
+Routes marked "Not used by the frontend" carry that comment in the router source too.
+
+The machine-readable version is `openapi.json` at the repo root, which the frontend generates its
+types from. After changing a route or a schema, run `make openapi` and commit the file; a unit test
+fails while it is out of date.
 
 ## 0. Conventions
 
@@ -149,6 +150,12 @@ list, and the page endpoints (`/products/store-page`, `/concerts/events-page`, `
 `/groups/groups-page`) return their object with empty lists. `GET /cart/see_cart` on an empty cart
 returns `{"items": [], "total_price": 0}`. `404` always means a specific resource is missing.
 
+**Money is whole yen.** Every price and amount is a JSON integer number of yen (`1000`, never
+`1000.0`). Catalog prices (`products`, ticket types, cart lines) are tax-exclusive; order totals,
+order-item prices, `line_total`, payments and analytics revenue are tax-inclusive. A `price` in a
+request must be a whole number (`1000.0` is accepted, `1000.5` is a `422`), at most ¥10,000,000.
+Tax is 10 %, rounded half up per line (`with_tax(unit × quantity)`).
+
 Payment outcomes that aren't errors: a declined mock payment returns **200** with the order's or
 ticket's `status: "cancelled"`; a PayPal checkout returns **200** with `status: "pending"`.
 
@@ -255,22 +262,22 @@ Create a new user account (role defaults to `fan` — nothing here lets a caller
 OAuth2 password grant — the token source for every 🔒 endpoint.
 - Request: `application/x-www-form-urlencoded` (OAuth2 form, not JSON) — `username` (send the
   user's **email** in this field), `password`
-- Response: not schema-enforced; standard token pair (`access_token`, `refresh_token`, `token_type`)
+- Response (`AccessTokenRead`): `access_token`, plus the `refresh_token` cookie (httponly; never in the
+  body)
 - UI: Login page. Rate-limited (10/min/IP). Also 5 failed attempts per email per 15 minutes: after
   that every login for the email returns 429 `too_many_login_attempts`, even with the right
   password, until the window ends. Show a "try again later" message.
 
 ### `POST /account/refresh` 🔓
 Exchange a refresh token for a new access token.
-- Request: reads the refresh token from the request (`Request` param, no declared body schema —
-  check current cookie/body convention against `/docs` before wiring)
-- Response: not schema-enforced; new token pair
+- Request: no body; the refresh token is read from its cookie, so send credentials
+- Response (`SessionRenewedRead`): `msg`, `access_token`, plus a new `refresh_token` cookie
 - UI: silent background call on access-token expiry, not a user-facing screen
 
 ### `POST /account/verify-request` 🔒 fan
 Send/resend the email-verification link to the current user.
 - Request: none
-- Response: not schema-enforced
+- Response (`MessageResponse`): `msg`
 - UI: "Resend verification email" button (e.g. on a "please verify your email" banner)
 
 ### `GET /account/verify` 🔓
@@ -294,7 +301,7 @@ Confirm an email via the token from the verification link.
 
 ### `PUT /profile/change-password` 🔒 fan
 - Request (`ChangePasswordRequest`): `old_password` (str), `new_password` (str, 6–128 chars)
-- Response: `{"msg": "Password changed successfully", "access_token": "..."}`, plus a new
+- Response (`SessionRenewedRead`): `msg`, `access_token`, plus a new
   `refresh_token` cookie — same as `POST /account/refresh`. Every refresh token issued before the
   change is revoked, so the caller must send this request with credentials (to receive the
   cookie) and switch to the returned access token, or they'll be logged out when the current
@@ -318,7 +325,7 @@ Complete a password reset using the token from the emailed link.
 - UI: "Forgot password?" flow, step 2 (the link target). On `401`, offer to send a new link
 
 ### `POST /profile/make-admin` 🔒 `platform.users` — deprecated
-Use `PATCH /admin/users/{id}` with `{"role": "admin"}`; this alias goes after one release.
+Use `PATCH /admin/users/{id}` with `{"role": "admin"}`; this alias goes in a later release.
 A promoted manager leaves their company (`company_id` becomes `null`): admins act on every company.
 The promoted user's sessions end.
 - Request (`MakeAdminRequest`): `user_id` (uuid)
@@ -327,7 +334,7 @@ The promoted user's sessions end.
 
 ### `POST /profile/create-manager` 🔒 `platform.users` — deprecated
 Managers now join through an invitation (`POST /admin/companies/{id}/invitations`, or an owner's
-`POST /companies/me/invitations`); this route goes after one release. Creates a brand-new `role="manager"` account tied to a company in one call — distinct from
+`POST /companies/me/invitations`); this route goes in a later release. Creates a brand-new `role="manager"` account tied to a company in one call — distinct from
 `/make-admin`, which only *promotes an existing user* and has no company concept. Use this for
 "create a company user account" flows.
 - Request (`ManagerCreate`): `name` (str), `email` (str, validated email), `password` (str,
@@ -340,7 +347,7 @@ Managers now join through an invitation (`POST /admin/companies/{id}/invitations
 ### `POST /profile/logout` 🔓
 Invalidates the current refresh token.
 - Request: none (reads from `Request`)
-- Response: not schema-enforced
+- Response (`MessageResponse`): `msg`
 - UI: logout button
 
 ### `DELETE /profile/delete` 🔒 fan
@@ -823,7 +830,7 @@ the Celery worker, and managers at the concert's company get `lottery_draw_trigg
 ### `POST /ticket_types/add` 🔒 `event.manage`
 A ticket tier for a concert (e.g. "VIP", "General") — `sale_method` decides whether it's sold via
 lottery or (once built — see `project_status.md` §5) direct purchase.
-- Request (`TicketTypeCreate`): `tier` (str), `price` (float, ≥0), `total_quantity` (int, ≥0),
+- Request (`TicketTypeCreate`): `tier` (str), `price` (int yen, ≥0), `total_quantity` (int, ≥0),
   `sale_method` (str, default `"lottery"`), `concert_id` (uuid)
 - Response (`TicketTypeRead`): adds `id`, `sold_quantity`, `created_at`
 - UI: manager — concert edit, "ticket tiers" section
@@ -963,7 +970,7 @@ an `open` direct-sale campaign whose window contains now (see `Direct Sale Campa
 - Request (`TicketCheckoutCreate`): `ticket_type_id` (uuid, must be `sale_method="direct"`),
   `amount`, `gateway`, `simulate_succ`, `idempotency_key` — same shape as `POST /order/checkout`'s
   payment fields. `amount` must equal the tier price with tax. With `gateway="paypal"` the ticket
-  and payment are created `pending`; read `pg_approval_url` from
+  is created `pending_payment` and the payment `pending`; read `pg_approval_url` from
   `GET /payment/status/ticket/{ticket_id}` — see §6's PayPal flow.
 - Response (`TicketRead`)
 - Errors: `400` covers, among other things, a fan with an unresolved lottery application for this
@@ -1086,7 +1093,7 @@ Note: `id` is a query param here, not a path segment.
 ### `GET /products/{id}/sales` 🔒 `console.read` (company-scoped)
 - Request: query params `page` (default 1), `limit` (default 10, max 50)
 - Response (`ProductSalesPageRead`): paged `data` of `order_id`, `order_status`,
-  `order_created_at`, `quantity`, `price`, `line_total`
+  `order_created_at`, `quantity`, `price`, `line_total` (what was charged for the line)
 - Errors: `403` outside the manager's company, `404` unknown product
 - UI: manager — per-product sales table
 
@@ -1110,7 +1117,7 @@ Not used by the frontend (use `GET /products/{id}/detail`).
 ### `POST /products/add_product` 🔒 `platform.catalog` — **multipart/form-data**, not JSON
 The product gets no album/merch detail, so it is ownerless and belongs to the platform; managers
 create their company's products with `POST /products/add_with_detail`.
-- Request (form fields): `name` (str), `price` (float), `description` (str), `quantity` (int),
+- Request (form fields): `name` (str), `price` (int yen, >0), `description` (str), `quantity` (int),
   `category_id` (uuid), `image` (file, optional, same constraints as idol images)
 - Response: `{"msg": "Product added successfully"}` — refetch to get the new product's `id`
 - UI: manager — create product. Deliberately unscoped to any company at creation (see
@@ -1257,14 +1264,14 @@ rename.)
 
 ### `POST /cart/add_cart` 🔒 fan
 - Request (`CartItem`): `product_id` (uuid), `quantity` (int, ≥1)
-- Response: not schema-enforced; the raw `Cart` row (`id`, `product_id`, `quantity`, `user_id`,
+- Response (`CartRead`): the cart row (`id`, `product_id`, `quantity`, `user_id`,
   `price`, `total_price`) — adding an item already in the cart increments its quantity rather
   than creating a duplicate row
 - Errors: `404` if the product doesn't exist or has been deactivated, `400` `insufficient_stock`
 - UI: "Add to cart" button anywhere a product is shown
 
 ### `GET /cart/see_cart` 🔒 fan
-- Response: not schema-enforced; `{"items": [Cart...], "total_price": float}`
+- Response (`CartDetailRead`): `{"items": [CartRead...], "total_price": int}`
 - UI: cart page / cart drawer
 
 ### `DELETE /cart/delete_cart/{cart_id}` 🔒 fan
@@ -1306,7 +1313,9 @@ follow up with `GET /payment/status/order/{order_id}` (below) to fetch the payme
   same key against an already-resolved payment returns `409`, not a duplicate order)
 - Response (`Order`): `id`, `user_id`, `shipping_address_id`, `total_price`, `status`
   (`"pending"|"confirmed"|"cancelled"` — a `paypal` checkout comes back `"pending"`, not
-  `"confirmed"`, until the payment is captured), `created_at`, `items`, `shippingstatus`
+  `"confirmed"`, until the payment is captured), `created_at`, `items` (`product_id`, `product_name`,
+  `quantity`, `price` — the taxed unit price — and `line_total`, what was charged for the line; the
+  lines' `line_total` add up to `total_price`), `shippingstatus`
   (always present — every order gets a `shipping_status` row at `"pending"` in the same checkout
   transaction, not created lazily later), `shippingaddress`
 - Errors: `404` (`cart_empty` / `address_not_found`), `400` (`insufficient_stock`,
@@ -1326,8 +1335,8 @@ follow up with `GET /payment/status/order/{order_id}` (below) to fetch the payme
 - UI: order detail page
 
 ### `GET /order/shipping_status/{order_id}` 🔒 fan
-- Response: not schema-enforced (raw `shipping_status` row); `ShippingStatusResponse`-shaped —
-  `status`, `updated_at` (when `status` last changed)
+- Response (`ShippingStatusRead`): `id`, `order_id`, `status`, `updated_at` (when `status` last
+  changed)
 - UI: order detail page — shipping tracker
 
 ### `PATCH /order/update_shipping_status/{order_id}` 🔒 `platform.orders`
@@ -1335,8 +1344,7 @@ Free-form override — sets any status, including going backwards. A manual-corr
 everyday fulfillment path; see `PATCH /order/{order_id}/ship` below for that.
 - Request (`ShippingStatus` enum): `"pending" | "processing" | "shipped" | "delivered" |
   "cancelled"`
-- Response: not schema-enforced (raw `shipping_status` row, same shape as the `GET` above, despite
-  the type hint saying `Order` — the service returns the `shipping_status` row, not the order)
+- Response (`ShippingStatusRead`): the shipping status, as in the `GET` above, not the order
 - `400` if the order is already `cancelled`, or (`order_not_paid`) if the order isn't `confirmed`
   and the new status is anything other than `"cancelled"`
 - UI: admin — fulfillment/shipping dashboard, manual override
@@ -1359,8 +1367,8 @@ same commit as the status flip.
 - Request: query params `page` (default 1), `limit` (default 10, max 50), `company_id` (uuid,
   admins only — a manager always gets their own company)
 - Response (`ManagerOrdersPageRead`): paged `data` of `id`, `buyer_name`, `buyer_email`, `status`,
-  `created_at`, `items` (only this company's lines; an admin also gets ownerless products' lines), `company_total`,
-  `shippingstatus`
+  `created_at`, `items` (only this company's lines; an admin also gets ownerless products' lines), `company_total`
+  (the sum of those lines' `line_total`), `shippingstatus`
 - UI: manager — orders to ship
 
 ### `GET /payment/status/order/{order_id}` 🔒 fan

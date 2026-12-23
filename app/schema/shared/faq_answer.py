@@ -1,7 +1,8 @@
 from enum import Enum
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
+from app.schema.base import ApiModel
 from app.schema.shared.inquiry import InquiryTopic
 
 
@@ -12,7 +13,7 @@ class FaqLanguage(str, Enum):
     ja = "ja"
 
 
-class InstantAnswerRequest(BaseModel):
+class InstantAnswerRequest(ApiModel):
     model_config = {"str_strip_whitespace": True}
 
     topic: InquiryTopic
@@ -21,12 +22,12 @@ class InstantAnswerRequest(BaseModel):
     lang: FaqLanguage = FaqLanguage.en
 
 
-class InstantAnswerRead(BaseModel):
+class InstantAnswerRead(ApiModel):
     answerable: bool
     answer: str | None = None
 
 
-class FaqAnswer(BaseModel):
+class FaqAnswer(ApiModel):
     """What the model must return (structured output). Not an API response."""
 
     answerable_from_faq: bool

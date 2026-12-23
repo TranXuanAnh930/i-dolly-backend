@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from enum import Enum
 
-from pydantic import BaseModel
+from app.schema.base import ApiModel
 
 
 class NotificationType(str, Enum):
@@ -24,10 +24,10 @@ class NotificationStatus(str, Enum):
     sent = "sent"
     failed = "failed"
 
-class NotificationUnreadCount(BaseModel):
+class NotificationUnreadCount(ApiModel):
     count: int
 
-class NotificationRead(BaseModel):
+class NotificationRead(ApiModel):
     id: uuid.UUID
     user_id: uuid.UUID
     type: NotificationType

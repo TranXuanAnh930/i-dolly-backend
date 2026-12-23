@@ -32,7 +32,7 @@ def seed_prior_order(user_id: uuid.UUID, address_id: uuid.UUID, product: Product
         order = Order(user_id=user_id, shipping_address_id=address_id, total_price=product.price * quantity)
         db.add(order)
         db.flush()
-        db.add(OrderItem(order_id=order.id, product_id=product.id, quantity=quantity, price=product.price))
+        db.add(OrderItem(order_id=order.id, product_id=product.id, quantity=quantity, price=product.price, line_total=product.price * quantity))
         db.commit()
 
 
@@ -150,7 +150,7 @@ def test_resale_cap_trigger_holds_under_concurrent_inserts():
         order = Order(user_id=fan.id, shipping_address_id=address.id, total_price=product.price * quantity_each)
         db.add(order)
         flush_or_raise(db)
-        db.add(OrderItem(order_id=order.id, product_id=product.id, quantity=quantity_each, price=product.price))
+        db.add(OrderItem(order_id=order.id, product_id=product.id, quantity=quantity_each, price=product.price, line_total=product.price * quantity_each))
         flush_or_raise(db)
 
     def racer_a():

@@ -129,3 +129,56 @@ def test_company_roles_backfill_keeps_everyones_access(scratch_db):
     columns = {r[0] for r in query(engine, "SELECT column_name FROM information_schema.columns WHERE table_name = 'users'")}
     assert "company_role" not in columns
     assert query(engine, "SELECT count(*) FROM pg_type WHERE typname = 'company_role_enum'") == [(0,)]
+
+
+BEFORE_INTEGER_YEN = "1a6d3f8c2b47"
+
+
+def test_integer_yen_rounds_prices_and_backfills_line_totals(scratch_db):
+    # plans/integer-yen.md. Rows as they could be before: a fractional Float price, an order whose
+    # lines (taxed per unit) add up to more than was charged (taxed per line), one whose lines add up,
+    # and a legacy order whose total has nothing to do with its lines.
+    url, engine = scratch_db
+    alembic(url, "upgrade", BEFORE_INTEGER_YEN)
+    with engine.begin() as conn:
+        def one(sql, **params):
+            return conn.execute(text(sql), params).scalar()
+        fan = one("INSERT INTO users (name, email, hashed_password, role, is_verified) "
+                  "VALUES ('f', 'yen@example.com', 'x', 'fan', true) RETURNING id")
+        address = one("INSERT INTO shipping_addresses (id, user_id, address_line1, city, postal_code, state, country) "
+                      "VALUES (gen_random_uuid(), :u, '1', 'Tokyo', '100', 'Tokyo', 'JP') RETURNING id", u=fan)
+        category = one("INSERT INTO categories (id, name, is_resale_capped) VALUES (gen_random_uuid(), 'c', false) RETURNING id")
+        product = one("INSERT INTO products (id, name, price, description, quantity, category_id) "
+                      "VALUES (gen_random_uuid(), 'p', 1234.5, 'd', 9, :c) RETURNING id", c=category)
+
+        def order(total, lines):
+            order_id = one("INSERT INTO orders (id, user_id, shipping_address_id, total_price, status) "
+                           "VALUES (gen_random_uuid(), :u, :a, :t, 'confirmed') RETURNING id", u=fan, a=address, t=total)
+            for price, qty in lines:
+                one("INSERT INTO orders_items (id, order_id, product_id, quantity, price) "
+                    "VALUES (gen_random_uuid(), :o, :p, :q, :pr) RETURNING id", o=order_id, p=product, q=qty, pr=price)
+            return order_id
+        rounded_down = order(66.0, [(17.0, 2), (17.0, 2)])  # charged 2 x with_tax(30); lines say 68
+        exact = order(3300.0, [(1100.0, 1), (1100.0, 2)])
+        legacy = order(10.0, [(1100.0, 1), (1100.0, 1)])
+
+    alembic(url, "upgrade", "head")
+
+    assert query(engine, "SELECT price FROM products") == [(1235,)]  # half up, not float rounding
+    types = dict(query(engine, "SELECT table_name || '.' || column_name, data_type FROM information_schema.columns "
+                               "WHERE (table_name, column_name) IN (('products', 'price'), ('ticket_types', 'price'), "
+                               "('orders', 'total_price'), ('orders_items', 'line_total'))"))
+    assert types == {"products.price": "integer", "ticket_types.price": "integer",
+                     "orders.total_price": "bigint", "orders_items.line_total": "bigint"}
+
+    def line_totals(order_id):
+        return sorted(r[0] for r in query(engine, "SELECT line_total FROM orders_items WHERE order_id = :o", o=order_id))
+    assert sum(line_totals(rounded_down)) == 66 and line_totals(rounded_down) == [32, 34]
+    assert line_totals(exact) == [1100, 2200]
+    assert line_totals(legacy) == [1100, 1100]  # a negative line would be worse than a mismatch
+
+    alembic(url, "downgrade", BEFORE_INTEGER_YEN)
+    columns = {r[0] for r in query(engine, "SELECT column_name FROM information_schema.columns WHERE table_name = 'orders_items'")}
+    assert "line_total" not in columns
+    assert query(engine, "SELECT data_type FROM information_schema.columns "
+                         "WHERE table_name = 'ticket_types' AND column_name = 'price'") == [("numeric",)]

@@ -132,7 +132,7 @@ class ProductService:
             raise NotFoundError("Product not found")
         ProductService._authorize_product(current_user, Permission.product_manage, db, id, "Managers can only manage products belonging to their own company's idols/groups")
         # Only admins can change a product's price after creation.
-        if current_user.role == UserRole.manager and round(product.price, 2) != round(db_product.price, 2):
+        if current_user.role == UserRole.manager and product.price != db_product.price:
             raise ForbiddenError("Managers cannot change product price after creation — ask an admin")
         if not db.get(Category, product.category_id):
             raise NotFoundError("category_id does not reference an existing category")
@@ -465,7 +465,7 @@ class ProductService:
                 order_created_at=item.order.created_at,
                 quantity=item.quantity,
                 price=item.price,
-                line_total=item.price * item.quantity,
+                line_total=item.line_total,
             )
             for item in rows
         ]

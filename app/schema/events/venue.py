@@ -1,10 +1,12 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import Field
+
+from app.schema.base import ApiModel
 
 
-class VenueBase(BaseModel):
+class VenueBase(ApiModel):
     name: str = Field(..., min_length=1, max_length=200)
     address: str = Field(..., min_length=1, max_length=300)
     city: str = Field(..., min_length=1, max_length=100)

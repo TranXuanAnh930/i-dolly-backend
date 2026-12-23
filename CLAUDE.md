@@ -57,7 +57,8 @@ Don't re-derive these from the code — read the docs first, they're kept curren
   changes without a DB fall back to static checks — see its §3). Read this before assuming a
   feature exists or is finished.
 - **`docs/api-spec.md`** — every route, grouped by frontend page, with auth and request/response
-  shapes. Update it when a route is added or changed.
+  shapes. Update it when a route is added or changed, and run `make openapi`: the committed
+  `openapi.json` is what the frontend's types are generated from, and CI fails when it's stale.
 - **`docs/bugs.md`** — audit backlog of known bugs/code smells, with fix plans for the bigger ones
   in `docs/plans/`.
 - **`docs/test-coverage.md`** — measured line coverage per package/file, what each test suite

@@ -10,7 +10,7 @@ a known issue gets fixed, don't let it drift into aspirational state.
 
 ## 1. Current migration state
 
-**Chain head: `1a6d3f8c2b47`** (`create_audit_events`, §4 item 77) — 81 migrations, one linear
+**Chain head: `9e4a6c1f3d52`** (`products_price_not_null_positive`, §4 item 82) — 84 migrations, one linear
 chain, no branches. Each migration after `c5e9a3b7d1f6` is described with its item in §4;
 CI applies the whole chain from empty on every push. The rest of this section is older history:
 `a1c5e7f9b3d2`, `b3d7f1a5c9e4` and `c5e9a3b7d1f6` (item 51 in §4) were applied to a local Postgres by the integration suite's `alembic upgrade head`
@@ -259,8 +259,8 @@ ownership, and ticket/concert router error mapping; a service-level suite for
 **`docs/test-coverage.md`**.
 
 **Manual integration tests on dev** (before a release): **`docs/it-test-cases.md`** lists the
-cases for what is under *Unreleased* in `CHANGELOG.md` (157 cases, written 2026-12-09, updated 2026-12-12: the
-authorization redesign, the one console, analytics, the unpaid-win sweep, #37, #38). They check
+cases for the release being prepared (29 cases for 1.7.0: whole yen, PayPal tickets, lottery wins that
+can't be paid, and the regression area). They check
 what only a real deployment shows (migrations and scheduled jobs on dev, real emails, the deployed
 frontend against the deployed API, pre-migration data); the automated suites prove the logic.
 
@@ -1858,9 +1858,10 @@ newly introduced.
       test.
     - Verified: 878 unit and 657 integration tests pass, ruff clean.
     - **The redesign is complete** except two release-gated removals: `users.is_admin` (M7) and the
-      deprecated `POST /profile/make-admin` / `POST /profile/create-manager`. The frontend work,
+      deprecated `POST /profile/make-admin` / `POST /profile/create-manager` (both still there in
+      1.7.0). The frontend work,
       F0–F5, is handed off in `docs/frontend-tasks/rbac-handoff.md` (detail in `rbac-phase-0.md` …
-      `rbac-phase-5.md`) and built on `i-dolly-frontend`'s `feat/rbac-permissions` branch (not merged yet), including the
+      `rbac-phase-5.md`) and built on `i-dolly-frontend`'s `feat/rbac-permissions` branch (released in 1.6.0), including the
       optional F5: one console at `/console/*`, the old `/manager/*` and `/admin/*` URLs redirecting.
 
 79. **Payment test gaps closed: the order payment status and PayPal declines** (tests only).
@@ -1910,6 +1911,46 @@ newly introduced.
       task's `close()`, the sweep's ordering and limit, its cache-error guard, and clearing only one
       concert.
     - Verified: 878 unit and 677 integration tests pass, ruff clean.
+82. **Money is whole yen** (`plans/integer-yen.md`; fixes `bugs.md` #44 and the "money as `float`"
+    code smell).
+    - Three migrations, one concern each: `7c2e4a9d1b30` turns `products.price`, `cart.price`,
+      `orders_items.price` and `ticket_types.price` into `INTEGER` and `cart.total_price` and
+      `orders.total_price` into `BIGINT`, rounding any fractional value half up through `NUMERIC`;
+      `8d3f5b0e2c41` adds `orders_items.line_total` (what was charged for the line), backfilled so
+      each order's lines add up to its total; `9e4a6c1f3d52` makes `products.price` `NOT NULL` with
+      `CHECK (price > 0)`. Run the plan's pre-check on production before deploying.
+    - `with_tax` is integer arithmetic (`(amount * 110 + 50) // 100`), identical to the old float
+      formula for every price (checked for all prices up to ¥200,000) and to the frontend's.
+    - The API takes whole yen only: `price` is `int` (products above 0, ticket types 0 or more, both
+      at most `MAX_PRICE_YEN`, ¥10,000,000); `1000.0` is accepted, `1000.5` is a 422. Amounts in
+      responses are JSON integers. Order items gain `line_total`; the manager's `company_total` and
+      product sales' `line_total` are summed from it.
+    - The `round(x, 2)` price comparisons and the audit log's `Decimal` conversion are gone.
+    - Tests: `tests/unit/test_money.py` (`with_tax` table shared with the frontend, the equivalence
+      check, whole-yen validation, integer JSON); `tests/integration/marketplace/test_integer_yen.py`
+      (2 x ¥15 is ¥33 for the order, the payment, the lines, the manager's page, product sales and
+      the fan's order; a fractional price is a 422; integer JSON); a migration test (half-up
+      rounding, the line backfill, the column types, the downgrade).
+    - Mutations caught: summing `price * quantity` again, and accepting a `float` price.
+    - Verified: 900 unit and 681 integration tests pass, ruff clean.
+83. **The API schema is committed and checked** (phase 3 of the frontend's
+    `docs/plans/typescript.md`; the frontend generates its types from it).
+    - `openapi.json` at the repo root, written by `make openapi` (`scripts/export_openapi.py`), so an
+      API change shows in the PR's diff. The schema holds the version, so a release rewrites it too.
+    - The six routes without a `response_model` have one: login (`AccessTokenRead`), refresh and
+      change-password (`SessionRenewedRead`), add to cart (`CartRead`), and the two shipping status
+      routes (`ShippingStatusRead`). The JSON they return is unchanged. `api-spec.md` wrongly said that
+      login returns the refresh token in the body.
+    - All schemas inherit `ApiModel`, which marks response fields with a default as required: 27
+      response models changed in the schema, and no request model did.
+    - Tests: `tests/unit/test_openapi.py` (the file matches the app, every route has a response model,
+      every response field is required, request defaults stay optional);
+      `tests/integration/test_response_shapes.py` (the exact fields of the six routes).
+    - Mutations caught: renaming `line_total` without rewriting the file, dropping a
+      `response_model`, turning the `ApiModel` setting off, and a response model on plain `BaseModel`.
+    - Verified: 1088 unit and 684 integration tests pass, ruff clean.
+    - Limitation: nothing blocks a backend change whose frontend types weren't regenerated. The
+      frontend's CI prints a warning when they differ.
 
 ## 5. Deliberately deferred — next phase, not forgotten
 

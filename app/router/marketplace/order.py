@@ -25,6 +25,7 @@ from app.exception.db_triggers import TriggerViolationError
 from app.schema.marketplace.order import ManagerOrdersPageRead, Order, OrderStatus
 from app.schema.marketplace.payment import PaymentCreate
 from app.schema.marketplace.shipping import ShippingStatus as SchemaShippingStatus
+from app.schema.marketplace.shipping import ShippingStatusRead
 from app.services.marketplace.order_service import OrderService
 from app.utils.email_dispatch import dispatch_email
 from app.utils.email_templates import EmailTemplate
@@ -82,7 +83,7 @@ def single_placed_order(order_id:uuid.UUID, user:Users=Depends(get_current_user)
     return order
 
 # Not used by the frontend.
-@router.get("/shipping_status/{order_id}", response_model=None)
+@router.get("/shipping_status/{order_id}", response_model=ShippingStatusRead)
 def shipping_status(order_id:uuid.UUID, user:Users=Depends(get_current_user), db:Session=Depends(get_db)) -> ModelShippingStatus:
     shipstat = OrderService.get_user_shipping_status(db, user.id, order_id)
     if shipstat is None:
@@ -90,7 +91,7 @@ def shipping_status(order_id:uuid.UUID, user:Users=Depends(get_current_user), db
     return shipstat
 
 # Admin-only override to set any status. The normal path is the manager "Ship" button below.
-@router.patch("/update_shipping_status/{order_id}", response_model=None)
+@router.patch("/update_shipping_status/{order_id}", response_model=ShippingStatusRead)
 def update_status(new_status:SchemaShippingStatus, order_id:uuid.UUID, user:Users=Depends(require(Permission.platform_orders)), db:Session=Depends(get_db)) -> ModelShippingStatus:
     try:
         return OrderService.update_shipping_status(db, new_status, order_id, user)

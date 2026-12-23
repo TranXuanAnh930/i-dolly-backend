@@ -154,7 +154,7 @@ erDiagram
         uuid id PK
         uuid concert_id FK
         ticket_tier_enum tier "vip / premium / regular"
-        numeric price
+        int price "yen, tax-exclusive"
         int total_quantity
         int sold_quantity
         sale_method_enum sale_method "lottery / direct"
@@ -806,6 +806,28 @@ create_notification()` が加わった。これは別個の書き込みとして
   トリガーがそれを拒否するわけではない（`project_status_JP.md` §4 項目 77）。
 
 マイグレーション: `1a6d3f8c2b47`。
+
+### 3.25 お金の列（変更）— 円の整数（`plans/integer-yen_JP.md`）
+
+円には補助単位がないので、すべての金額は円の整数。
+
+| 列 | 型 | 意味 |
+|---|---|---|
+| `products.price` | `INTEGER NOT NULL`、`CHECK (price > 0)` | 単価、税抜き |
+| `ticket_types.price` | `INTEGER NOT NULL`、`CHECK (price >= 0)` | 単価、税抜き（無料の券種も可） |
+| `cart.price`、`cart.total_price` | `INTEGER`、`BIGINT` | 単価と行の価格、税抜き |
+| `orders.total_price` | `BIGINT` | 請求した金額、税込み |
+| `orders_items.price` | `INTEGER` | 単価、税込み（表示用） |
+| `orders_items.line_total` | `BIGINT NOT NULL` | 行ごとに請求した金額、税込み |
+| `payment.amount` | `INTEGER` | 請求した金額（変更なし） |
+
+税は 10 % で、**行ごとに** 四捨五入する: `line_total = with_tax(単価 × 数量)`、`orders.total_price` は明細の合計。
+`orders_items.price × 数量` は `line_total` と 1 円ほど違うことがある（2 × ¥15 は ¥33 を請求するが、2 × `with_tax(15)` は
+¥34）ので、合計は常に `line_total` から集計する（`bugs_JP.md` の #44）。単価の上限は API で ¥10,000,000。
+
+マイグレーション: `7c2e4a9d1b30`（型。小数の値は `NUMERIC` 経由で四捨五入）、`8d3f5b0e2c41`（`line_total`。各注文の明細が
+合計と一致するようにバックフィルし、差があれば id 順で最後の明細に載せる。ただしそれで負になる場合は載せない）、
+`9e4a6c1f3d52`（`products.price` を `NOT NULL` かつ正に）。
 
 ## 4. ロールベースのアクセス制御
 

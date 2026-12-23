@@ -1,9 +1,11 @@
 import uuid
 
-from pydantic import BaseModel, Field
+from pydantic import Field
+
+from app.schema.base import ApiModel
 
 
-class PositionBase(BaseModel):
+class PositionBase(ApiModel):
     name: str = Field(..., min_length=1, max_length=100)
 
 class PositionCreate(PositionBase):
@@ -14,12 +16,12 @@ class PositionRead(PositionBase):
 
     model_config = {"from_attributes": True}
 
-class IdolPositionAssign(BaseModel):
+class IdolPositionAssign(ApiModel):
     idol_id: uuid.UUID
     position_id: uuid.UUID
     is_primary: bool = False
 
-class IdolPositionRead(BaseModel):
+class IdolPositionRead(ApiModel):
     idol_id: uuid.UUID
     position_id: uuid.UUID
     is_primary: bool

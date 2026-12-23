@@ -161,7 +161,7 @@ erDiagram
         uuid id PK
         uuid concert_id FK
         ticket_tier_enum tier "vip / premium / regular"
-        numeric price
+        int price "yen, tax-exclusive"
         int total_quantity
         int sold_quantity
         sale_method_enum sale_method "lottery / direct"
@@ -893,6 +893,30 @@ the changed fields only).
   (`project_status.md` §4 item 77).
 
 Migration: `1a6d3f8c2b47`.
+
+### 3.25 Money columns (altered) — whole yen (`plans/integer-yen.md`)
+
+Yen has no minor unit, so every amount is an integer number of yen.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `products.price` | `INTEGER NOT NULL`, `CHECK (price > 0)` | unit price, tax-exclusive |
+| `ticket_types.price` | `INTEGER NOT NULL`, `CHECK (price >= 0)` | unit price, tax-exclusive (free tiers allowed) |
+| `cart.price`, `cart.total_price` | `INTEGER`, `BIGINT` | unit and line price, tax-exclusive |
+| `orders.total_price` | `BIGINT` | what was charged, tax included |
+| `orders_items.price` | `INTEGER` | unit price, tax included (for display) |
+| `orders_items.line_total` | `BIGINT NOT NULL` | what was charged for the line, tax included |
+| `payment.amount` | `INTEGER` | what was charged (unchanged) |
+
+Tax is 10 %, rounded half up **per line**: `line_total = with_tax(unit × quantity)` and
+`orders.total_price` is the sum of the lines. `orders_items.price × quantity` can differ from
+`line_total` by a yen or so (2 × ¥15 is charged ¥33, while 2 × `with_tax(15)` is ¥34), so totals are
+always summed from `line_total` (`bugs.md` #44). Units are capped at ¥10,000,000 by the API.
+
+Migrations: `7c2e4a9d1b30` (types, rounding any fractional value half up through `NUMERIC`),
+`8d3f5b0e2c41` (`line_total`, backfilled so each order's lines add up to its total; the difference,
+if any, goes on the order's last line by id unless that would make it negative), `9e4a6c1f3d52`
+(`products.price` `NOT NULL` and positive).
 
 ## 4. Role-based access
 

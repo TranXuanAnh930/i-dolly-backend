@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import Column, Float, ForeignKey, Integer, UniqueConstraint
+from sqlalchemy import BigInteger, Column, ForeignKey, Integer, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
@@ -15,8 +15,8 @@ class Cart(Base):
     user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     product_id = Column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
     quantity = Column(Integer, server_default="1", nullable=False)
-    price = Column(Float, nullable=False)
-    total_price = Column(Float, nullable=False)
+    price = Column(Integer, nullable=False)  # yen, tax-exclusive
+    total_price = Column(BigInteger, nullable=False)  # price * quantity
     
     product = relationship("Product", back_populates="cart_items")
     user  = relationship("Users", back_populates="cart")

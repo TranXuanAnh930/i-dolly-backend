@@ -7,7 +7,6 @@ it: admins every event, owners their company's. Events are kept AUDIT_RETENTION_
 import uuid
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
 from enum import Enum
 
 from sqlalchemy.orm import Session
@@ -25,8 +24,6 @@ def _plain(value: object) -> object:
         return value.value
     if isinstance(value, uuid.UUID):
         return str(value)
-    if isinstance(value, Decimal):
-        return float(value)
     if isinstance(value, (datetime, date)):
         return value.isoformat()
     return value

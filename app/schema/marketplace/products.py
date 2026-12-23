@@ -2,17 +2,19 @@ import uuid
 from datetime import date, datetime
 from typing import Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import Field, model_validator
 
+from app.schema.base import ApiModel
 from app.schema.marketplace.artist import ArtistRef
 from app.schema.marketplace.category import CategoryRead
 from app.schema.marketplace.genre import GenreRead
 from app.schema.marketplace.order import OrderStatus
+from app.utils.tax import MAX_PRICE_YEN
 
 
-class ProductBase(BaseModel):
+class ProductBase(ApiModel):
     name: str = Field(..., min_length=1, max_length=200)
-    price: float = Field(..., gt=0)
+    price: int = Field(..., gt=0, le=MAX_PRICE_YEN)  # yen, tax-exclusive
     description: str = Field(..., min_length=1, max_length=1000)
     quantity: int = Field(..., ge=0)
     image_url: str | None = None
@@ -36,7 +38,7 @@ class ProductWithCategoryRead(ProductBase):
 
     model_config = {"from_attributes": True}
 
-class ProductsPageRead(BaseModel):
+class ProductsPageRead(ApiModel):
     page: int
     limit: int
     count: int
@@ -44,9 +46,9 @@ class ProductsPageRead(BaseModel):
 
 # Creates a product together with its AlbumDetail or MerchDetail row. detail_kind selects which
 # fields below apply.
-class ProductWithDetailCreate(BaseModel):
+class ProductWithDetailCreate(ApiModel):
     name: str = Field(..., min_length=1, max_length=200)
-    price: float = Field(..., gt=0)
+    price: int = Field(..., gt=0, le=MAX_PRICE_YEN)  # yen, tax-exclusive
     description: str = Field(..., min_length=1, max_length=1000)
     quantity: int = Field(..., ge=0)
     category_id: uuid.UUID
@@ -76,14 +78,14 @@ class ProductWithDetailCreate(BaseModel):
 # --- page-shaped reads. ProductCard is the shape every product grid renders, with album info,
 # genres and the resolved artist embedded.
 
-class AlbumMini(BaseModel):
+class AlbumMini(ApiModel):
     release_date: date | None = None
     track_count: int | None = None
 
-class ProductCard(BaseModel):
+class ProductCard(ApiModel):
     id: uuid.UUID
     name: str
-    price: float
+    price: int
     description: str
     quantity: int
     image_url: str | None = None
@@ -99,20 +101,20 @@ from app.schema.talent.idol import GroupMini, GroupOptionForCompany, IdolRead  #
 from app.schema.talent.idol_color import IdolColorRead  # noqa: E402
 
 
-class StorePageRead(BaseModel):
+class StorePageRead(ApiModel):
     products: list[ProductCard]
     groups: list[GroupMini]  # for the store page's group filter
 
-class ProductDetailRead(BaseModel):
+class ProductDetailRead(ApiModel):
     product: ProductCard
     recommendations: list[ProductCard]
 
 # --- manager/admin settings pages (an empty list is a normal result, not a 404).
 
-class ManagerProductsPageRead(BaseModel):
+class ManagerProductsPageRead(ApiModel):
     products: list[ProductRead]
 
-class ManagerProductFormPageRead(BaseModel):
+class ManagerProductFormPageRead(ApiModel):
     products: list[ProductRead]
     categories: list[CategoryRead]
     # Idols/groups to attach a new product to (filtered by company client-side); colors are for
@@ -124,15 +126,15 @@ class ManagerProductFormPageRead(BaseModel):
 # --- sales history (GET /products/{id}/sales): one row per order containing the product,
 # newest first.
 
-class ProductSaleRead(BaseModel):
+class ProductSaleRead(ApiModel):
     order_id: uuid.UUID
     order_status: OrderStatus
     order_created_at: datetime
     quantity: int
-    price: float
-    line_total: float
+    price: int
+    line_total: int
 
-class ProductSalesPageRead(BaseModel):
+class ProductSalesPageRead(ApiModel):
     page: int
     limit: int
     count: int

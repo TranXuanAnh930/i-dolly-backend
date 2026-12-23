@@ -2,8 +2,7 @@ import uuid
 from datetime import datetime
 from enum import Enum
 
-from pydantic import BaseModel
-
+from app.schema.base import ApiModel
 from app.schema.marketplace.shipping import ShippingAddress, ShippingStatusResponse
 
 
@@ -12,21 +11,22 @@ class OrderStatus(str, Enum):
     confirmed = "confirmed"
     cancelled = "cancelled"
 
-class OrderItem(BaseModel):
+class OrderItem(ApiModel):
     order_id : uuid.UUID
     product_id : uuid.UUID
     quantity : int
-    price : float
+    price : int  # unit price, tax included
+    line_total : int  # what was charged for the line, tax included
     # From the product row, whether or not it is still on sale.
     product_name : str
 
     model_config = {"from_attributes" : True}
 
-class Order(BaseModel):
+class Order(ApiModel):
     id : uuid.UUID
     user_id : uuid.UUID
     shipping_address_id :uuid.UUID
-    total_price : float
+    total_price : int
     status : OrderStatus
     created_at : datetime
     items : list[OrderItem]
@@ -38,24 +38,24 @@ class Order(BaseModel):
 # --- manager/admin orders page (GET /order/manager-orders-page): orders containing at least one
 # of the company's products, newest first, with `items` limited to that company's line items.
 
-class ManagerOrderItemRead(BaseModel):
+class ManagerOrderItemRead(ApiModel):
     product_id: uuid.UUID
     product_name: str
     quantity: int
-    price: float
+    price: int
 
-class ManagerOrderRead(BaseModel):
+class ManagerOrderRead(ApiModel):
     id: uuid.UUID
     buyer_name: str
     buyer_email: str
     status: OrderStatus
     created_at: datetime
     items: list[ManagerOrderItemRead]
-    company_total: float
+    company_total: int
     # None if the order has no ShippingStatus row.
     shippingstatus: ShippingStatusResponse | None
 
-class ManagerOrdersPageRead(BaseModel):
+class ManagerOrdersPageRead(ApiModel):
     page: int
     limit: int
     count: int

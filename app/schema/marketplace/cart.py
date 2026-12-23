@@ -1,9 +1,11 @@
 import uuid
 
-from pydantic import BaseModel, Field
+from pydantic import Field
+
+from app.schema.base import ApiModel
 
 
-class CartItem(BaseModel):
+class CartItem(ApiModel):
     quantity : int = Field(..., ge=1)
     product_id : uuid.UUID
 
@@ -12,11 +14,11 @@ class CartOut(CartItem):
 
 class CartRead(CartOut):
     id : uuid.UUID
-    total_price : float
-    price : float
+    total_price : int
+    price : int
 
     model_config = {"from_attributes": True}
 
-class CartDetailRead(BaseModel):
+class CartDetailRead(ApiModel):
     items: list[CartRead]
-    total_price: float
+    total_price: int

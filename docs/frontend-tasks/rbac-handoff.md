@@ -8,7 +8,7 @@ while this lands. Plan: `docs/plans/rbac-redesign.md` (§5 is the frontend plan,
 request/response shapes: `docs/api-spec.md`. Per-phase detail: `rbac-phase-0.md` …
 `rbac-phase-5.md` in this folder.
 
-**Status (2026-12-09):** F0–F5 are built on `i-dolly-frontend`'s `feat/rbac-permissions` branch, not merged yet. Where it differs from
+**Status (2026-12-09):** F0–F5 are built and released in 1.6.0. Where it differs from
 the steps below, the step says so.
 
 ## 1. What changed, in short
@@ -140,7 +140,7 @@ Translations for `no_company` and `company_not_empty`; nothing else.
   "System" when both are `null`), `action` (translated), `changes` as "field: before → after";
   filters by action, target, actor (and company for admins). Events are kept 90 days.
 - **Remove** the "Create manager" page (`POST /profile/create-manager`) and the "Make admin" screen
-  (`POST /profile/make-admin`): both still work but are deprecated and go in the next release.
+  (`POST /profile/make-admin`): both still work but are deprecated and go in a later release.
   Invitations and Admin › Users replace them.
 
 ### F4: end-to-end tests
