@@ -21,6 +21,8 @@ production. All zeros means the migrations change no values; a product with no p
 zero makes `9e4a6c1f3d52` fail, so fix those rows first. Release with the frontend's matching
 version (its product form takes whole yen and its order page reads `line_total`).
 
+- **Fixed — the seed scripts crashed on an empty database** (#45). A lottery's closing date was fixed
+  at 15 December 2026. Dates are now relative to the day the script runs.
 - **Changed — money is whole yen.** Every price and total is an integer number of yen in the database
   and the API. `price` fields take whole yen only (`1000.0` is still accepted, `1000.5` is a 422, at
   most ¥10,000,000), and amounts come back as JSON integers (`1000`, not `1000.0`). `products.price`

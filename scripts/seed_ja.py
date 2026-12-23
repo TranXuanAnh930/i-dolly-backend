@@ -66,7 +66,7 @@ SENTINEL_COMPANY_EN = "Nova Entertainment"
 
 def seed(db):
     now = datetime.now(timezone.utc)
-    LOTTERY_ENTRY_CLOSE_DEC = datetime(2026, 12, 15, tzinfo=timezone.utc)
+    LOTTERY_ENTRY_CLOSE = now + timedelta(days=60)
 
     # --- 事務所 (management companies) ------------------------------------
     nova = ManagementCompany(
@@ -303,8 +303,8 @@ def seed(db):
         title="桜プリズム「花火爛漫」ツアー 東京公演",
         description="桜プリズム「花火爛漫」ツアーの地元・東京公演。",
         capacity=11000,
-        event_datetime=LOTTERY_ENTRY_CLOSE_DEC + timedelta(days=14),
-        doors_open_at=LOTTERY_ENTRY_CLOSE_DEC + timedelta(days=14, hours=-1), status="on_sale",
+        event_datetime=LOTTERY_ENTRY_CLOSE + timedelta(days=14),
+        doors_open_at=LOTTERY_ENTRY_CLOSE + timedelta(days=14, hours=-1), status="on_sale",
     )
     concert_nagisa = Concert(
         company_id=nova.id, venue_id=grove_hall.id,
@@ -318,8 +318,8 @@ def seed(db):
         title="結晶スターズ「星の誓い」ツアー 大阪公演",
         description="アニメタイアップ楽曲を軸に構成した、結晶スターズのアリーナ公演。",
         capacity=28000,
-        event_datetime=LOTTERY_ENTRY_CLOSE_DEC + timedelta(days=21),
-        doors_open_at=LOTTERY_ENTRY_CLOSE_DEC + timedelta(days=21, hours=-1), status="scheduled",
+        event_datetime=LOTTERY_ENTRY_CLOSE + timedelta(days=21),
+        doors_open_at=LOTTERY_ENTRY_CLOSE + timedelta(days=21, hours=-1), status="scheduled",
     )
     concert_yozora = Concert(
         company_id=kuroyuri.id, venue_id=harbor_point.id,
@@ -429,8 +429,8 @@ def seed(db):
     db.flush()
 
     # --- 一般販売 (direct sale campaigns) ------------------------------------
-    DIRECT_SALE_START = datetime(2026, 8, 1, tzinfo=timezone.utc)
-    DIRECT_SALE_END = datetime(2026, 12, 31, tzinfo=timezone.utc)
+    DIRECT_SALE_START = now - timedelta(days=30)
+    DIRECT_SALE_END = now + timedelta(days=120)
     for ticket_type in [
         tt_sakura_regular_direct, tt_nagisa_regular_direct, tt_kessho_vip_direct,
         tt_yozora_regular_direct, tt_program_regular_direct, tt_showcase_regular_direct,
@@ -579,10 +579,10 @@ def seed(db):
             status="open",
         )
 
-    campaign_sakura_vip = open_campaign(tt_sakura_vip, LOTTERY_ENTRY_CLOSE_DEC)
-    campaign_sakura_regular = open_campaign(tt_sakura_premium_lottery, LOTTERY_ENTRY_CLOSE_DEC)
-    campaign_kessho_premium = open_campaign(tt_kessho_premium_lottery, LOTTERY_ENTRY_CLOSE_DEC)
-    campaign_kessho_regular = open_campaign(tt_kessho_regular_lottery, LOTTERY_ENTRY_CLOSE_DEC)
+    campaign_sakura_vip = open_campaign(tt_sakura_vip, LOTTERY_ENTRY_CLOSE)
+    campaign_sakura_regular = open_campaign(tt_sakura_premium_lottery, LOTTERY_ENTRY_CLOSE)
+    campaign_kessho_premium = open_campaign(tt_kessho_premium_lottery, LOTTERY_ENTRY_CLOSE)
+    campaign_kessho_regular = open_campaign(tt_kessho_regular_lottery, LOTTERY_ENTRY_CLOSE)
     campaign_nagisa_vip = open_campaign(tt_nagisa_vip, concert_nagisa.event_datetime - timedelta(days=7))
     campaign_nagisa_regular = open_campaign(tt_nagisa_regular_lottery, concert_nagisa.event_datetime - timedelta(days=7))
     campaign_yozora_vip = open_campaign(tt_yozora_vip, concert_yozora.event_datetime - timedelta(days=7))

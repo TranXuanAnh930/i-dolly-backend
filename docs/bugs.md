@@ -371,6 +371,14 @@ still hold. That pass corrected line references, added the **Review** notes belo
   **FIXED** (`project_status.md` §4 item 82): `orders_items.line_total` stores what was charged for
   the line, backfilled so each order's lines add up to its total, and every total shown is summed
   from it.
+- [x] **45. The seed scripts crash on an empty database after 2026-12-15.** `seed.py` and
+  `seed_ja.py` closed four lotteries on a fixed 15 December 2026. Once that passed, the entry window
+  ended before it began, `chk_lottery_campaigns_window` refused the rows and nothing was seeded.
+  Direct sales had a fixed end too (31 December), so events seeded after it couldn't be bought.
+  Found 2026-12-23 setting up the live e2e suite.
+  **FIXED**: both dates are relative to the day the script runs (lotteries close after 60 days,
+  direct sales after 120). `tests/integration/test_seed_scripts.py` runs both scripts on an empty
+  database, today and a year from now.
 
 ## 🔵 Code smells
 
@@ -403,7 +411,7 @@ still hold. That pass corrected line references, added the **Review** notes belo
 
 Fixed so far: #1, #2, #3, #4, #5, #6 (mitigated), #7, #9, #10, #11, #12, #13, #14 (mitigated), #15,
 #16, #17, #18, #19, #20, #21, #22, #23, #25, #26, #27, #28, #29, #31, #32, #33, #34, #35, #36
-(checkout; the capture half is in #8), #37, #38, #39, #40, #41, #42, #43, #44, and ten code smells.
+(checkout; the capture half is in #8), #37, #38, #39, #40, #41, #42, #43, #44, #45, and ten code smells.
 
 1. ~~Quick wins: #10, #15, #16, #17~~ (done).
 2. ~~New quick wins: #26 require `confirmed` before shipping; #14 remove or disable the cancel
