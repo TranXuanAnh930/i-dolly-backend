@@ -933,7 +933,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 販売キャンペーンがある間だけ（上の `Direct Sale Campaigns` を参照）。
 - リクエスト（`TicketCheckoutCreate`）: `ticket_type_id`（uuid、`sale_method="direct"` でなければならない）、`amount`、
   `gateway`、`simulate_succ`、`idempotency_key` — `POST /order/checkout` の決済フィールドと同じ形。`amount` は税込みの
-  ティアの価格と等しくなければならない。`gateway="paypal"` の場合、チケットと決済は `pending` で作成される。
+  ティアの価格と等しくなければならない。`gateway="paypal"` の場合、チケットは `pending_payment`、決済は `pending` で作成される。
   `GET /payment/status/ticket/{ticket_id}` から `pg_approval_url` を読む — §6 の PayPal のフローを参照。
 - レスポンス（`TicketRead`）
 - エラー: `400` は、とりわけ、この公演に未解決の抽選応募を持つファンをカバーする — 同じ公演の *別の* ティアに対する

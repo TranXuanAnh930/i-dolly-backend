@@ -970,7 +970,7 @@ an `open` direct-sale campaign whose window contains now (see `Direct Sale Campa
 - Request (`TicketCheckoutCreate`): `ticket_type_id` (uuid, must be `sale_method="direct"`),
   `amount`, `gateway`, `simulate_succ`, `idempotency_key` — same shape as `POST /order/checkout`'s
   payment fields. `amount` must equal the tier price with tax. With `gateway="paypal"` the ticket
-  and payment are created `pending`; read `pg_approval_url` from
+  is created `pending_payment` and the payment `pending`; read `pg_approval_url` from
   `GET /payment/status/ticket/{ticket_id}` — see §6's PayPal flow.
 - Response (`TicketRead`)
 - Errors: `400` covers, among other things, a fan with an unresolved lottery application for this
