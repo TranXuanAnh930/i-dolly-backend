@@ -2,8 +2,7 @@ import uuid
 from datetime import datetime
 from enum import Enum
 
-from pydantic import BaseModel
-
+from app.schema.base import ApiModel
 from app.schema.events.ticket_type import SaleMethod, TicketTier, TicketTypeRead
 from app.schema.marketplace import PaymentGateway
 
@@ -16,21 +15,21 @@ class TicketStatus(str, Enum):
     expired = "expired"
     used = "used"
 
-class TicketCreate(BaseModel):
+class TicketCreate(ApiModel):
     """Admin-only manual ticket issue. Fans buy through /tickets/checkout; lottery winners get
     tickets from the draw."""
     ticket_type_id: uuid.UUID
     user_id: uuid.UUID
     lottery_entry_id: uuid.UUID | None = None
 
-class TicketUpdate(BaseModel):
+class TicketUpdate(ApiModel):
     status: TicketStatus | None = None
     issued_code: str | None = None
     payment_id: uuid.UUID | None = None
     payment_deadline_at: datetime | None = None
 
 # Direct-sale ticket purchase (like PaymentCreate, without a shipping address).
-class TicketCheckoutCreate(BaseModel):
+class TicketCheckoutCreate(ApiModel):
     ticket_type_id: uuid.UUID
     amount: int
     gateway: PaymentGateway = PaymentGateway.mock
@@ -38,13 +37,13 @@ class TicketCheckoutCreate(BaseModel):
     idempotency_key: uuid.UUID
 
 # Payment for a ticket the lottery draw already created; the ticket id comes from the path.
-class WonTicketCheckoutCreate(BaseModel):
+class WonTicketCheckoutCreate(ApiModel):
     amount: int
     gateway: PaymentGateway = PaymentGateway.mock
     simulate_succ: bool | None = None
     idempotency_key: uuid.UUID
 
-class TicketRead(BaseModel):
+class TicketRead(ApiModel):
     id: uuid.UUID
     ticket_type_id: uuid.UUID
     user_id: uuid.UUID
@@ -62,7 +61,7 @@ class TicketRead(BaseModel):
     model_config = {"from_attributes": True}
 
 # --- manager sales history: one row per ticket.
-class TicketSaleRead(BaseModel):
+class TicketSaleRead(ApiModel):
     ticket_id: uuid.UUID
     tier: TicketTier
     status: TicketStatus
@@ -70,7 +69,7 @@ class TicketSaleRead(BaseModel):
     source: SaleMethod  # derived from the ticket type's sale method
     created_at: datetime
 
-class TicketSalesPageRead(BaseModel):
+class TicketSalesPageRead(ApiModel):
     page: int
     limit: int
     count: int

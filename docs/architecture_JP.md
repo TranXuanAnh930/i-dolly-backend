@@ -62,6 +62,12 @@
    `app/schema/<domain>/<feature>.py` には対になる Pydantic スキーマ（`*Create`、`*Read`/`*Out`/`*Response`、
    `*Update`）を置く — レスポンスの形は常に ORM モデルとは別のクラスであり、ORM モデルを直接返すことはない。
 
+   スキーマは Pydantic の `BaseModel` ではなく `ApiModel`（`app/schema/base.py`）を継承する。既定値のある
+   レスポンスのフィールドも常に返されるので、OpenAPI スキーマで必須として扱うためである。`openapi.json` はその
+   スキーマで、フロントエンドが型を生成できるようコミットしている。`make openapi` で書き直す。
+   `tests/unit/test_openapi.py` は、ファイルが古いとき、`response_model` のないルートがあるとき、レスポンスの
+   フィールドが省略可能なときに失敗する。
+
    汎用的な確認応答（`{"msg": "..."}`）には `app/schema/common.py::MessageResponse` を
    `response_model=MessageResponse` で使う。これは本当にドメイン横断のものなので、`app/exception/common.py` と
    同じくどのドメインにも属さない場所に置いている。ページ単位のレスポンスを返すサービス関数（`concert_service`、
@@ -361,5 +367,5 @@ Postgres の enum にキャストできない（キャスト関数が `IMMUTABLE
     ないが複数の場所で比較されるので、1 つ上の項目のとおり、`Literal` ではなく enum の扱い（`_RefIssue`）にする。
   - **FastAPI の落とし穴**: デコレーターに `response_model=` がない場合、ルート自身の戻り値の型注釈が暗黙の
     レスポンススキーマになる。そこに素の SQLAlchemy ORM クラスがあると、インポート時にアプリがクラッシュする。
-    ルートに `response_model=` がなく、実際の戻り値の型が Pydantic でシリアライズできない場合は、明示的に
-    `response_model=None` を設定すること。
+    常に `response_model=` を宣言すること（テストで確認。§2 を参照）。Cookie を付けるために `JSONResponse` を返す
+    ルートでも同じで、FastAPI はそのボディを検査しないので、モデルから組み立てる。

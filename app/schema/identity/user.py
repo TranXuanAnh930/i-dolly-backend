@@ -2,7 +2,9 @@ import uuid
 from datetime import datetime
 from enum import Enum
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import EmailStr, Field
+
+from app.schema.base import ApiModel
 
 
 class UserRole(str, Enum):
@@ -18,7 +20,7 @@ class CompanyRole(str, Enum):
     editor = "editor"
     viewer = "viewer"
 
-class User(BaseModel):
+class User(ApiModel):
     name : str = Field(..., min_length=1, max_length=100)
     email : EmailStr
 
@@ -36,7 +38,7 @@ class UserOut(User):
     created_at : datetime
     updated_at : datetime
 
-class CompanyMembership(BaseModel):
+class CompanyMembership(ApiModel):
     """The manager's company and their role in it (plans/rbac-redesign.md §3.9)."""
     id : uuid.UUID
     name : str
@@ -49,23 +51,31 @@ class MeOut(UserOut):
     company : CompanyMembership | None = None
     permissions : list[str] = Field(default_factory=list)  # Permission values, in a fixed order
 
-class ChangePasswordRequest(BaseModel):
+class ChangePasswordRequest(ApiModel):
     old_password: str = Field(..., min_length=1)
     new_password: str = Field(..., min_length=6, max_length=128)
 
-class ForgotPasswordRequest(BaseModel):
+class ForgotPasswordRequest(ApiModel):
     email: EmailStr
 
-class SetPasswordRequest(BaseModel):
+class SetPasswordRequest(ApiModel):
     token: str = Field(..., min_length=1)
     new_password: str = Field(..., min_length=6, max_length=128)
 
-class MakeAdminRequest(BaseModel):
+class MakeAdminRequest(ApiModel):
     user_id: uuid.UUID
 
-class ManagerCreate(BaseModel):
+class ManagerCreate(ApiModel):
     name : str = Field(..., min_length=1, max_length=100)
     email : EmailStr
     password : str = Field(..., min_length=6, max_length=128)
     company_id : uuid.UUID
     company_role : CompanyRole = CompanyRole.editor  # editor: what every manager could do so far
+
+class AccessTokenRead(ApiModel):
+    """Login. The refresh token is only ever sent as an httponly cookie."""
+    access_token: str
+
+class SessionRenewedRead(AccessTokenRead):
+    """A new session for someone already signed in: a refresh, or a changed password."""
+    msg: str

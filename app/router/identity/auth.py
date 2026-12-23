@@ -17,7 +17,7 @@ from app.deps.db import get_db
 from app.exception.common import ServiceError
 from app.exception.handlers import ApiHTTPException
 from app.schema.common import MessageResponse
-from app.schema.identity import UserCreate, UserOut
+from app.schema.identity import AccessTokenRead, SessionRenewedRead, UserCreate, UserOut
 from app.services.identity.auth_service import AuthService
 
 router = APIRouter(prefix="/account", tags=["Account"])
@@ -29,7 +29,7 @@ def register(user:UserCreate, _:None=Depends(rate_limit(3,60,ip_key)), db:Sessio
     except ServiceError as e:
         raise HTTPException(status_code=e.status_code, detail=str(e)) from e
 
-@router.post("/login")
+@router.post("/login", response_model=AccessTokenRead)
 def login(form_data:OAuth2PasswordRequestForm=Depends(), _:None=Depends(rate_limit(10,60,ip_key)), db:Session=Depends(get_db)) -> JSONResponse:
     # Per-account limit on failed logins. Checked before the password, so the 429 is the same
     # whether or not the account exists or the password is right.
@@ -41,13 +41,13 @@ def login(form_data:OAuth2PasswordRequestForm=Depends(), _:None=Depends(rate_lim
         raise ApiHTTPException(status_code=401, detail="Invalid credentials", code="invalid_credentials")
     clear_login_failures(form_data.username)
     token = AuthService.create_tokens(db, db_user)
-    response = JSONResponse(content={"access_token": token["access_token"]})
+    response = JSONResponse(content=AccessTokenRead(access_token=token["access_token"]).model_dump())
     # SameSite=None (requires Secure) because the frontend is on a different site; a Lax cookie
     # wouldn't be sent with the frontend's fetch to POST /account/refresh.
     response.set_cookie("refresh_token", token["refresh_token"], httponly=True, secure=True, samesite="none")
     return response
 
-@router.post("/refresh")
+@router.post("/refresh", response_model=SessionRenewedRead)
 def refresh(request:Request, _:None=Depends(rate_limit(10,60,ip_key)), db:Session=Depends(get_db)) -> JSONResponse:
     token = request.cookies.get("refresh_token")
     if not token:
@@ -56,7 +56,8 @@ def refresh(request:Request, _:None=Depends(rate_limit(10,60,ip_key)), db:Sessio
     if not user:
         raise ApiHTTPException(status_code=401, detail="Invalid or expired refresh token", code="invalid_refresh_token")
     new_token = AuthService.create_tokens(db, user)
-    response = JSONResponse(content={"msg":"Token refreshed successfully", "access_token":new_token["access_token"]})
+    body = SessionRenewedRead(msg="Token refreshed successfully", access_token=new_token["access_token"])
+    response = JSONResponse(content=body.model_dump())
     response.set_cookie("refresh_token", new_token["refresh_token"], httponly=True, secure=True, samesite="none")
     return response
 

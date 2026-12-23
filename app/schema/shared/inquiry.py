@@ -1,7 +1,9 @@
 import uuid
 from enum import Enum
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import EmailStr, Field
+
+from app.schema.base import ApiModel
 
 
 class InquiryTopic(str, Enum):
@@ -28,7 +30,7 @@ _TOPIC_LABELS = {
 }
 
 
-class InquiryCreate(BaseModel):
+class InquiryCreate(ApiModel):
     # Stripped before the length check, so whitespace-only content is rejected.
     model_config = {"str_strip_whitespace": True}
 
@@ -38,6 +40,6 @@ class InquiryCreate(BaseModel):
     content: str = Field(..., min_length=5, max_length=2000)
 
 
-class InquiryCreated(BaseModel):
+class InquiryCreated(ApiModel):
     id: uuid.UUID
     msg: str

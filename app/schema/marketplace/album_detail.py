@@ -3,14 +3,16 @@ from datetime import date
 from enum import Enum
 from typing import Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import Field, model_validator
+
+from app.schema.base import ApiModel
 
 
 class ReleaseFormat(str, Enum):
     physical = "physical"
     digital = "digital"
 
-class AlbumDetailBase(BaseModel):
+class AlbumDetailBase(ApiModel):
     release_date: date | None = None
     track_count: int | None = Field(None, gt=0)
     format: ReleaseFormat = ReleaseFormat.physical

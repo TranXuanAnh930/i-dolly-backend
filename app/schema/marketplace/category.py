@@ -1,9 +1,11 @@
 import uuid
 
-from pydantic import BaseModel, Field
+from pydantic import Field
+
+from app.schema.base import ApiModel
 
 
-class CategoryBase(BaseModel):
+class CategoryBase(ApiModel):
     name:str = Field(..., min_length=1, max_length=100)
 
 class CategoryCreate(CategoryBase):

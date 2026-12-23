@@ -1,10 +1,10 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel
+from app.schema.base import ApiModel
 
 
-class LotteryResult(BaseModel):
+class LotteryResult(ApiModel):
     concert_id: uuid.UUID
     won_user_ids: list[uuid.UUID]
     lost_user_ids: list[uuid.UUID]

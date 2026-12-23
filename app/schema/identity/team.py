@@ -4,17 +4,18 @@ import uuid
 from datetime import datetime
 from enum import Enum
 
-from pydantic import BaseModel, EmailStr, Field, model_validator
+from pydantic import EmailStr, Field, model_validator
 
+from app.schema.base import ApiModel
 from app.schema.identity.user import CompanyRole, UserOut
 
 
-class InvitationCreate(BaseModel):
+class InvitationCreate(ApiModel):
     email: EmailStr
     company_role: CompanyRole
 
 
-class InvitationRead(BaseModel):
+class InvitationRead(ApiModel):
     id: uuid.UUID
     company_id: uuid.UUID
     email: str
@@ -27,7 +28,7 @@ class InvitationRead(BaseModel):
     model_config = {"from_attributes": True}
 
 
-class InvitationPreview(BaseModel):
+class InvitationPreview(ApiModel):
     """What the accept page shows before the invitee picks a name and password."""
     company_name: str
     email: str
@@ -35,13 +36,13 @@ class InvitationPreview(BaseModel):
     expires_at: datetime
 
 
-class InvitationAccept(BaseModel):
+class InvitationAccept(ApiModel):
     token: str = Field(..., min_length=1, max_length=200)
     name: str = Field(..., min_length=1, max_length=100)
     password: str = Field(..., min_length=6, max_length=128)
 
 
-class MemberRead(BaseModel):
+class MemberRead(ApiModel):
     id: uuid.UUID
     name: str
     email: str
@@ -52,7 +53,7 @@ class MemberRead(BaseModel):
     model_config = {"from_attributes": True}
 
 
-class MemberUpdate(BaseModel):
+class MemberUpdate(ApiModel):
     company_role: CompanyRole
 
 
@@ -62,7 +63,7 @@ class AccountType(str, Enum):
     fan = "fan"
 
 
-class AdminUserUpdate(BaseModel):
+class AdminUserUpdate(ApiModel):
     """Fields left out (or null) are unchanged. `role` takes the user off their company, so it
     can't be combined with `company_role`."""
     is_active: bool | None = None
@@ -78,7 +79,7 @@ class AdminUserUpdate(BaseModel):
         return self
 
 
-class AdminUsersPage(BaseModel):
+class AdminUsersPage(ApiModel):
     page: int
     limit: int
     count: int

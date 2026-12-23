@@ -13,6 +13,7 @@ from .team import (
     MemberUpdate,
 )
 from .user import (
+    AccessTokenRead,
     ChangePasswordRequest,
     CompanyMembership,
     CompanyRole,
@@ -20,6 +21,7 @@ from .user import (
     MakeAdminRequest,
     ManagerCreate,
     MeOut,
+    SessionRenewedRead,
     SetPasswordRequest,
     User,
     UserCreate,
@@ -37,6 +39,8 @@ __all__ = [
     "CompanyRole",
     "CompanyMembership",
     "MeOut",
+    "AccessTokenRead",
+    "SessionRenewedRead",
     "ChangePasswordRequest",
     "ForgotPasswordRequest",
     "SetPasswordRequest",

@@ -8,11 +8,12 @@
 作り、その後セクションごとに実際のエンドポイントにつなぎ込めます。
 
 `app/router/` と `app/schema/` の実際のルート／スキーマ定義から生成したもの（手で書き写したものではない）なので、
-以下のメソッド／パス／パラメータ名はコードと正確に一致します。`response_model` を宣言しているエンドポイントの
-レスポンスの *形* は Pydantic で強制されており信頼できます。`response_model` を持たず素の dict や ORM オブジェクトを
-返すエンドポイントもいくつかあり（エンドポイントごとに記載）— その形はサービス／ルーターの実際の `return` 文から
-記述していますが、FastAPI が強制しているわけではないので、契約ではなく「現時点での最善の記述」として扱ってください。
-「フロントエンドでは未使用」と記したルートは、ルーターのソースにも同じコメントがあります。
+以下のメソッド／パス／パラメータ名はコードと正確に一致します。すべてのルートが `response_model` を宣言しており、
+レスポンスのすべてのフィールドは常に返されます（値がなければ `null`）。「フロントエンドでは未使用」と記したルートは、
+ルーターのソースにも同じコメントがあります。
+
+機械可読な版はリポジトリのルートの `openapi.json` で、フロントエンドはここから型を生成します。ルートやスキーマを
+変えたら `make openapi` を実行してファイルをコミットしてください。古いままだとユニットテストが失敗します。
 
 ## 0. 規約
 
@@ -251,22 +252,21 @@ Redis でキャッシュされている（TTL 5 分、書き込み時に無効�
 OAuth2 のパスワードグラント — すべての 🔒 エンドポイントのためのトークンの入手元。
 - リクエスト: `application/x-www-form-urlencoded`（JSON ではなく OAuth2 のフォーム）— `username`（このフィールドに
   ユーザーの **メールアドレス** を送る）、`password`
-- レスポンス: スキーマで強制されていない。標準的なトークンのペア（`access_token`、`refresh_token`、`token_type`）
+- レスポンス（`AccessTokenRead`）: `access_token` と、`refresh_token` の Cookie（httponly。ボディには決して含めない）
 - UI: ログインページ。レート制限あり（10/分/IP）。加えて、メールアドレスごとに 15 分あたり 5 回の失敗まで:
   それ以降は、期間が終わるまで、正しいパスワードでもそのメールアドレスのログインはすべて 429
   `too_many_login_attempts` を返す。「しばらくしてからもう一度お試しください」と表示する。
 
 ### `POST /account/refresh` 🔓
 リフレッシュトークンを新しいアクセストークンと交換する。
-- リクエスト: リクエストからリフレッシュトークンを読む（`Request` パラメータ、宣言されたボディのスキーマはない —
-  つなぎ込む前に、現在の Cookie／ボディの規約を `/docs` で確認すること）
-- レスポンス: スキーマで強制されていない。新しいトークンのペア
+- リクエスト: ボディなし。リフレッシュトークンは Cookie から読むので、credentials 付きで送る
+- レスポンス（`SessionRenewedRead`）: `msg`、`access_token` と、新しい `refresh_token` の Cookie
 - UI: アクセストークンの期限切れ時のバックグラウンドでの呼び出しで、ユーザー向けの画面ではない
 
 ### `POST /account/verify-request` 🔒 fan
 現在のユーザーにメール認証のリンクを送る／再送する。
 - リクエスト: なし
-- レスポンス: スキーマで強制されていない
+- レスポンス（`MessageResponse`）: `msg`
 - UI: 「認証メールを再送」ボタン（例:「メールアドレスを認証してください」のバナー上）
 
 ### `GET /account/verify` 🔓
@@ -289,7 +289,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 
 ### `PUT /profile/change-password` 🔒 fan
 - リクエスト（`ChangePasswordRequest`）: `old_password`（str）、`new_password`（str、6〜128 文字）
-- レスポンス: `{"msg": "Password changed successfully", "access_token": "..."}` と新しい `refresh_token` の Cookie —
+- レスポンス（`SessionRenewedRead`）: `msg`、`access_token` と新しい `refresh_token` の Cookie —
   `POST /account/refresh` と同じ。変更前に発行されたリフレッシュトークンはすべて失効するので、呼び出し元はこの
   リクエストを credentials 付きで送り（Cookie を受け取るため）、返されたアクセストークンに切り替える必要がある。
   そうしないと、現在のアクセストークンの期限が切れた時点でログアウトされる。未使用のパスワードリセットのリンクも
@@ -333,7 +333,7 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 ### `POST /profile/logout` 🔓
 現在のリフレッシュトークンを無効にする。
 - リクエスト: なし（`Request` から読む）
-- レスポンス: スキーマで強制されていない
+- レスポンス（`MessageResponse`）: `msg`
 - UI: ログアウトボタン
 
 ### `DELETE /profile/delete` 🔒 fan
@@ -1218,13 +1218,13 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 
 ### `POST /cart/add_cart` 🔒 fan
 - リクエスト（`CartItem`）: `product_id`（uuid）、`quantity`（int、≥1）
-- レスポンス: スキーマで強制されていない。生の `Cart` の行（`id`、`product_id`、`quantity`、`user_id`、`price`、
+- レスポンス（`CartRead`）: カートの行（`id`、`product_id`、`quantity`、`user_id`、`price`、
   `total_price`）— すでにカートにある商品を追加すると、重複した行を作るのではなく数量が増える
 - エラー: 商品が存在しない、または無効化されていれば `404`。`400` `insufficient_stock`
 - UI: 商品が表示されるあらゆる場所の「カートに追加」ボタン
 
 ### `GET /cart/see_cart` 🔒 fan
-- レスポンス: スキーマで強制されていない。`{"items": [Cart...], "total_price": int}`
+- レスポンス（`CartDetailRead`）: `{"items": [CartRead...], "total_price": int}`
 - UI: カートページ／カートのドロワー
 
 ### `DELETE /cart/delete_cart/{cart_id}` 🔒 fan
@@ -1286,16 +1286,14 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - UI: 注文の詳細ページ
 
 ### `GET /order/shipping_status/{order_id}` 🔒 fan
-- レスポンス: スキーマで強制されていない（生の `shipping_status` の行）。`ShippingStatusResponse` の形 — `status`、
-  `updated_at`（`status` が最後に変わった時刻）
+- レスポンス（`ShippingStatusRead`）: `id`、`order_id`、`status`、`updated_at`（`status` が最後に変わった時刻）
 - UI: 注文の詳細ページ — 配送の追跡
 
 ### `PATCH /order/update_shipping_status/{order_id}` 🔒 `platform.orders`
 自由な上書き — 後戻りを含め、任意のステータスを設定できる。日常の発送処理の経路ではなく、手動の修正ツールである。
 そちらは下の `PATCH /order/{order_id}/ship` を参照。
 - リクエスト（`ShippingStatus` enum）: `"pending" | "processing" | "shipped" | "delivered" | "cancelled"`
-- レスポンス: スキーマで強制されていない（型ヒントには `Order` とあるが、上の `GET` と同じ形の生の `shipping_status`
-  の行 — サービスは注文ではなく `shipping_status` の行を返す）
+- レスポンス（`ShippingStatusRead`）: 注文ではなく、上の `GET` と同じ配送のステータス
 - 注文がすでに `cancelled` なら `400`。注文が `confirmed` でなく、新しいステータスが `"cancelled"` 以外の場合も
   `400`（`order_not_paid`）
 - UI: 管理者 — 発送処理／配送のダッシュボード、手動の上書き

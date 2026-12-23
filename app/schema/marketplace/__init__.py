@@ -25,7 +25,7 @@ from .products import (
     ProductWithDetailCreate,
     StorePageRead,
 )
-from .shipping import ShippingAddress, ShippingBase, ShippingStatus, ShippingStatusResponse
+from .shipping import ShippingAddress, ShippingBase, ShippingStatus, ShippingStatusRead, ShippingStatusResponse
 
 __all__ = [
     "AlbumDetailBase",
@@ -79,5 +79,6 @@ __all__ = [
     "ShippingBase",
     "ShippingAddress",
     "ShippingStatus",
+    "ShippingStatusRead",
     "ShippingStatusResponse",
 ]

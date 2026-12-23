@@ -1932,6 +1932,24 @@ newly introduced.
       rounding, the line backfill, the column types, the downgrade).
     - Mutations caught: summing `price * quantity` again, and accepting a `float` price.
     - Verified: 900 unit and 681 integration tests pass, ruff clean.
+83. **The API schema is committed and checked** (phase 3 of the frontend's
+    `docs/plans/typescript.md`; the frontend generates its types from it).
+    - `openapi.json` at the repo root, written by `make openapi` (`scripts/export_openapi.py`), so an
+      API change shows in the PR's diff. The schema holds the version, so a release rewrites it too.
+    - The six routes without a `response_model` have one: login (`AccessTokenRead`), refresh and
+      change-password (`SessionRenewedRead`), add to cart (`CartRead`), and the two shipping status
+      routes (`ShippingStatusRead`). The JSON they return is unchanged. `api-spec.md` wrongly said that
+      login returns the refresh token in the body.
+    - All schemas inherit `ApiModel`, which marks response fields with a default as required: 27
+      response models changed in the schema, and no request model did.
+    - Tests: `tests/unit/test_openapi.py` (the file matches the app, every route has a response model,
+      every response field is required, request defaults stay optional);
+      `tests/integration/test_response_shapes.py` (the exact fields of the six routes).
+    - Mutations caught: renaming `line_total` without rewriting the file, dropping a
+      `response_model`, turning the `ApiModel` setting off, and a response model on plain `BaseModel`.
+    - Verified: 1088 unit and 684 integration tests pass, ruff clean.
+    - Limitation: nothing blocks a backend change whose frontend types weren't regenerated. The
+      frontend's CI prints a warning when they differ.
 
 ## 5. Deliberately deferred — next phase, not forgotten
 
