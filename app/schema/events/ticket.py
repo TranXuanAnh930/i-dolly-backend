@@ -66,7 +66,7 @@ class TicketSaleRead(BaseModel):
     ticket_id: uuid.UUID
     tier: TicketTier
     status: TicketStatus
-    price: float
+    price: int
     source: SaleMethod  # derived from the ticket type's sale method
     created_at: datetime
 

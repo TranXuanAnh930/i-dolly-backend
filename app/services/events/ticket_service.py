@@ -175,7 +175,7 @@ class TicketService:
                 "You have a pending or won lottery application for this concert — resolve it before buying a direct-sale ticket"
             )
 
-        total_amount = with_tax(float(ticket_type.price))
+        total_amount = with_tax(ticket_type.price)
         if data.amount != total_amount:
             raise PaymentAmountMismatch("Payment amount does not match ticket price!")
 
@@ -228,7 +228,7 @@ class TicketService:
             CacheInvalidation.delete_cached_concert_detail(ticket_type.concert_id)
             raise TicketNotPayableError("The payment deadline for this ticket has passed", code="payment_deadline_passed")
 
-        total_amount = with_tax(float(ticket_type.price))
+        total_amount = with_tax(ticket_type.price)
         if data.amount != total_amount:
             raise PaymentAmountMismatch("Payment amount does not match ticket price!")
 

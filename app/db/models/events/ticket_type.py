@@ -7,7 +7,6 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     Integer,
-    Numeric,
     UniqueConstraint,
     func,
 )
@@ -25,7 +24,7 @@ class TicketType(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, index=True, default=uuid.uuid4)
     concert_id = Column(UUID(as_uuid=True), ForeignKey("concerts.id", onupdate="CASCADE", ondelete="CASCADE"), nullable=False)
     tier = Column(Enum(TicketTier, name="ticket_tier_enum"), nullable=False)
-    price = Column(Numeric(10, 2), nullable=False)
+    price = Column(Integer, nullable=False)  # yen, tax-exclusive
     total_quantity = Column(Integer, nullable=False)
     sold_quantity = Column(Integer, nullable=False, server_default="0")
     sale_method = Column(Enum(SaleMethod, name="sale_method_enum"), nullable=False, server_default="lottery")

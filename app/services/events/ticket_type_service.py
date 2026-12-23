@@ -59,11 +59,10 @@ class TicketTypeService:
                 raise BadRequestError("total_quantity cannot be less than sold_quantity")
             db_tt.total_quantity = data.total_quantity
         if data.price is not None:
-            # Only admins can change a ticket's price after creation. Rounded before comparing because
-            # the DB value is a Decimal and the input is a float.
-            if current_user.role == UserRole.manager and round(float(db_tt.price), 2) != round(data.price, 2):
+            # Only admins can change a ticket's price after creation.
+            if current_user.role == UserRole.manager and db_tt.price != data.price:
                 raise ForbiddenError("Managers cannot change ticket price after creation — ask an admin")
-            changes = audit.diff({"price": round(float(db_tt.price), 2)}, {"price": round(data.price, 2)})
+            changes = audit.diff({"price": db_tt.price}, {"price": data.price})
             if changes:
                 audit.record(db, current_user, AuditAction.ticket_type_price_changed, AuditTarget.ticket_type, db_tt.id,
                              company_id=concert.company_id, changes=changes)

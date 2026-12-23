@@ -12,11 +12,11 @@ class CartOut(CartItem):
 
 class CartRead(CartOut):
     id : uuid.UUID
-    total_price : float
-    price : float
+    total_price : int
+    price : int
 
     model_config = {"from_attributes": True}
 
 class CartDetailRead(BaseModel):
     items: list[CartRead]
-    total_price: float
+    total_price: int

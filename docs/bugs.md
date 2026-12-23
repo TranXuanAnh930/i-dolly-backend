@@ -363,10 +363,19 @@ still hold. That pass corrected line references, added the **Review** notes belo
   scoped correctly.
   **FIXED** (`project_status.md` §4 item 48): all six require `require_manager_or_admin`, are
   rate-limited (`30/60s`, `user_key`), and a manager only gets their own company's rows.
+- [x] **44. Order lines don't add up to what was charged.** Checkout taxes each cart line
+  (`with_tax(unit * qty)`) for the total, but stored each order item's taxed *unit* price, and the
+  manager's order page and product sales multiplied it back (`price * quantity`). For 2 x ¥15 the fan
+  paid ¥33 and managers saw ¥34. Prices that are multiples of ¥10 never hit it, so the seed data hid
+  it. Found 2026-12-23 while planning integer yen.
+  **FIXED** (`project_status.md` §4 item 82): `orders_items.line_total` stores what was charged for
+  the line, backfilled so each order's lines add up to its total, and every total shown is summed
+  from it.
 
 ## 🔵 Code smells
 
-- Money as `float` (`total_price=float(...)`, `with_tax(float(...))`).
+- ~~Money as `float` (`total_price=float(...)`, `with_tax(float(...))`)~~ — fixed: every price and
+  total is whole yen (`project_status.md` §4 item 82, `plans/integer-yen.md`).
 - ~~Read-only `/payment/status/*` endpoints use `PATCH`~~ — fixed: they're `GET` (frontend
   `payment.service.js` must switch in the same release).
 - ~~Empty lists return 404~~ — fixed: every list endpoint returns `[]` and page endpoints an
@@ -394,7 +403,7 @@ still hold. That pass corrected line references, added the **Review** notes belo
 
 Fixed so far: #1, #2, #3, #4, #5, #6 (mitigated), #7, #9, #10, #11, #12, #13, #14 (mitigated), #15,
 #16, #17, #18, #19, #20, #21, #22, #23, #25, #26, #27, #28, #29, #31, #32, #33, #34, #35, #36
-(checkout; the capture half is in #8), #37, #38, #39, #40, #41, #42, #43, and nine code smells.
+(checkout; the capture half is in #8), #37, #38, #39, #40, #41, #42, #43, #44, and ten code smells.
 
 1. ~~Quick wins: #10, #15, #16, #17~~ (done).
 2. ~~New quick wins: #26 require `confirmed` before shipping; #14 remove or disable the cancel

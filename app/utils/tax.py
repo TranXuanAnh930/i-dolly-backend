@@ -1,8 +1,11 @@
-# Japan's consumption tax. Prices are stored tax-exclusive; must match the frontend's tax.js.
-TAX_RATE = 0.1
+# Japan's consumption tax. Prices are stored tax-exclusive, in whole yen; must match the frontend's
+# tax.js.
+TAX_RATE_PERCENT = 10
+
+# Upper bound for a unit price, so a price times a cart quantity stays far inside the columns' range.
+MAX_PRICE_YEN = 10_000_000
 
 
-def with_tax(amount: float) -> int:
-    # Round half up like JS Math.round (Python's round() rounds half to even), so the amount matches
-    # the frontend's exactly.
-    return int(amount * (1 + TAX_RATE) + 0.5)
+def with_tax(amount: int) -> int:
+    """Tax-inclusive yen for a tax-exclusive amount, rounded half up (like JS Math.round)."""
+    return (amount * (100 + TAX_RATE_PERCENT) + 50) // 100
