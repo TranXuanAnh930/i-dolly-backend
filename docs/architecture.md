@@ -72,6 +72,12 @@ on `payment_service` crosses that boundary on purpose.
    `*Read`/`*Out`/`*Response`, `*Update`) — response shapes are always separate classes from the
    ORM model, never the ORM model returned directly.
 
+   Schemas inherit `ApiModel` (`app/schema/base.py`), not Pydantic's `BaseModel`: it marks a response
+   field with a default as required in the OpenAPI schema, because it is always sent. `openapi.json`
+   is that schema, committed for the frontend to generate its types from. `make openapi` rewrites it,
+   and `tests/unit/test_openapi.py` fails when it is out of date, when a route has no
+   `response_model`, or when a response field is optional.
+
    A generic ack response (`{"msg": "..."}`) uses `app/schema/common.py::MessageResponse` with
    `response_model=MessageResponse`. It lives outside every domain the same way
    `app/exception/common.py` does, since it's genuinely cross-domain. Page-shaped service
@@ -398,5 +404,5 @@ to Render on `main`.
     rather than `Literal`, per the bullet just above.
   - **FastAPI gotcha**: a route's own return-type annotation becomes an implicit response schema
     when the decorator has no `response_model=`. A bare SQLAlchemy ORM class there crashes the app
-    at import time. If a route has no `response_model=` and its real return type isn't
-    Pydantic-serializable, set `response_model=None` explicitly.
+    at import time. Always declare a `response_model=` (tested, see §2), also on a route that returns
+    a `JSONResponse` to set a cookie: FastAPI doesn't check that body, so build it from the model.

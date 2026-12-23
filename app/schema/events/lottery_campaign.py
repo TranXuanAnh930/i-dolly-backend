@@ -3,8 +3,9 @@ from datetime import datetime
 from enum import Enum
 from typing import Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import Field, model_validator
 
+from app.schema.base import ApiModel
 from app.schema.events.ticket_type import TicketTypeRead
 
 
@@ -14,7 +15,7 @@ class CampaignStatus(str, Enum):
     completed = "completed"
     cancelled = "cancelled"
 
-class LotteryCampaignBase(BaseModel):
+class LotteryCampaignBase(ApiModel):
     entry_start_at: datetime
     entry_end_at: datetime
     payment_deadline_hours: int = Field(48, gt=0)

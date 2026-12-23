@@ -1,10 +1,12 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import Field
+
+from app.schema.base import ApiModel
 
 
-class LotteryPreferenceRead(BaseModel):
+class LotteryPreferenceRead(ApiModel):
     id: uuid.UUID
     concert_id: uuid.UUID
     user_id: uuid.UUID
@@ -14,7 +16,7 @@ class LotteryPreferenceRead(BaseModel):
 
     model_config = {"from_attributes": True}
 
-class LotteryPreferenceSet(BaseModel):
+class LotteryPreferenceSet(ApiModel):
     """A fan's full ranked list of tiers for one concert, replacing any previous ranking.
     Rank is the list position (starting at 1)."""
     concert_id: uuid.UUID

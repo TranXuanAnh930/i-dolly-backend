@@ -1,9 +1,11 @@
 import uuid
 
-from pydantic import BaseModel, Field
+from pydantic import Field
+
+from app.schema.base import ApiModel
 
 
-class IdolColorBase(BaseModel):
+class IdolColorBase(ApiModel):
     name: str = Field(..., min_length=1, max_length=100)
     hex_code: str = Field(..., pattern=r"^#[0-9A-Fa-f]{6}$")
 

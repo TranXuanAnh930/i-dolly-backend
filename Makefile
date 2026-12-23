@@ -7,7 +7,7 @@ APP     ?= app
 EXEC    := $(COMPOSE) exec $(APP)
 
 .PHONY: help env install-dev up up-d build down stop restart logs ps shell \
-        migrate migration downgrade seed seed-ja test cov lint lint-fix compile check clean
+        migrate migration downgrade seed seed-ja openapi test cov lint lint-fix compile check clean
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | \
@@ -64,6 +64,10 @@ seed: ## Seed sample data (English) — idempotent
 
 seed-ja: ## Seed sample data (Japanese) — use instead of `seed`, not both
 	$(EXEC) python scripts/seed_ja.py
+
+# --- API schema --------------------------------------------------------------
+openapi: ## Rewrite openapi.json after changing a route or schema (then commit it)
+	$(EXEC) python scripts/export_openapi.py
 
 # --- Quality -----------------------------------------------------------------
 test: ## Run the test suite in the app container; pass args with `make test a="-k lottery"`

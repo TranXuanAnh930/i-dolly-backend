@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from enum import Enum
 
-from pydantic import BaseModel
+from app.schema.base import ApiModel
 
 
 class AuditAction(str, Enum):
@@ -42,7 +42,7 @@ class AuditTarget(str, Enum):
     ticket = "ticket"
 
 
-class AuditEventRead(BaseModel):
+class AuditEventRead(ApiModel):
     id: uuid.UUID
     occurred_at: datetime
     actor_id: uuid.UUID | None
@@ -54,7 +54,7 @@ class AuditEventRead(BaseModel):
     changes: dict | None
 
 
-class AuditPage(BaseModel):
+class AuditPage(ApiModel):
     page: int
     limit: int
     count: int

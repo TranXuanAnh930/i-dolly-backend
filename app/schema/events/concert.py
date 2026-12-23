@@ -2,8 +2,9 @@ import uuid
 from datetime import datetime
 from enum import Enum
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
+from app.schema.base import ApiModel
 from app.schema.events.direct_sale_campaign import DirectSaleCampaignRead
 from app.schema.events.lottery_campaign import LotteryCampaignRead
 from app.schema.events.lottery_preference import LotteryPreferenceRead
@@ -18,7 +19,7 @@ class ConcertStatus(str, Enum):
     completed = "completed"
     cancelled = "cancelled"
 
-class ConcertBase(BaseModel):
+class ConcertBase(ApiModel):
     venue_id: uuid.UUID
     title: str = Field(..., min_length=1, max_length=300)
     description: str | None = None
@@ -41,12 +42,12 @@ class ConcertRead(ConcertBase):
 
     model_config = {"from_attributes": True}
 
-class ConcertPerformerAssign(BaseModel):
+class ConcertPerformerAssign(ApiModel):
     concert_id: uuid.UUID
     idol_id: uuid.UUID | None = None
     group_id: uuid.UUID | None = None
 
-class ConcertPerformerRead(BaseModel):
+class ConcertPerformerRead(ApiModel):
     id: uuid.UUID
     concert_id: uuid.UUID
     idol_id: uuid.UUID | None
@@ -59,21 +60,21 @@ class ConcertPerformerRead(BaseModel):
 class ConcertWithVenue(ConcertRead):
     venue: VenueRead
 
-class EventsPageRead(BaseModel):
+class EventsPageRead(ApiModel):
     concerts: list[ConcertWithVenue]
 
 # One idol in a concert's lineup (group credits expanded to members by concert_service).
-class LineupIdol(BaseModel):
+class LineupIdol(ApiModel):
     id: uuid.UUID
     name: str
     profile_image_url: str | None = None
     color_hex: str | None = None
 
-class PerformingGroupMini(BaseModel):
+class PerformingGroupMini(ApiModel):
     id: uuid.UUID
     name: str
 
-class ConcertDetailRead(BaseModel):
+class ConcertDetailRead(ApiModel):
     concert: ConcertRead
     venue: VenueRead
     ticket_types: list[TicketTypeRead]
@@ -90,6 +91,6 @@ class ConcertDetailRead(BaseModel):
 
 # --- manager/admin settings page. Venues are listed separately so unbooked venues still appear
 # in the form's dropdown. An empty list is a normal result, not a 404.
-class ManagerEventsPageRead(BaseModel):
+class ManagerEventsPageRead(ApiModel):
     concerts: list[ConcertRead]
     venues: list[VenueRead]

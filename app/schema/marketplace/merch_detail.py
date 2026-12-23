@@ -2,10 +2,12 @@ import uuid
 from datetime import datetime
 from typing import Self
 
-from pydantic import BaseModel, model_validator
+from pydantic import model_validator
+
+from app.schema.base import ApiModel
 
 
-class MerchDetailBase(BaseModel):
+class MerchDetailBase(ApiModel):
     edition: str | None = None
     color_id: uuid.UUID | None = None
 

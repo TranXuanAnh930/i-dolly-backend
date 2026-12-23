@@ -17,6 +17,7 @@ from app.schema.identity import (
     MakeAdminRequest,
     ManagerCreate,
     MeOut,
+    SessionRenewedRead,
     SetPasswordRequest,
     UserOut,
 )
@@ -29,7 +30,7 @@ router = APIRouter(prefix="/profile", tags=["Profile"])
 def me(user:Users=Depends(get_current_user), _:None=Depends(rate_limit(60,60,user_key))) -> MeOut:
     return UserService.profile(user)
 
-@router.put("/change-password")
+@router.put("/change-password", response_model=SessionRenewedRead)
 def change_password(payload:ChangePasswordRequest, user:Users=Depends(get_current_user), _:None=Depends(rate_limit(5,60,user_key)), db:Session=Depends(get_db)) -> JSONResponse:
     result = UserService.change_password_process(db, user, payload.old_password, payload.new_password)
     if not result:
@@ -37,7 +38,8 @@ def change_password(payload:ChangePasswordRequest, user:Users=Depends(get_curren
     # Every refresh token was just revoked; give the caller a fresh session, same shape as
     # POST /account/refresh, so they stay logged in and any other copy of the old token is dead.
     token = AuthService.create_tokens(db, user)
-    response = JSONResponse(content={"msg": "Password changed successfully", "access_token": token["access_token"]})
+    body = SessionRenewedRead(msg="Password changed successfully", access_token=token["access_token"])
+    response = JSONResponse(content=body.model_dump())
     response.set_cookie("refresh_token", token["refresh_token"], httponly=True, secure=True, samesite="none")
     return response
 

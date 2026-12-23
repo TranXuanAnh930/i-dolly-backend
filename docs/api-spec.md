@@ -8,12 +8,13 @@ the backend exposes today, grouped by the page a frontend would use it from, so 
 against a page inventory and then wired to real endpoints one section at a time.
 
 Generated from the live route/schema definitions in `app/router/` and `app/schema/` (not hand
-transcribed), so method/path/param names below match the code exactly. Response *shapes* for
-endpoints that declare a `response_model` are Pydantic-enforced and reliable. A few endpoints
-return a plain dict or ORM object with no `response_model` (noted per-endpoint below) — their
-shape is documented from the actual `return` statement in the service/router, but FastAPI isn't
-enforcing it, so treat those as "best current description," not a contract. Routes marked
-"Not used by the frontend" carry that comment in the router source too.
+transcribed), so method/path/param names below match the code exactly. Every route declares a
+`response_model`, and every field of a response is always sent (`null` when there is no value).
+Routes marked "Not used by the frontend" carry that comment in the router source too.
+
+The machine-readable version is `openapi.json` at the repo root, which the frontend generates its
+types from. After changing a route or a schema, run `make openapi` and commit the file; a unit test
+fails while it is out of date.
 
 ## 0. Conventions
 
@@ -261,22 +262,22 @@ Create a new user account (role defaults to `fan` — nothing here lets a caller
 OAuth2 password grant — the token source for every 🔒 endpoint.
 - Request: `application/x-www-form-urlencoded` (OAuth2 form, not JSON) — `username` (send the
   user's **email** in this field), `password`
-- Response: not schema-enforced; standard token pair (`access_token`, `refresh_token`, `token_type`)
+- Response (`AccessTokenRead`): `access_token`, plus the `refresh_token` cookie (httponly; never in the
+  body)
 - UI: Login page. Rate-limited (10/min/IP). Also 5 failed attempts per email per 15 minutes: after
   that every login for the email returns 429 `too_many_login_attempts`, even with the right
   password, until the window ends. Show a "try again later" message.
 
 ### `POST /account/refresh` 🔓
 Exchange a refresh token for a new access token.
-- Request: reads the refresh token from the request (`Request` param, no declared body schema —
-  check current cookie/body convention against `/docs` before wiring)
-- Response: not schema-enforced; new token pair
+- Request: no body; the refresh token is read from its cookie, so send credentials
+- Response (`SessionRenewedRead`): `msg`, `access_token`, plus a new `refresh_token` cookie
 - UI: silent background call on access-token expiry, not a user-facing screen
 
 ### `POST /account/verify-request` 🔒 fan
 Send/resend the email-verification link to the current user.
 - Request: none
-- Response: not schema-enforced
+- Response (`MessageResponse`): `msg`
 - UI: "Resend verification email" button (e.g. on a "please verify your email" banner)
 
 ### `GET /account/verify` 🔓
@@ -300,7 +301,7 @@ Confirm an email via the token from the verification link.
 
 ### `PUT /profile/change-password` 🔒 fan
 - Request (`ChangePasswordRequest`): `old_password` (str), `new_password` (str, 6–128 chars)
-- Response: `{"msg": "Password changed successfully", "access_token": "..."}`, plus a new
+- Response (`SessionRenewedRead`): `msg`, `access_token`, plus a new
   `refresh_token` cookie — same as `POST /account/refresh`. Every refresh token issued before the
   change is revoked, so the caller must send this request with credentials (to receive the
   cookie) and switch to the returned access token, or they'll be logged out when the current
@@ -346,7 +347,7 @@ Managers now join through an invitation (`POST /admin/companies/{id}/invitations
 ### `POST /profile/logout` 🔓
 Invalidates the current refresh token.
 - Request: none (reads from `Request`)
-- Response: not schema-enforced
+- Response (`MessageResponse`): `msg`
 - UI: logout button
 
 ### `DELETE /profile/delete` 🔒 fan
@@ -1263,14 +1264,14 @@ rename.)
 
 ### `POST /cart/add_cart` 🔒 fan
 - Request (`CartItem`): `product_id` (uuid), `quantity` (int, ≥1)
-- Response: not schema-enforced; the raw `Cart` row (`id`, `product_id`, `quantity`, `user_id`,
+- Response (`CartRead`): the cart row (`id`, `product_id`, `quantity`, `user_id`,
   `price`, `total_price`) — adding an item already in the cart increments its quantity rather
   than creating a duplicate row
 - Errors: `404` if the product doesn't exist or has been deactivated, `400` `insufficient_stock`
 - UI: "Add to cart" button anywhere a product is shown
 
 ### `GET /cart/see_cart` 🔒 fan
-- Response: not schema-enforced; `{"items": [Cart...], "total_price": int}`
+- Response (`CartDetailRead`): `{"items": [CartRead...], "total_price": int}`
 - UI: cart page / cart drawer
 
 ### `DELETE /cart/delete_cart/{cart_id}` 🔒 fan
@@ -1334,8 +1335,8 @@ follow up with `GET /payment/status/order/{order_id}` (below) to fetch the payme
 - UI: order detail page
 
 ### `GET /order/shipping_status/{order_id}` 🔒 fan
-- Response: not schema-enforced (raw `shipping_status` row); `ShippingStatusResponse`-shaped —
-  `status`, `updated_at` (when `status` last changed)
+- Response (`ShippingStatusRead`): `id`, `order_id`, `status`, `updated_at` (when `status` last
+  changed)
 - UI: order detail page — shipping tracker
 
 ### `PATCH /order/update_shipping_status/{order_id}` 🔒 `platform.orders`
@@ -1343,8 +1344,7 @@ Free-form override — sets any status, including going backwards. A manual-corr
 everyday fulfillment path; see `PATCH /order/{order_id}/ship` below for that.
 - Request (`ShippingStatus` enum): `"pending" | "processing" | "shipped" | "delivered" |
   "cancelled"`
-- Response: not schema-enforced (raw `shipping_status` row, same shape as the `GET` above, despite
-  the type hint saying `Order` — the service returns the `shipping_status` row, not the order)
+- Response (`ShippingStatusRead`): the shipping status, as in the `GET` above, not the order
 - `400` if the order is already `cancelled`, or (`order_not_paid`) if the order isn't `confirmed`
   and the new status is anything other than `"cancelled"`
 - UI: admin — fulfillment/shipping dashboard, manual override

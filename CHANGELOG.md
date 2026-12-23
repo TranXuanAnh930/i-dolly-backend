@@ -7,7 +7,8 @@ the `/` response and in the OpenAPI docs (`/docs`). Work lands on `develop`, and
 commit on `main` named `release X.Y.Z`; there are no git tags.
 
 **To cut a release:** move the items under *Unreleased* into a new section, set `__version__` to
-the same number, then merge to `main` with the `release X.Y.Z` commit.
+the same number, run `make openapi` (the version is in `openapi.json`), then merge to `main` with
+the `release X.Y.Z` commit.
 
 Sections up to 1.4.2 were reconstructed on 2026-11-14 from the release commits on `main` and the
 `develop` commits that landed before each one, so they summarize rather than list every change.
@@ -29,6 +30,10 @@ version (its product form takes whole yen and its order page reads `line_total`)
 - **Fixed — order lines didn't add up to what was charged** (#44). Lines were shown as the taxed unit
   price times quantity, while checkout taxes each line: 2 x ¥15 was charged ¥33 and shown as ¥34.
   Existing orders are backfilled so their lines add up to their totals.
+- **Added — `openapi.json`, the committed API schema.** The frontend generates its types from it.
+  `make openapi` rewrites it, and CI fails when it doesn't match the app.
+- **Changed — every route declares its response model**, and the schema marks every response field as
+  required, since all of them are always sent. The JSON itself is unchanged.
 
 ## 1.6.0 — 2026-12-22
 

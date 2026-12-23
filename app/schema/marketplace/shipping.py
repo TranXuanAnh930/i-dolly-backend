@@ -2,10 +2,12 @@ import uuid
 from datetime import datetime
 from enum import Enum
 
-from pydantic import BaseModel, Field
+from pydantic import Field
+
+from app.schema.base import ApiModel
 
 
-class ShippingBase(BaseModel):
+class ShippingBase(ApiModel):
     address_line1:str = Field(..., min_length=1, max_length=300)
     address_line2:str | None = Field(None, max_length=300)
     city:str = Field(..., min_length=1, max_length=100)
@@ -26,9 +28,14 @@ class ShippingStatus(str, Enum):
     delivered = "delivered"
     cancelled = "cancelled"
 
-class ShippingStatusResponse(BaseModel):
+class ShippingStatusResponse(ApiModel):
     status : ShippingStatus
     # When the status last changed; set explicitly by OrderService on each status update.
     updated_at : datetime
 
     model_config = {"from_attributes" : True}
+
+class ShippingStatusRead(ShippingStatusResponse):
+    """The whole shipping_status row, for the routes about it alone."""
+    id : uuid.UUID
+    order_id : uuid.UUID

@@ -11,12 +11,12 @@ from app.deps.db import get_db
 from app.exception.common import ServiceError
 from app.exception.db_triggers import TriggerViolationError
 from app.schema.common import MessageResponse
-from app.schema.marketplace import CartDetailRead, CartItem
+from app.schema.marketplace import CartDetailRead, CartItem, CartRead
 from app.services.marketplace.cart_service import CartService
 
 router = APIRouter(prefix="/cart", tags=["Cart"])
 
-@router.post("/add_cart", response_model=None)
+@router.post("/add_cart", response_model=CartRead)
 def add_in_cart(cart_item:CartItem, user:Users=Depends(get_current_user), _: None = Depends(rate_limit(3, 60, user_key)), db:Session=Depends(get_db)) -> Cart:
     try:
         return CartService.add_to_cart(db, cart_item, user.id)

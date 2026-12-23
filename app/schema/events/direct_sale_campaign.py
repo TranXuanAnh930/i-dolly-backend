@@ -3,14 +3,16 @@ from datetime import datetime
 from enum import Enum
 from typing import Self
 
-from pydantic import BaseModel, model_validator
+from pydantic import model_validator
+
+from app.schema.base import ApiModel
 
 
 class DirectSaleCampaignStatus(str, Enum):
     open = "open"
     cancelled = "cancelled"
 
-class DirectSaleCampaignBase(BaseModel):
+class DirectSaleCampaignBase(ApiModel):
     sale_start_at: datetime
     sale_end_at: datetime
 
