@@ -125,9 +125,8 @@ run twice, but there's no reason to).
    and starting `uvicorn`.
 3. Region: same as the Key Value instance from §4 (for the internal Redis connection to work) and
    as close as practical to your Supabase region.
-4. Instance type: the free tier works for a portfolio demo, but note Render's free web services
-   spin down after inactivity and cold-start slowly — fine for a resume link, mention it if anyone
-   is timing first-load latency.
+4. Instance type: **Starter** (about $7/month), which the live API uses. The free tier also runs the
+   app, but it sleeps after 15 minutes without traffic (§11).
 5. Add every env var from the table in §7, then create the service. The first deploy will build
    the image, run migrations, and start the app — watch the deploy logs for the migration step
    specifically (§8).
@@ -230,5 +229,6 @@ so the secret needs to be re-added for this repo:
   that window are lost (logged, not retried) and the lottery draw can't be triggered (503).
 - The PayPal webhook path has never received a real delivery, and the decline path hasn't been
   exercised against a real declined payment (`docs/project_status.md` §7).
-- Render's free tier cold-starts after inactivity; if that matters for a demo, mention it rather
-  than let a slow first load look like a bug.
+- On Render's free tier the API sleeps after 15 minutes without traffic. Waking it takes about a
+  minute, and Render can refuse to, answering 429 with `x-render-routing: hibernate-rate-limited`
+  before the request reaches the app. That 429 isn't the app's own rate limit, which returns JSON.

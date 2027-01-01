@@ -1,4 +1,4 @@
-# Exported from Render on 2026-09-11T13:39:24Z
+# From Render exports: the web service on 2027-01-01, the worker and Key Value on 2026-09-11.
 version: "1"
 projects:
 - name: I-Dolly
@@ -10,8 +10,23 @@ projects:
       runtime: docker
       repo: https://github.com/TranXuanAnh930/i-dolly-backend
       branch: main
-      plan: free
+      # Starter (0.5 CPU / 512 MB, about $7/month). The free plan sleeps after 15 idle minutes.
+      plan: 0.5c-512mb
       envVars:
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: BASE_URL
+        sync: false
+      - key: FRONTEND_BASE_URL
+        sync: false
+      - key: PAYPAL_WEBHOOK_ID
+        sync: false
+      - key: PAYPAL_MODE
+        sync: false
+      - key: PAYPAL_CLIENT_SECRET
+        sync: false
+      - key: PAYPAL_CLIENT_ID
+        sync: false
       - key: DEBUG
         sync: false
       - key: RESEND_API_KEY
@@ -66,6 +81,8 @@ projects:
       region: singapore
       dockerContext: .
       dockerfilePath: ./Dockerfile
+      domains:
+      - api.i-dolly-app.site
       autoDeployTrigger: commit
     - type: worker
       name: i-dolly-backend-worker
