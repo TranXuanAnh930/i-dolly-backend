@@ -379,6 +379,17 @@ still hold. That pass corrected line references, added the **Review** notes belo
   **FIXED**: both dates are relative to the day the script runs (lotteries close after 60 days,
   direct sales after 120). `tests/integration/test_seed_scripts.py` runs both scripts on an empty
   database, today and a year from now.
+- [x] **46. Tickets sell for a concert that is over or cancelled.** Checkout and lottery entry check
+  the campaign's status and window, never the concert, and cancelling a concert doesn't touch its
+  campaigns. A 7 October show stayed on direct sale until 31 December, on the site too; for a
+  cancelled one the page hides the button but the API still sells. The draw, paying for a win and the
+  PayPal capture had the same gap. Found 2027-01-01 on the live site; reproduced by 21 failing tests.
+  **FIXED** (`project_status.md` §4 item 84): `Concert.is_open_for_sales` is checked on all five
+  paths, and a PayPal payment approved too late fails before the capture, so no money moves.
+  Refunding tickets sold before a cancellation is not covered.
+- [x] **47. A concert never ends by itself.** Only a manager could set `completed`, so concerts from
+  October still said "On Sale" in January.
+  **FIXED** (item 84): a scheduled job completes a concert 6 hours after it starts.
 
 ## 🔵 Code smells
 
@@ -411,7 +422,8 @@ still hold. That pass corrected line references, added the **Review** notes belo
 
 Fixed so far: #1, #2, #3, #4, #5, #6 (mitigated), #7, #9, #10, #11, #12, #13, #14 (mitigated), #15,
 #16, #17, #18, #19, #20, #21, #22, #23, #25, #26, #27, #28, #29, #31, #32, #33, #34, #35, #36
-(checkout; the capture half is in #8), #37, #38, #39, #40, #41, #42, #43, #44, #45, and ten code smells.
+(checkout; the capture half is in #8), #37, #38, #39, #40, #41, #42, #43, #44, #45, #46,
+#47, and ten code smells.
 
 1. ~~Quick wins: #10, #15, #16, #17~~ (done).
 2. ~~New quick wins: #26 require `confirmed` before shipping; #14 remove or disable the cancel

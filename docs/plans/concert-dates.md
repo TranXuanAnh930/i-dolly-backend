@@ -1,7 +1,11 @@
 # Fix plan: concerts that are over (bugs.md #46, #47) and a demo that stays current
 
-**Status:** proposed (2027-01-01), nothing implemented. Traced in the code and read from the live
-API; the bugs haven't been reproduced in a test yet (step 1 does that).
+English | [日本語](concert-dates_JP.md)
+
+**Status:** implemented (`project_status.md` §4 item 84), not deployed yet. Two changes from the
+plan as first written: the demo job runs hourly, because Beat's timer restarts with the worker and a
+daily job could be put off by every deploy; and it recognizes the demo companies by their seeded
+contact email, not by name.
 
 ## Problem
 
@@ -61,10 +65,11 @@ before the job runs. The badge needs no change; `completed` already has a label 
 
 ### D. The demo schedules its next shows
 
-A daily job, off unless `DEMO_AUTO_SCHEDULE=true`, so a real deployment never gets invented concerts.
+An hourly job, off unless `DEMO_AUTO_SCHEDULE=true`, so a real deployment never gets invented concerts.
 
 For each demo concert (the three seeded companies, direct-sale tier included) with no upcoming
-show of the same title, it copies the latest one: concert, performers, ticket types and campaigns.
+show of the same title (a cancelled one counts as upcoming, so cancelling works), it copies the latest
+one: concert, performers, ticket types and campaigns.
 
 | Field | Value on the copy |
 |---|---|
@@ -113,10 +118,13 @@ One branch per repo (`fix/concert-dates`), one commit per step, no migration.
 3. Set `DEMO_AUTO_SCHEDULE=true` on the **worker** in Render. Nothing is copied before this.
 4. Check the site: upcoming concerts first, one ticket bought with the mock payment.
 
+**Known gap:** nobody draws the demo's lotteries. A visitor who applies gets no result unless a
+manager runs the draw in the 10 days before the show.
+
 **To undo:** turn the setting off and cancel the new concerts from the console. Existing rows lose
 nothing except their old status.
 
-## Decisions needed
+## Decisions (2027-01-01)
 
-1. **Copy into new concerts (D)?** Recommended over moving dates.
-2. **Sales stop at the start time?** Recommended. Doors-open is the stricter alternative.
+1. The demo copies into new concerts instead of moving dates.
+2. Sales stop at the start time, not when the doors open.
