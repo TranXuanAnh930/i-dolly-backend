@@ -173,9 +173,9 @@ the original migration) since `ALTER TABLE ... RENAME TO` doesn't touch constrai
 - **Celery worker** (`app/celery_app.py`, `app/tasks/`): broker + result backend on the same
   Redis instance, a separate DB index from the cache/rate-limiter. Four task modules:
   `app.tasks.lottery.draw_lottery` (manager-triggered, §8), `app.tasks.email.send_email` (every
-  email dispatch above), and two periodic jobs run by Celery Beat embedded in the worker:
-  `app.tasks.maintenance.expire_unpaid_lottery_wins` (§4 item 69) and `app.tasks.analytics.run_etl`
-  (§4 item 71). Notification producers still fire inline; payment-deadline reminders stay open,
+  email dispatch above), and the periodic jobs run by Celery Beat embedded in the worker:
+  `app.tasks.maintenance` (unpaid wins, §4 item 69; the audit prune; past concerts and demo shows,
+  item 84) and `app.tasks.analytics.run_etl` (item 71). Notification producers still fire inline; payment-deadline reminders stay open,
   see §5.
 - **12 DB triggers / 8 trigger functions** enforcing the money/fairness invariants
   `database-design.md` §4 lists (fan-only purchasing, the anti-resale cap, concert
@@ -259,8 +259,8 @@ ownership, and ticket/concert router error mapping; a service-level suite for
 **`docs/test-coverage.md`**.
 
 **Manual integration tests on dev** (before a release): **`docs/it-test-cases.md`** lists the
-cases for the release being prepared (29 cases for 1.7.0: whole yen, PayPal tickets, lottery wins that
-can't be paid, and the regression area). They check
+cases for the release being prepared (24 cases for 1.7.1: the scheduled jobs, past and cancelled concerts,
+and the regression area). They check
 what only a real deployment shows (migrations and scheduled jobs on dev, real emails, the deployed
 frontend against the deployed API, pre-migration data); the automated suites prove the logic.
 
@@ -1951,6 +1951,23 @@ newly introduced.
     - Verified: 1088 unit and 684 integration tests pass, ruff clean.
     - Limitation: nothing blocks a backend change whose frontend types weren't regenerated. The
       frontend's CI prints a warning when they differ.
+84. **Concerts that are over, and a demo that stays current** (`plans/concert-dates.md`; fixes
+    `bugs.md` #46 and #47).
+    - `Concert.is_open_for_sales`: not cancelled, not completed, not started. Checked by ticket
+      checkout, lottery entry, the draw (when it's started and again in the task), paying for a win,
+      and the PayPal capture, which fails the payment before any money moves.
+    - `complete_past_concerts` (Beat, every 10 minutes): one `UPDATE`, 6 hours after the start.
+    - `schedule_demo_shows` (Beat, hourly, off unless `DEMO_AUTO_SCHEDULE`): when a direct-sale
+      concert of a seeded company is over, adds a new concert with the same title 5 to 10 weeks ahead.
+      The old one isn't touched. An advisory lock keeps two runs from adding it twice.
+    - Tests: `test_closed_concerts.py` (21 failed on the old code), `test_complete_past_concerts.py`,
+      `test_demo_schedule.py`, which also runs both jobs for every day of a year after each seed script.
+      Mutation caught: removing the advisory lock.
+    - Verified: 1088 unit and 730 integration tests pass, ruff clean; the frontend's live e2e passes;
+      both jobs ran on a real worker. Rehearsed on a copy with the live site's dates: 8 concerts
+      completed, 5 new shows, no other table changed.
+    - Limitations: cancelling a concert doesn't refund tickets already sold. A lottery nobody draws
+      before the concert starts can't be drawn any more, and its entries stay `pending`.
 
 ## 5. Deliberately deferred — next phase, not forgotten
 

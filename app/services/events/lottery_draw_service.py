@@ -15,6 +15,7 @@ from app.schema.events.lottery_result import LotteryResult
 from app.schema.events.ticket import TicketStatus
 from app.schema.shared import AuditAction, AuditTarget, NotificationType
 from app.services.analytics.domain_events import DomainEvents
+from app.services.events.concert_service import ConcertService
 from app.services.shared import audit
 from app.services.shared.notification_service import NotificationService
 
@@ -32,6 +33,8 @@ class LotteryDrawService:
             raise NotFoundError("Concert not found")
         # Checked again here: the task runs later, and the user's role may have changed since.
         authorize(current_user, Permission.lottery_draw, company_id, "Managers can only draw lotteries for their own company's concerts")
+        # Also checked before queueing; the concert may have started or been cancelled since.
+        ConcertService.require_open_for_draw(concert)
         ticket_types = db.query(TicketType).filter(TicketType.concert_id == concert_id).with_for_update().all()
         if not ticket_types:
             raise NotFoundError("Concert has no ticket types")

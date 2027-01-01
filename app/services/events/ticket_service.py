@@ -150,6 +150,8 @@ class TicketService:
             raise WrongSaleMethodError("This ticket type is not sold directly — apply through the lottery instead")
 
         now = datetime.now(timezone.utc)
+        if not ticket_type.concert.is_open_for_sales(now):
+            raise NotOnSaleError("This concert is no longer on sale")
         on_sale = (
             db.query(DirectSaleCampaign)
             .filter(
@@ -227,6 +229,10 @@ class TicketService:
             commit_or_raise(db)
             CacheInvalidation.delete_cached_concert_detail(ticket_type.concert_id)
             raise TicketNotPayableError("The payment deadline for this ticket has passed", code="payment_deadline_passed")
+
+        # The unpaid win itself is left to the deadline sweep.
+        if not ticket_type.concert.is_open_for_sales():
+            raise TicketNotPayableError("This concert is over or has been cancelled", code="concert_closed")
 
         total_amount = with_tax(ticket_type.price)
         if data.amount != total_amount:

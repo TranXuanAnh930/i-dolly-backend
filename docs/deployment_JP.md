@@ -92,7 +92,9 @@ Supabase、キャッシュ／レートリミッターは Render 自身の Redis 
 `LOTTERY_SWEEP_INTERVAL_SECONDS` ごと、デフォルト 300）と分析の ETL（`app.tasks.analytics`、
 `ANALYTICS_ETL_INTERVAL_SECONDS` ごと、デフォルト 60）、監査ログの 90 日の削除
 （`app.tasks.maintenance.prune_audit_events`、`AUDIT_PRUNE_INTERVAL_SECONDS` ごと、デフォルト 86400。
-`AUDIT_RETENTION_DAYS`、デフォルト 90）も、**ワーカーに内蔵した** Celery Beat（`/start-worker.sh` の
+`AUDIT_RETENTION_DAYS`、デフォルト 90）、終わった公演の終了処理（`CONCERT_COMPLETION_INTERVAL_SECONDS` ごと、
+デフォルト 600）、そして `DEMO_AUTO_SCHEDULE` が有効なときのデモの次の公演の追加（`DEMO_SCHEDULE_INTERVAL_SECONDS`
+ごと、デフォルト 3600）も、**ワーカーに内蔵した** Celery Beat（`/start-worker.sh` の
 `--beat`）で実行するので、デプロイが必要な 2 つ目のスケジューラープロセスはない。このワーカーは 1 インスタンスのままに
 すること: インスタンスを増やすとそれぞれがスケジューラーを動かす（スイープは 2 回実行しても安全だが、その理由はない）。
 
@@ -113,9 +115,8 @@ Supabase、キャッシュ／レートリミッターは Render 自身の Redis 
    Dockerfile 自身の `CMD ["/start.sh"]` が `alembic upgrade head` と `uvicorn` の起動の両方を担う。
 3. リージョン: §4 の Key Value インスタンスと同じ（内部の Redis 接続が機能するため）で、Supabase のリージョンに
    できるだけ近いところ。
-4. インスタンスタイプ: ポートフォリオのデモなら無料枠で動くが、Render の無料 Web サービスは非アクティブな状態が
-   続くとスピンダウンし、コールドスタートが遅いことに注意 — 履歴書のリンクとしては問題ないが、誰かが初回読み込みの
-   レイテンシーを計測するなら、そのことを伝えること。
+4. インスタンスタイプ: **Starter**（月約 $7）。本番の API もこれを使っている。無料枠でもアプリは動くが、15 分
+   アクセスがないとスリープする（§11）。
 5. §7 の表にあるすべての環境変数を追加してから、サービスを作成する。初回デプロイではイメージのビルド、
    マイグレーションの実行、アプリの起動が行われる — 特にマイグレーションのステップについてデプロイログを注視する
    こと（§8）。
@@ -144,6 +145,7 @@ Supabase、キャッシュ／レートリミッターは Render 自身の Redis 
 | `CORS_ORIGINS` | フロントエンドの実際のオリジン（カンマ区切り） | 例: `https://your-frontend.vercel.app` |
 | `LOG_LEVEL` | 省略（`INFO`） | アプリ自身のログレベル。`DEBUG`、`INFO`、`WARNING`、`ERROR` のいずれか。変える場合はワーカーにも設定する |
 | `MAX_CONCURRENT_REQUESTS` | 省略（`32`） | 同時に処理するリクエストの数。FastAPI の 40 個のワーカースレッドより少なく保つこと。そうしないと集中時に API が止まる（`docs/bugs_JP.md` #38）。`REQUEST_QUEUE_TIMEOUT_SECONDS`（`10`）は、残りが 503 `server_busy` を受け取るまで待つ時間 |
+| `DEMO_AUTO_SCHEDULE` | デモの**ワーカー**では `true`、それ以外は省略（`false`） | シードした公演が終わると、次の公演を発売中の状態で追加する。シードした 3 つの事務所だけが対象。本物の公演一覧では決して有効にしないこと |
 | `TRUSTED_PROXY_HOPS` | 計測したプロキシのホップ数（下記を参照） | デフォルトの `0` は `X-Forwarded-For` を無視する。Render の背後では、すべての訪問者が 1 つのレート制限バケットに入る |
 | `STORAGE_BACKEND` | `s3` | §3 で選択したとおり |
 | `S3_BUCKET_NAME` / `S3_REGION` / `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | §3 から | |
@@ -217,5 +219,6 @@ Dockerfile が出力する `Running Alembic migrations...` の行について、
   リトライはされない）、抽選は開始できない（503）。
 - PayPal の Webhook の経路は実際の配信を一度も受け取ったことがなく、決済拒否の経路も実際に拒否された決済で試されて
   いない（`docs/project_status_JP.md` §7）。
-- Render の無料枠は非アクティブ後にコールドスタートする。デモでそれが問題になるなら、遅い初回読み込みがバグに
-  見えてしまう前に、そのことを伝えること。
+- Render の無料枠では、15 分アクセスがないと API がスリープする。起動には約 1 分かかり、Render が起動を拒否して、
+  リクエストがアプリに届く前に 429（`x-render-routing: hibernate-rate-limited`）を返すこともある。この 429 は
+  アプリ自身のレート制限ではない（アプリのものは JSON を返す）。

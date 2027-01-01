@@ -122,19 +122,20 @@ Who holds what (`plans/rbac-redesign.md` §3.4). A manager's column is their `co
 | `duplicate_idempotency_key` | 409 | Checkout retried with an already-used `idempotency_key` (a double submit) |
 | `ticket_type_not_found` | 404 | `POST /tickets/checkout` with an unknown ticket type |
 | `wrong_sale_method` | 400 | Buying a lottery tier directly, or ranking a direct-sale tier |
-| `not_on_sale` | 400 | No open direct-sale campaign covers now |
+| `not_on_sale` | 400 | No open direct-sale campaign covers now, or the concert has started or been cancelled |
 | `sold_out` | 400 | No seats left in the tier |
 | `duplicate_concert_ticket` | 400 | The fan already holds a live ticket for this concert |
 | `lottery_entry_unresolved` | 400 | Direct purchase blocked by a pending or won lottery entry for the concert |
 | `ticket_not_found` | 404 | Paying for a won ticket that doesn't exist or isn't the caller's |
 | `ticket_not_payable` | 400 | The ticket isn't an unpaid lottery win |
 | `payment_deadline_passed` | 400 | The lottery win's payment deadline passed; the ticket is now expired |
+| `concert_closed` | 400 | Paying for a win, or starting a draw (manager), when the concert has started or been cancelled |
 | `ranking_locked` | 400 | Changing lottery rankings after entries closed |
 | `no_lottery_campaign` | 404 | Ranking a tier that has no lottery campaign |
 | `entries_not_open` | 400 | Ranking or applying before the entry window opens |
-| `entries_closed` | 400 | Applying after the entry window closed |
+| `entries_closed` | 400 | Applying after the entry window closed or the concert started |
 | `campaign_not_open` | 400 | Applying to a campaign that's already drawn |
-| `campaign_cancelled` | 400 | Applying to a cancelled campaign |
+| `campaign_cancelled` | 400 | Applying to a cancelled campaign or concert |
 | `tier_already_applied` | 400 | Removing a ranked tier the fan has already applied to |
 | `duplicate_ranked_tier` | 400 | The same tier twice in one ranking |
 | `lottery_preference_required` | 400 | Applying to a tier the fan hasn't ranked |
@@ -824,7 +825,8 @@ the Celery worker, and managers at the concert's company get `lottery_draw_trigg
 - Response: `200 {"msg": "Lottery draw task has been scheduled. ..."}` — returned even if the draw
   later fails (entries not closed yet, nothing left to draw); watch the notifications or
   `GET /lottery_entries/concert/{concert_id}/results` for the outcome
-- Errors: `403` outside the manager's company, `404` unknown concert
+- Errors: `403` outside the manager's company, `404` unknown concert, `400 concert_closed` once the
+  concert has started or been cancelled
 - UI: manager — "Draw lottery" button on the concert edit page, disabled until entries close
 
 ### `POST /ticket_types/add` 🔒 `event.manage`

@@ -671,19 +671,17 @@ def seed(db):
     db.flush()
 
     # --- direct sale campaigns: every direct-sale ticket type needs one now
-    # (ticket_service.checkout_ticket) or it's simply unpurchasable. One wide
-    # window, past the last concert above, so direct purchase stays testable
-    # even for the soonest concert.
-    DIRECT_SALE_START = now - timedelta(days=30)
-    DIRECT_SALE_END = now + timedelta(days=120)
-    for ticket_type in [
-        tt_sakura_regular_direct, tt_nagisa_regular_direct, tt_kessho_vip_direct,
-        tt_yozora_regular_direct, tt_program_regular_direct, tt_showcase_regular_direct,
+    # (ticket_service.checkout_ticket) or it's simply unpurchasable. Each one
+    # is open now and closes when its concert starts.
+    for ticket_type, concert in [
+        (tt_sakura_regular_direct, concert_sakura), (tt_nagisa_regular_direct, concert_nagisa),
+        (tt_kessho_vip_direct, concert_kessho), (tt_yozora_regular_direct, concert_yozora),
+        (tt_program_regular_direct, concert_program), (tt_showcase_regular_direct, concert_solo_showcase),
     ]:
         db.add(DirectSaleCampaign(
             ticket_type_id=ticket_type.id,
-            sale_start_at=DIRECT_SALE_START,
-            sale_end_at=DIRECT_SALE_END,
+            sale_start_at=now - timedelta(days=30),
+            sale_end_at=concert.event_datetime,
             status="open",
         ))
     db.flush()

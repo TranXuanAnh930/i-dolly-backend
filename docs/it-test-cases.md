@@ -1,24 +1,23 @@
-# Integration test cases: release 1.7.0 on dev
+# Integration test cases: release 1.7.1
 
 English | [日本語](it-test-cases_JP.md)
 
-Manual integration tests to run on the dev deployment (Render API and worker, Supabase, the
-frontend built from `i-dolly-frontend`'s `develop`) before releasing 1.7.0 (`CHANGELOG.md`,
-backend and frontend): whole-yen money (`plans/integer-yen.md`, `bugs.md` #44), and the frontend's
-fixes to PayPal tickets, unpaid lottery wins and the guest cart. Written 2026-12-23.
+Manual integration tests to run on the deployment (Render API and worker, Supabase, the frontend)
+for release 1.7.1 (`CHANGELOG.md`, backend and frontend): concerts that are over or cancelled, and
+the demo's next shows (`plans/concert-dates.md`, `bugs.md` #46, #47). Written 2027-01-01.
 
 The automated suites already prove the logic (`test-coverage.md`, CI, the frontend's mocked
-Playwright suite). These cases check what only a real deployment shows: the migrations against the
-data that was on dev before, and the deployed frontend against the deployed API.
+Playwright suite). These cases check what only a real deployment shows: the scheduled jobs on the
+real worker and data, and the deployed frontend against the deployed API.
 
 ## 1. Before you start
 
 - **URLs.** `{FRONTEND}` and `{API}` in the steps are the dev frontend and API. The API cases use
   Swagger at `{API}/docs`: copy the account's bearer token from DevTools (the `Authorization`
   header of any API request) and use **Authorize**.
-- **Builds.** Backend and frontend from `develop` (or `release/1.7.0`), migration head
-  `9e4a6c1f3d52`. Deploy the backend first.
-- **Database access.** DEP-01, DEP-02, DEP-03 and TKT-03 need the Render shell or Supabase SQL.
+- **Builds.** Backend and frontend from `develop` (or `release/1.7.1`), migration head
+  `9e4a6c1f3d52` (unchanged from 1.7.0). Deploy the backend first.
+- **Database access.** The DEP cases need the worker's log and Supabase SQL.
 - **Recording results.** Copy the cases into a sheet with a Result column (Pass, Fail, Blocked)
   and a bug link per case; a failure goes to `bugs.md` with its case id.
 
@@ -31,194 +30,128 @@ data that was on dev before, and the deployed frontend against the deployed API.
 
 Seeded accounts use `SEED_PASSWORD` (`Password123!` by default).
 
-**Run order:** Deployment (DEP-01 before deploying) → Integer yen → Tickets, wins and cart
-→ Regression. A case's **Needs**
+**Run order:** Deployment → Concert dates → Regression. A case's **Needs**
 names the cases it depends on.
 
 ## 2. Summary
 
 | Area | Cases | P1 | What it checks |
 |---|---|---|---|
-| Deployment and data (`DEP-`) | 3 | 3 | The pre-check, the migrations at head, existing orders backfilled. |
-| Integer yen (`YEN-`) | 6 | 4 | Whole-yen prices in the forms and API, line totals that add up, integer JSON. |
-| Tickets, wins and cart (`TKT-`) | 5 | 2 | PayPal opens for a ticket, unpaid wins stop asking for payment, the guest cart after login. |
+| Deployment and jobs (`DEP-`) | 3 | 3 | Past concerts are completed; the demo job is off until it's turned on, and adds each show once. |
+| Concert dates (`DATE-`) | 6 | 4 | Upcoming events first, new shows sell, past and cancelled concerts don't. |
 | Regression (`REG-`) | 15 | 6 | The fan flows and the rest of the app still work. |
-| **Total** | **29** | **15** | |
+| **Total** | **24** | **13** | |
 
 ## 3. Cases
 
-### 3.1 Deployment and data
+### 3.1 Deployment and jobs
 
-#### DEP-01 · Pre-check before deploying
+#### DEP-01 · Past concerts are completed
 
-`P1` · Ops · **Account:** — · **Needs:** Database access, **before** the new build is deployed
-
-**Steps**
-
-1. Run the pre-check query from `plans/integer-yen.md` (Migrations) in the Supabase SQL editor.
-
-**Expected:** Every count is 0. Any other count: write the rows down, and fix a product with no price
-or a price under ¥0.5 before deploying (DEP-02 would fail on it).
-
-#### DEP-02 · Migrations are at head and the columns are integers
-
-`P1` · Ops · **Account:** — · **Needs:** DEP-01, the new build deployed
+`P1` · Ops · **Account:** — · **Needs:** Database access, the new build on the API and the worker
 
 **Steps**
 
-1. alembic current (Render shell), or select version_num from alembic_version.
-2. select table_name, column_name, data_type from information_schema.columns where column_name in
-   ('price', 'total_price', 'line_total') and table_schema = 'public' order by 1, 2;
+1. Wait 10 minutes after the worker starts, then read its log.
+2. SQL: select count(*) from concerts where status in ('scheduled', 'on_sale', 'sold_out') and
+   event_datetime < now() - interval '6 hours 15 minutes';
 
-**Expected:** Step 1: 9e4a6c1f3d52. Step 2: every `price` is integer, `cart.total_price`,
-`orders.total_price` and `orders_items.line_total` are bigint.
+**Expected:** Step 1: `completed N past concert(s)`, N being the concerts that were over. Step 2: 0. Cancelled
+concerts are still cancelled.
 
-#### DEP-03 · Existing orders' lines add up to their totals
+#### DEP-02 · The demo job is off by default
+
+`P1` · Ops · **Account:** — · **Needs:** DEP-01, `DEMO_AUTO_SCHEDULE` not set
+
+**Steps**
+
+1. SQL: count the rows of `concerts`, wait over an hour, count again.
+
+**Expected:** The same number.
+
+#### DEP-03 · The demo job adds the next shows once
 
 `P1` · Ops · **Account:** — · **Needs:** DEP-02
 
 **Steps**
 
-1. select o.id, o.total_price, sum(oi.line_total) from orders o join orders_items oi on oi.order_id
-   = o.id group by o.id, o.total_price having o.total_price <> sum(oi.line_total);
+1. Set `DEMO_AUTO_SCHEDULE=true` on the **worker** and let it restart.
+2. After an hour, read its log and list the concerts by date.
+3. Look again an hour later.
 
-**Expected:** No rows (or only orders written down in DEP-01 whose totals never matched their lines).
+**Expected:** Step 2: `scheduled N new demo show(s)`; each seeded concert with a direct sale that is over has one
+new show, 5 to 10 weeks ahead, and the old rows are unchanged. Step 3: nothing more was added.
 
-### 3.2 Integer yen
+### 3.2 Concert dates
 
-#### YEN-01 · The product form takes whole yen only
+#### DATE-01 · Upcoming events come first
 
-`P1` · UI · **Account:** ADMIN · **Needs:** —
-
-**Steps**
-
-1. Console › Products › Add product.
-2. Type 1500.5 in Price and try to save.
-3. Change it to 1500 and save.
-
-**Expected:** Step 2: the browser refuses the value (a whole number is required) and nothing is
-sent. Step 3: saved; the store shows ¥1,650 tax included.
-
-#### YEN-02 · The API refuses a fractional price
-
-`P1` · API · **Account:** ADMIN · **Needs:** —
+`P1` · UI · **Account:** logged out · **Needs:** DEP-03
 
 **Steps**
 
-1. Swagger: PUT /products/update/{id} on any product with price 1500.5 (the rest unchanged).
-2. Swagger: PUT /ticket_types/update/{id} on any tier with price 3000.5.
+1. Open Events, then a group that has past and upcoming events.
+2. Switch the language to Japanese.
 
-**Expected:** Both 422, nothing changed. With 1500 and 3000 both succeed.
+**Expected:** Upcoming events soonest first, then **Past events** latest first, each marked Completed (or
+Cancelled). The same in Japanese.
 
-#### YEN-03 · A line that rounds differently adds up
+#### DATE-02 · A new show sells
 
-`P1` · UI · **Account:** ADMIN, FAN, EDITOR-A · **Needs:** —
-
-**Steps**
-
-1. ADMIN: create a Nova product priced ¥15 (attach it to a Nova idol so Nova's console sees it).
-2. FAN: add 2 to the cart, check out with the mock gateway.
-3. FAN: History › that order.
-4. EDITOR-A: Console › Orders, and the product's Sales.
-
-**Expected:** The cart and checkout say ¥33. The order page shows ¥33 for the line and ¥33 total
-(not ¥34). Orders and Sales show ¥33.
-
-#### YEN-04 · Amounts are JSON integers
-
-`P2` · API · **Account:** FAN · **Needs:** YEN-03
+`P1` · UI · **Account:** FAN · **Needs:** DEP-03
 
 **Steps**
 
-1. DevTools › Network: GET /order/fetch_placed_order, GET /products/store-page.
+1. Open a show added by DEP-03 and buy a ticket with Mock › approve.
+2. Open another one and enter its lottery.
 
-**Expected:** `total_price`, `price` and `line_total` are written like `33` and `1500`, never
-`33.0`.
+**Expected:** Both work. A fan who had a ticket for the old show can buy one for the new show.
 
-#### YEN-05 · Ticket prices are unchanged
+#### DATE-03 · A past concert can't be bought through the API
 
-`P1` · UI · **Account:** FAN · **Needs:** An event with an open direct-sale campaign
-
-**Steps**
-
-1. Note a tier's tax-included price on the event page.
-2. Buy it with the mock gateway.
-
-**Expected:** The amount charged (History › the ticket) is the same yen as shown before the deploy.
-
-#### YEN-06 · The audit log records a ticket price change in yen
-
-`P2` · UI · **Account:** ADMIN · **Needs:** —
+`P1` · API · **Account:** FAN · **Needs:** DEP-01, the id of a past concert's direct-sale tier
 
 **Steps**
 
-1. Change a tier's price from 3000 to 3500.
-2. Admin › Audit.
+1. Swagger: POST /tickets/checkout with that tier and its tax-included price.
 
-**Expected:** The `ticket_type.price_changed` event shows before 3000, after 3500 (no decimals).
+**Expected:** 400 `not_on_sale`. No ticket in History.
 
-### 3.3 Tickets, wins and cart
+#### DATE-04 · A cancelled concert stops selling
 
-#### TKT-01 · A direct-sale ticket paid with PayPal
-
-`P1` · UI · **Account:** FAN · **Needs:** PayPal sandbox configured on dev; an event with an open
-direct-sale campaign
+`P1` · UI, API · **Account:** OWNER-A, FAN · **Needs:** An upcoming Nova concert with an open direct sale and lottery
 
 **Steps**
 
-1. Buy a ticket with PayPal.
-2. Approve in the sandbox.
+1. OWNER-A: set the concert to cancelled.
+2. FAN: open its page.
+3. FAN, Swagger: POST /tickets/checkout for its direct-sale tier.
 
-**Expected:** Step 1: PayPal opens (not a "payment failed" message). Step 2: back on the site, the
-ticket is in History as confirmed.
+**Expected:** Step 2: cancelled, nothing to buy. Step 3: 400 `not_on_sale`. With `DEMO_AUTO_SCHEDULE` on, the
+show doesn't come back before its date.
 
-#### TKT-02 · A PayPal ticket left unpaid
+#### DATE-05 · The concert starts while the fan is paying
 
-`P2` · UI · **Account:** FAN · **Needs:** As TKT-01, another event
-
-**Steps**
-
-1. Buy a ticket with PayPal, and close the PayPal page without approving.
-2. History.
-
-**Expected:** The ticket is shown as awaiting PayPal payment, not as confirmed.
-
-#### TKT-03 · A win past its deadline stops asking for payment
-
-`P1` · UI · **Account:** a fan who won · **Needs:** A lottery won and not paid (REG-05 without step
-3); database access
+`P2` · UI · **Account:** OWNER-A, FAN · **Needs:** An upcoming Nova concert with an open direct sale
 
 **Steps**
 
-1. In SQL, set that ticket's `payment_deadline_at` one hour in the past.
-2. Wait for the sweep (up to 5 minutes).
-3. Open History and the lottery result page.
+1. OWNER-A: move the concert to 3 minutes from now.
+2. FAN: open the purchase page at once, go to the last step, wait until the start time, then confirm.
 
-**Expected:** History says the payment deadline passed and the ticket expired. The result page has
-no payment link. The tier's remaining count is one higher.
+**Expected:** The purchase is refused with a message that the ticket isn't on sale. No charge, no ticket.
 
-#### TKT-04 · A paid win doesn't ask for payment
+#### DATE-06 · The draw is refused after the start
 
-`P2` · UI · **Account:** the winner of REG-05 · **Needs:** REG-05
+`P2` · API · **Account:** OWNER-A · **Needs:** A past Nova concert with an undrawn lottery
 
 **Steps**
 
-1. Open History and the lottery result page.
+1. Swagger: PUT /concerts/lottery-draw/{id}.
 
-**Expected:** Neither asks to pay.
+**Expected:** 400 `concert_closed`.
 
-#### TKT-05 · Remove a guest cart item right after login
-
-`P2` · UI · **Account:** FAN · **Needs:** —
-
-**Steps**
-
-1. Logged out, add a product to the cart.
-2. Log in, open the cart and remove the product. Reload.
-
-**Expected:** The product is removed with no error, and is still gone after the reload.
-
-### 3.4 Regression
+### 3.3 Regression
 
 #### REG-01 · Public pages, logged out
 
@@ -397,7 +330,8 @@ menu and open.
 
 ## 4. What these cases don't cover
 
-- Tax once per order (the invoice-system rule): not built, `plans/integer-yen.md` decision 3.
+- Refunds for tickets sold before a cancellation: not built.
+- Drawing the demo's lotteries: a manager has to do it.
 - The PayPal sandbox's real declines and HTTP errors (`bugs.md` #8, #36): still open.
 
 When this release ships, replace the cases of this page with the next release's, and keep the
