@@ -37,5 +37,9 @@ celery_app.conf.update(
             "task": "app.tasks.maintenance.prune_audit_events",
             "schedule": float(settings.AUDIT_PRUNE_INTERVAL_SECONDS),
         },
+        "complete-past-concerts": {
+            "task": "app.tasks.maintenance.complete_past_concerts",
+            "schedule": float(settings.CONCERT_COMPLETION_INTERVAL_SECONDS),
+        },
     },
 )

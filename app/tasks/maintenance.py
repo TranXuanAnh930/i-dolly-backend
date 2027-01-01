@@ -4,6 +4,7 @@ import logging
 import app.db.base  # noqa: F401
 from app.celery_app import celery_app
 from app.db.session import session
+from app.services.events.concert_service import ConcertService
 from app.services.events.lottery_expiry_service import LotteryExpiryService
 from app.services.shared.audit import AuditService
 
@@ -26,5 +27,14 @@ def prune_audit_events() -> int:
     db = session()
     try:
         return AuditService.prune(db)
+    finally:
+        db.close()
+
+
+@celery_app.task(name="app.tasks.maintenance.complete_past_concerts")
+def complete_past_concerts() -> int:
+    db = session()
+    try:
+        return len(ConcertService.complete_past_concerts(db))
     finally:
         db.close()

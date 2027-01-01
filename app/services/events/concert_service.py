@@ -1,10 +1,13 @@
+import logging
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import func
+from sqlalchemy import func, update
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.authz import Permission, ScopeKind, authorize, scope_for
+from app.cache.invalidation import CacheInvalidation
 from app.db.models.events import (
     Concert,
     ConcertPerformer,
@@ -37,9 +40,14 @@ from app.schema.identity import UserRole
 from app.schema.shared import NotificationType
 from app.services.shared.notification_service import NotificationService
 
+logger = logging.getLogger(__name__)
+
 # A concert in any of these statuses may already have tickets or entries against its
 # date/capacity, so it can't be edited until cancelled. Also used by ticket_type_service.
 _EVENT_OPEN_STATUSES = {ConcertStatus.on_sale, ConcertStatus.sold_out, ConcertStatus.completed}
+
+# Concerts have no end time: this long after the start, one counts as over.
+_CONCERT_LENGTH = timedelta(hours=6)
 
 class ConcertService:
 
@@ -160,6 +168,31 @@ class ConcertService:
         db.commit()
         db.refresh(db_concert)
         return db_concert
+
+    @staticmethod
+    def complete_past_concerts(db: Session, now: datetime | None = None) -> list[uuid.UUID]:
+        """Mark every concert that is over as completed. Run on a schedule; sales stop at the start
+        time without it (Concert.is_open_for_sales). One UPDATE, so a second run finds nothing."""
+        now = now or datetime.now(timezone.utc)
+        completed = db.execute(
+            update(Concert)
+            .where(
+                Concert.status.in_([ConcertStatus.scheduled, ConcertStatus.on_sale, ConcertStatus.sold_out]),
+                Concert.event_datetime < now - _CONCERT_LENGTH,
+            )
+            .values(status=ConcertStatus.completed, updated_at=func.now())
+            .returning(Concert.id)
+            .execution_options(synchronize_session=False)
+        ).scalars().all()
+        db.commit()
+        if completed:
+            CacheInvalidation.delete_cached_events_page()
+            CacheInvalidation.delete_cached_manager_events_page()
+            CacheInvalidation.delete_cached_group_details()
+            for concert_id in completed:
+                CacheInvalidation.delete_cached_concert_detail(concert_id)
+            logger.info("completed %d past concert(s)", len(completed))
+        return list(completed)
 
     # --- concert_performers ---
 
