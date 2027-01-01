@@ -2,7 +2,7 @@
 
 English | [日本語](paypal-reconciliation_JP.md)
 
-**Status:** proposed, not started. Needs a decision on the four points at the end.
+**Status:** approved 2027-01-02, in progress on `fix/paypal-reconciliation`.
 
 ## Problem
 
@@ -56,7 +56,7 @@ answer. Two callers:
 
 - **The webhook.** An approved order still starts a capture, for a fan who closed the tab. Any event
   about a capture only triggers a lookup. Events can arrive late, twice or out of order; a lookup is
-  always current. If PayPal can't be reached we answer 503, so it sends the event again.
+  always current. If PayPal can't be reached we answer 502, so it sends the event again.
 - **A Beat job**, every 5 minutes, for payments claimed more than 2 minutes ago. It makes the fix
   independent of the webhook, which has never received a real delivery.
 
@@ -78,7 +78,9 @@ run and stops at the first network error.
 ### D. Checkout: create the PayPal order before taking locks (#30)
 
 1. Run the existing checks without locks, so a sold-out item still answers "sold out".
-2. End the transaction, then call `create_order` with `PayPal-Request-Id` = the idempotency key.
+2. End the transaction, then call `create_order` with `PayPal-Request-Id` = the idempotency key plus
+   the amount. With the key alone, a retry after the cart changed could get the old order back, at
+   the old price.
 3. Run the checkout as today: lock, check again, insert, commit.
 
 If step 3 refuses, the PayPal order is left unused. That's harmless: nobody has its approval link.
@@ -149,7 +151,7 @@ One branch per repo (`fix/paypal-reconciliation`), one commit per step.
 - Ending PayPal checkouts that were never approved. No money moves, and the fan's next checkout
   already clears them.
 
-## Decisions needed
+## Decisions (2027-01-02): all four as recommended
 
 1. **Reserve the seat or stock when the capture starts?** Recommended. The alternative is to charge
    first and refund.

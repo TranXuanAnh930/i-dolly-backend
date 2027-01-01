@@ -13,6 +13,7 @@ from app.exception.checkout import (
     LotteryEntryUnresolvedError,
     NotOnSaleError,
     PaymentAmountMismatch,
+    PaymentInProgressError,
     TicketNotFoundError,
     TicketNotPayableError,
     TicketTypeNotFoundError,
@@ -120,23 +121,25 @@ class TicketService:
         )
 
         if payment:
+            if payment.capture_in_progress:
+                raise PaymentInProgressError("Your payment for this concert is still being processed")
             PaymentService.cancel_pending_paypal_payment(db, payment)
         return None
 
-    # Direct-sale purchase. Holds a row lock on the ticket type until the single commit at the end,
-    # so two fans can't both buy the last seat.
     @staticmethod
-    def checkout_ticket(db: Session, user_id: uuid.UUID, data: TicketCheckoutCreate) -> Ticket:
+    def _lock_and_check_direct(db: Session, user_id: uuid.UUID, data: TicketCheckoutCreate) -> tuple[Users, TicketType, int]:
+        """Everything that can refuse a direct-sale purchase. Returns the fan and the ticket type,
+        both locked until the transaction ends, and the price with tax. Doesn't commit."""
         user = db.query(Users).filter(Users.id == user_id).with_for_update().first()
         if not user or user.role != UserRole.fan:
             # Primary check; trg_tickets_fan_only is the backstop.
             raise FanOnlyPurchaseError("Only fan accounts can purchase tickets")
 
         if db.query(Payment).filter(Payment.idempotency_key == data.idempotency_key).first():
-            raise DuplicateIdempotencyKeyError() 
+            raise DuplicateIdempotencyKeyError()
 
         # Release this fan's own abandoned PayPal checkout for the concert, which would otherwise
-        # count as their one live ticket. Done before locking the ticket type: finalize_paypal_payment
+        # count as their one live ticket. Done before locking the ticket type: a PayPal capture
         # locks payment -> ticket -> ticket type, so taking the ticket type first could deadlock with
         # a capture in flight.
         concert_id = db.query(TicketType.concert_id).filter(TicketType.id == data.ticket_type_id).scalar()
@@ -181,11 +184,20 @@ class TicketService:
         if data.amount != total_amount:
             raise PaymentAmountMismatch("Payment amount does not match ticket price!")
 
+        return user, ticket_type, total_amount
+
+    # Direct-sale purchase. Holds a row lock on the ticket type until the single commit at the end,
+    # so two fans can't both buy the last seat.
+    @staticmethod
+    def checkout_ticket(db: Session, user_id: uuid.UUID, data: TicketCheckoutCreate) -> Ticket:
+        paypal_order = None  # YOUR CODE 6b: the same as 6a, for a direct-sale ticket
+        user, ticket_type, total_amount = TicketService._lock_and_check_direct(db, user_id, data)
+
         ticket = Ticket(ticket_type_id=ticket_type.id, user_id=user_id, status=TicketStatus.pending_payment)
         db.add(ticket)
         flush_or_raise(db)  # populates ticket.id for create_ticket_payment
 
-        payment = PaymentService.create_ticket_payment(db, user_id, ticket, data)
+        payment = PaymentService.create_ticket_payment(db, user_id, ticket, data, paypal_order)
         if not payment:
             raise UnsupportedGatewayError("Unsupported payment gateway!")
         confirmed = payment.status == PaymentStatus.success and ticket.status == TicketStatus.paid
@@ -204,10 +216,11 @@ class TicketService:
         db.refresh(ticket)
         return ticket
 
-    # Pays for a ticket created by the lottery draw. The draw already counted the seat in
-    # sold_quantity, so this doesn't change it.
     @staticmethod
-    def checkout_won_ticket(db: Session, user_id: uuid.UUID, ticket_id: uuid.UUID, data: WonTicketCheckoutCreate) -> Ticket:
+    def _lock_and_check_win(db: Session, user_id: uuid.UUID, ticket_id: uuid.UUID, data: WonTicketCheckoutCreate) -> tuple[Ticket, TicketType, int]:
+        """Everything that can refuse paying for a lottery win. Returns the ticket and its type, both
+        locked until the transaction ends, and the price with tax. Commits only to expire a win
+        whose deadline has passed."""
         if db.query(Payment).filter(Payment.idempotency_key == data.idempotency_key).first():
             raise DuplicateIdempotencyKeyError()
 
@@ -221,6 +234,11 @@ class TicketService:
 
         if ticket_type.sale_method == SaleMethod.direct or ticket.status != TicketStatus.pending_payment:
             raise TicketNotPayableError("This ticket isn't a payable lottery win")
+
+        # Claiming a capture takes this ticket's lock too, so none can start from here on.
+        earlier = db.query(Payment).filter(Payment.ticket_id == ticket.id, Payment.status == PaymentStatus.pending).all()
+        if any(payment.capture_in_progress for payment in earlier):
+            raise PaymentInProgressError("Your payment for this ticket is still being processed")
 
         if LotteryExpiryService.is_past_deadline(ticket):
             # Past the deadline: expire the ticket and release its seat. A pending PayPal payment
@@ -238,7 +256,16 @@ class TicketService:
         if data.amount != total_amount:
             raise PaymentAmountMismatch("Payment amount does not match ticket price!")
 
-        payment = PaymentService.create_ticket_payment(db, user_id, ticket, data)
+        return ticket, ticket_type, total_amount
+
+    # Pays for a ticket created by the lottery draw. The draw already counted the seat in
+    # sold_quantity, so this doesn't change it.
+    @staticmethod
+    def checkout_won_ticket(db: Session, user_id: uuid.UUID, ticket_id: uuid.UUID, data: WonTicketCheckoutCreate) -> Ticket:
+        paypal_order = None  # YOUR CODE 6c: the same as 6a, for a lottery win
+        ticket, ticket_type, total_amount = TicketService._lock_and_check_win(db, user_id, ticket_id, data)
+
+        payment = PaymentService.create_ticket_payment(db, user_id, ticket, data, paypal_order)
         if not payment:
             raise UnsupportedGatewayError("Unsupported payment gateway!")
         confirmed = payment.status == PaymentStatus.success

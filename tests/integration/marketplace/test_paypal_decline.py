@@ -16,7 +16,7 @@ from tests.integration.marketplace.test_paypal_capture_unavailable import (
 )
 
 # ───────────────────────────────────────────────────────────────
-# PayPal declining the capture (PaymentService.finalize_paypal_payment's failed branches), over
+# PayPal declining the capture (PaypalCaptureService.finalize), over
 # real HTTP + Postgres. The fan approved on PayPal, we captured, and PayPal answered with the
 # capture DECLINED: no money moved. The payment fails; a direct-sale ticket is cancelled and its
 # seat stays free; an order is cancelled with its stock untouched and the cart kept, so the fan
@@ -53,7 +53,8 @@ def test_a_declined_ticket_capture_fails_the_payment_and_keeps_the_seat_free(wor
 
     assert res.status_code == 200
     assert (res.json()["status"], res.json()["is_paid"]) == ("failed", False)
-    paypal.assert_called_once_with(pg_order_id)
+    paypal.assert_called_once()
+    assert paypal.call_args.args == (pg_order_id,)
     assert reload(seed, Ticket, ticket_id).status.value == "cancelled"
     assert reload(seed, TicketType, world["direct"].id).sold_quantity == 0
     assert payment_of(seed, pg_order_id).pg_payment_id is None  # nothing to refund
@@ -85,7 +86,8 @@ def test_a_declined_order_capture_cancels_the_order_and_keeps_stock_and_cart(wor
 
     assert res.status_code == 200
     assert res.json()["status"] == "failed"
-    paypal.assert_called_once_with(pg_order_id)
+    paypal.assert_called_once()
+    assert paypal.call_args.args == (pg_order_id,)
     assert reload(seed, Order, order_id).status.value == "cancelled"
     assert shipping_status_of(seed, order_id) == "cancelled"
     assert reload(seed, Product, world["product"].id).quantity == 10

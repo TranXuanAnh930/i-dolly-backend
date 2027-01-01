@@ -21,6 +21,7 @@ from main import app
 
 client = TestClient(app)
 PAYMENT_SERVICE = "app.services.marketplace.payment_service"
+CAPTURE_SERVICE = "app.services.marketplace.paypal_capture_service"
 COMPLETED = {"status": "COMPLETED", "purchase_units": [{"payments": {"captures": [{"id": "CAPTURE-1", "status": "COMPLETED"}]}}]}
 
 
@@ -74,7 +75,7 @@ def start_order_checkout(world, pg_order_id, units=2):
 
 
 def capture(world, pg_order_id, paypal_response=COMPLETED):
-    with patch(f"{PAYMENT_SERVICE}.capture_order", return_value=paypal_response) as paypal:
+    with patch(f"{CAPTURE_SERVICE}.capture_order", return_value=paypal_response) as paypal:
         res = client.post(f"/payment/paypal/capture/{pg_order_id}", headers=world["seed"].headers(world["fan"]))
     return res, paypal
 
@@ -229,7 +230,7 @@ def test_a_pending_capture_leaves_the_order_pending_and_keeps_the_capture_id(wor
     assert payment.is_paid is False
     assert payment.pg_payment_id == "CAPTURE-9"  # kept for reconciliation and refunds
     assert reload(seed, Order, order_id).status.value == "pending"
-    assert reload(seed, Product, world["product"].id).quantity == 10  # not taken until it completes
+    assert reload(seed, Product, world["product"].id).quantity == 8  # reserved until PayPal decides
 
 
 def test_a_pending_capture_leaves_the_ticket_pending(world):
@@ -241,7 +242,7 @@ def test_a_pending_capture_leaves_the_ticket_pending(world):
     assert res.status_code == 200
     assert res.json()["status"] == "pending"
     assert reload(seed, Ticket, ticket_id).status.value == "pending_payment"
-    assert reload(seed, TicketType, world["direct"].id).sold_quantity == 0
+    assert reload(seed, TicketType, world["direct"].id).sold_quantity == 1  # reserved until PayPal decides
 
 
 def test_a_declined_capture_on_a_completed_order_fails_the_payment(world):

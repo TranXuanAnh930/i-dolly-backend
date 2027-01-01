@@ -1,4 +1,4 @@
-from app.exception.common import CodedError, ServiceError
+from app.exception.common import CodedError, ConflictError, ServiceError
 
 
 class PaymentGatewayError(ServiceError):
@@ -6,6 +6,14 @@ class PaymentGatewayError(ServiceError):
     anything is committed, so nothing was created or charged."""
     status_code = 502
     code = "payment_gateway_unavailable"
+
+class PaymentInProgressError(ConflictError):
+    """PayPal hasn't said yet whether an earlier payment for the same thing went through (409)."""
+    code = "payment_in_progress"
+
+class PaymentNotApprovedError(ConflictError):
+    """The fan hasn't approved the payment on PayPal yet, so nothing was charged (409)."""
+    code = "payment_not_approved"
 
 class CartItemError(CodedError):
     code = "checkout_error"

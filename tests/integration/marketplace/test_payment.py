@@ -239,7 +239,7 @@ def test_capture_success_resolves_pending_paypal_payment(factory):
     assert ticket["status"] == "pending_payment"
 
     with patch(
-        "app.services.marketplace.payment_service.capture_order",
+        "app.services.marketplace.paypal_capture_service.capture_order",
         return_value={"status": "COMPLETED", "purchase_units": [{"payments": {"captures": [{"id": "CAPTURE-1", "status": "COMPLETED"}]}}]},
     ):
         response = client.post(f"/payment/paypal/capture/{pg_order_id}", headers=factory.token(fan))
@@ -265,7 +265,7 @@ def test_capture_not_yours_not_found(factory):
 # ───────────────────────────────────────────────────────────────
 
 def _webhook_payload(pg_order_id):
-    return {"resource": {"supplementary_data": {"related_ids": {"order_id": pg_order_id}}}}
+    return {"event_type": "PAYMENT.CAPTURE.COMPLETED", "resource": {"supplementary_data": {"related_ids": {"order_id": pg_order_id}}}}
 
 def test_webhook_bad_signature_rejected():
     with patch("app.router.marketplace.payment.verify_webhook_signature", return_value=False):
@@ -282,7 +282,7 @@ def test_webhook_resolves_pending_payment(factory):
         _buy_ticket(factory, fan, gateway="paypal", simulate_succ=None)
 
     with patch("app.router.marketplace.payment.verify_webhook_signature", return_value=True), \
-         patch("app.services.marketplace.payment_service.capture_order", return_value={"status": "COMPLETED", "purchase_units": [{"payments": {"captures": [{"id": "CAPTURE-1", "status": "COMPLETED"}]}}]}):
+         patch("app.services.marketplace.paypal_capture_service.capture_order", return_value={"status": "COMPLETED", "purchase_units": [{"payments": {"captures": [{"id": "CAPTURE-1", "status": "COMPLETED"}]}}]}):
         response = client.post("/payment/paypal/webhook", json=_webhook_payload(pg_order_id))
 
     assert response.status_code == 200
@@ -306,7 +306,7 @@ def test_webhook_unresolvable_order_still_200():
 ])
 def test_webhook_event_without_order_id_is_acknowledged(event):
     with patch("app.router.marketplace.payment.verify_webhook_signature", return_value=True), \
-         patch("app.router.marketplace.payment.PaymentService.finalize_paypal_payment") as finalize:
+         patch("app.router.marketplace.payment.PaypalCaptureService.finalize") as finalize:
         response = client.post("/payment/paypal/webhook", json=event)
     assert response.status_code == 200
     finalize.assert_not_called()
@@ -314,7 +314,7 @@ def test_webhook_event_without_order_id_is_acknowledged(event):
 def test_webhook_order_approved_event_finalizes_by_resource_id():
     event = {"event_type": "CHECKOUT.ORDER.APPROVED", "resource": {"id": "PAYPAL-ORDER-7"}}
     with patch("app.router.marketplace.payment.verify_webhook_signature", return_value=True), \
-         patch("app.router.marketplace.payment.PaymentService.finalize_paypal_payment") as finalize:
+         patch("app.router.marketplace.payment.PaypalCaptureService.finalize") as finalize:
         response = client.post("/payment/paypal/webhook", json=event)
     assert response.status_code == 200
     assert finalize.call_args.args[1] == "PAYPAL-ORDER-7"

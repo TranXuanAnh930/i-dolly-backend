@@ -8,6 +8,7 @@ from app.db.session import session
 from app.services.events.concert_service import ConcertService
 from app.services.events.demo_schedule_service import DemoScheduleService
 from app.services.events.lottery_expiry_service import LotteryExpiryService
+from app.services.marketplace.paypal_capture_service import PaypalCaptureService
 from app.services.shared.audit import AuditService
 
 logger = logging.getLogger(__name__)
@@ -38,6 +39,20 @@ def complete_past_concerts() -> int:
     db = session()
     try:
         return len(ConcertService.complete_past_concerts(db))
+    finally:
+        db.close()
+
+
+@celery_app.task(name="app.tasks.maintenance.reconcile_paypal_payments")
+def reconcile_paypal_payments() -> int:
+    db = session()
+    try:
+        if not settings.PAYPAL_CLIENT_ID:
+            waiting = PaypalCaptureService.count_waiting(db)
+            if waiting:
+                logger.error("%d PayPal payments are waiting for an answer, but the worker has no PAYPAL_* settings", waiting)
+            return 0
+        return PaypalCaptureService.reconcile_waiting(db)
     finally:
         db.close()
 

@@ -178,3 +178,32 @@ class TestDrawLotteryTask:
                 draw_lottery_task("not-a-uuid", str(uuid.uuid4()))
 
         open_session.assert_not_called()
+
+
+class TestReconcilePaypalPayments:
+    MAINTENANCE = "app.tasks.maintenance"
+
+    def _run(self, client_id, waiting=0):
+        from app.tasks.maintenance import reconcile_paypal_payments
+
+        with patch(f"{self.MAINTENANCE}.session") as session, \
+             patch(f"{self.MAINTENANCE}.settings") as settings, \
+             patch(f"{self.MAINTENANCE}.PaypalCaptureService") as service:
+            settings.PAYPAL_CLIENT_ID = client_id
+            service.count_waiting.return_value = waiting
+            service.reconcile_waiting.return_value = 4
+            result = reconcile_paypal_payments()
+        session.return_value.close.assert_called_once()
+        return result, service
+
+    def test_it_reconciles_when_paypal_is_configured(self):
+        result, service = self._run("client-id")
+        assert result == 4
+        service.reconcile_waiting.assert_called_once()
+
+    @pytest.mark.parametrize("waiting, complains", [(0, False), (2, True)])
+    def test_without_credentials_it_only_reports_payments_that_wait(self, caplog, waiting, complains):
+        result, service = self._run(None, waiting)
+        assert result == 0
+        service.reconcile_waiting.assert_not_called()
+        assert ("2 PayPal payments are waiting" in caplog.text) == complains

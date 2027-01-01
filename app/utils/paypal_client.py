@@ -50,13 +50,18 @@ def _auth_headers() -> dict:
     }
 
 
-def create_order(amount: str, currency: str = "JPY") -> dict:
+def _request_id(request_id: str | None) -> dict:
+    # PayPal answers a repeated request id with the first result instead of acting again.
+    return {"PayPal-Request-Id": request_id} if request_id else {}
+
+
+def create_order(amount: str, currency: str = "JPY", request_id: str | None = None) -> dict:
     """Create a PayPal order (not yet approved or captured).
 
     `amount` is a string such as "1100", already tax-inclusive."""
     response = httpx.post(
         f"{_base_url()}/v2/checkout/orders",
-        headers=_auth_headers(),
+        headers={**_auth_headers(), **_request_id(request_id)},
         json={
             "intent": "CAPTURE",
             "purchase_units": [
@@ -133,14 +138,35 @@ def order_id_from_webhook(event: dict) -> str | None:
     return related.get("order_id")
 
 
-def capture_order(paypal_order_id: str) -> dict:
+def issue_from_error(error: httpx.HTTPError) -> str | None:
+    """PayPal's own error code for a refused request (`details[0].issue`, e.g. INSTRUMENT_DECLINED),
+    or None when PayPal sent none: a timeout, a network failure, a 5xx page."""
+    if not isinstance(error, httpx.HTTPStatusError):
+        return None
+    try:
+        details = error.response.json().get("details") or []
+        return details[0].get("issue") if details else None
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+
+def get_order(paypal_order_id: str) -> dict:
+    """The order as PayPal has it now, with its captures once it has been captured."""
+    response = httpx.get(
+        f"{_base_url()}/v2/checkout/orders/{paypal_order_id}", headers=_auth_headers(), timeout=10.0
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+def capture_order(paypal_order_id: str, request_id: str | None = None) -> dict:
     """Capture an approved order. Raises httpx.HTTPStatusError (e.g. 422) if not approved yet.
 
     Asks for the full representation: the default minimal response has no captures, so neither the
     capture's status nor its id (needed for refunds) could be read."""
     response = httpx.post(
         f"{_base_url()}/v2/checkout/orders/{paypal_order_id}/capture",
-        headers={**_auth_headers(), "Prefer": "return=representation"},
+        headers={**_auth_headers(), **_request_id(request_id), "Prefer": "return=representation"},
         timeout=10.0,
     )
     response.raise_for_status()

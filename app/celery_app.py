@@ -41,6 +41,10 @@ celery_app.conf.update(
             "task": "app.tasks.maintenance.complete_past_concerts",
             "schedule": float(settings.CONCERT_COMPLETION_INTERVAL_SECONDS),
         },
+        "reconcile-paypal-payments": {
+            "task": "app.tasks.maintenance.reconcile_paypal_payments",
+            "schedule": float(settings.PAYPAL_RECONCILE_INTERVAL_SECONDS),
+        },
         # Does nothing unless DEMO_AUTO_SCHEDULE is on.
         "schedule-demo-shows": {
             "task": "app.tasks.maintenance.schedule_demo_shows",

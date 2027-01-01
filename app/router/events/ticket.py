@@ -20,7 +20,7 @@ from app.exception.checkout import (
     TicketTypeNotFoundError,
     UnsupportedGatewayError,
 )
-from app.exception.common import ServiceError
+from app.exception.common import ConflictError, ServiceError
 from app.exception.db_triggers import TriggerViolationError
 from app.schema.common import MessageResponse
 from app.schema.events import (
@@ -51,7 +51,7 @@ def checkout_new_ticket(data: TicketCheckoutCreate, user: Users = Depends(get_cu
     except CartItemError as e:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(e)) from e
-    except TriggerViolationError as e:
+    except (TriggerViolationError, ConflictError) as e:
         db.rollback()
         raise HTTPException(status_code=e.status_code, detail=str(e)) from e
 
@@ -66,7 +66,7 @@ def checkout_won_lottery_ticket(ticket_id: uuid.UUID, data: WonTicketCheckoutCre
     except (TicketNotPayableError, PaymentAmountMismatch, UnsupportedGatewayError) as e:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(e)) from e
-    except TriggerViolationError as e:
+    except (TriggerViolationError, ConflictError) as e:
         db.rollback()
         raise HTTPException(status_code=e.status_code, detail=str(e)) from e
 

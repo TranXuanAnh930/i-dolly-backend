@@ -1,6 +1,8 @@
 import json
+import logging
 import uuid
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
@@ -9,11 +11,16 @@ from app.db.models.identity import Users
 from app.db.models.marketplace import Payment
 from app.deps.auth import get_current_user
 from app.deps.db import get_db
+from app.exception.checkout import PaymentGatewayError
+from app.exception.common import ConflictError
 from app.exception.handlers import ApiHTTPException
 from app.schema.common import MessageResponse
 from app.schema.marketplace import PaymentResponse
 from app.services.marketplace.payment_service import PaymentService
+from app.services.marketplace.paypal_capture_service import PaypalCaptureService
 from app.utils.paypal_client import order_id_from_webhook, verify_webhook_signature
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/payment", tags=["Payment"])
 
@@ -41,12 +48,17 @@ def check_ticket_payment_status(ticket_id:uuid.UUID, user:Users=Depends(get_curr
         raise HTTPException(status_code=404, detail="Payment not found!")
     return payment
 
-# --- PayPal: both endpoints below call finalize_paypal_payment; whichever arrives first resolves it.
+# --- PayPal: the capture endpoint, the webhook and the worker's reconcile job all go through
+# PaypalCaptureService; whichever gets PayPal's answer first settles the payment.
 
 # Called by the fan's browser after approving on PayPal; verifies the payment belongs to the caller.
+# Answers `pending` while PayPal hasn't given a definite answer.
 @router.post("/paypal/capture/{pg_order_id}", response_model=PaymentResponse)
 def capture_paypal_payment(pg_order_id: str, user: Users = Depends(get_current_user), _: None = Depends(rate_limit(5, 60, user_key)), db: Session = Depends(get_db)) -> Payment:
-    payment = PaymentService.finalize_paypal_payment(db, pg_order_id, user_id=user.id)
+    try:
+        payment = PaypalCaptureService.finalize(db, pg_order_id, user_id=user.id)
+    except ConflictError as e:
+        raise HTTPException(status_code=e.status_code, detail=str(e)) from e
     if payment is None:
         raise HTTPException(status_code=404, detail="Payment not found, already resolved, or not yours")
     return payment
@@ -55,7 +67,10 @@ def capture_paypal_payment(pg_order_id: str, user: Users = Depends(get_current_u
 # ?token=<PayPal order id> to the cancel URL). Verifies the payment belongs to the caller.
 @router.post("/paypal/cancel/{pg_order_id}", response_model=PaymentResponse)
 def cancel_paypal_payment(pg_order_id: str, user: Users = Depends(get_current_user), _: None = Depends(rate_limit(5, 60, user_key)), db: Session = Depends(get_db)) -> Payment:
-    payment = PaymentService.cancel_paypal_payment(db, pg_order_id, user.id)
+    try:
+        payment = PaymentService.cancel_paypal_payment(db, pg_order_id, user.id)
+    except ConflictError as e:
+        raise HTTPException(status_code=e.status_code, detail=str(e)) from e
     if payment is None:
         raise HTTPException(status_code=404, detail="Payment not found, already resolved, or not yours")
     return payment
@@ -63,14 +78,27 @@ def cancel_paypal_payment(pg_order_id: str, user: Users = Depends(get_current_us
 # Called by PayPal. No user auth; trust comes from the signature check.
 @router.post("/paypal/webhook", response_model=MessageResponse)
 def paypal_webhook(request: Request, raw_body: bytes = Depends(_raw_body), db: Session = Depends(get_db)) -> MessageResponse:
-    if not verify_webhook_signature(request.headers, raw_body):
+    try:
+        genuine = verify_webhook_signature(request.headers, raw_body)
+    except httpx.HTTPError as e:
+        raise PaymentGatewayError("PayPal couldn't verify a webhook signature") from e
+    if not genuine:
         raise ApiHTTPException(status_code=400, detail="Webhook signature verification failed", code="invalid_webhook_signature")
 
-    pg_order_id = order_id_from_webhook(json.loads(raw_body))
-    # Events that don't refer to an order are acknowledged and ignored.
-    if pg_order_id:
-        PaymentService.finalize_paypal_payment(db, pg_order_id)
+    event = json.loads(raw_body)
+    pg_order_id = order_id_from_webhook(event)
+    event_type = str(event.get("event_type", "")) if isinstance(event, dict) else ""
+    # Events can arrive late, twice or out of order, so one about a capture only triggers a lookup.
+    # Events that don't refer to an order, or aren't about approving or capturing one, are ignored.
+    try:
+        if pg_order_id and event_type == "CHECKOUT.ORDER.APPROVED":
+            PaypalCaptureService.finalize(db, pg_order_id)
+        elif pg_order_id and event_type.startswith("PAYMENT.CAPTURE."):
+            PaypalCaptureService.reconcile(db, pg_order_id)
+    except ConflictError as e:
+        # Nothing was charged for this order, and sending the event again wouldn't change that.
+        logger.info("PayPal webhook %s for order %s ignored: %s", event_type, pg_order_id, e)
 
-    # Return 200 whenever the signature is valid, even if nothing was left to do; a non-2xx
-    # response makes PayPal retry.
+    # 200 even if nothing was left to do. Anything else makes PayPal send the event again, which is
+    # what a PayPal outage needs (PaymentGatewayError, 502).
     return MessageResponse(msg="ok")
