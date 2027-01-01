@@ -53,7 +53,11 @@ def test_seed_script_opens_sales_whenever_it_runs(empty_db, monkeypatch, script,
     assert (len(still_open), len(lotteries) - len(still_open)) == (12, 9)  # the 9 are ready to draw
     assert all(campaign.entry_end_at < concert.event_datetime for campaign, concert in lotteries)
 
-    last_concert = max(concert.event_datetime for _, concert in lotteries)
-    direct_sales = empty_db.query(DirectSaleCampaign).all()
+    direct_sales = (
+        empty_db.query(DirectSaleCampaign, Concert)
+        .join(TicketType, DirectSaleCampaign.ticket_type_id == TicketType.id)
+        .join(Concert, TicketType.concert_id == Concert.id)
+        .all()
+    )
     assert len(direct_sales) == 6
-    assert all(sale.sale_start_at <= now and sale.sale_end_at > last_concert for sale in direct_sales)
+    assert all(sale.sale_start_at <= now < sale.sale_end_at == concert.event_datetime for sale, concert in direct_sales)
