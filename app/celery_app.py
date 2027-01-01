@@ -41,5 +41,10 @@ celery_app.conf.update(
             "task": "app.tasks.maintenance.complete_past_concerts",
             "schedule": float(settings.CONCERT_COMPLETION_INTERVAL_SECONDS),
         },
+        # Does nothing unless DEMO_AUTO_SCHEDULE is on.
+        "schedule-demo-shows": {
+            "task": "app.tasks.maintenance.schedule_demo_shows",
+            "schedule": float(settings.DEMO_SCHEDULE_INTERVAL_SECONDS),
+        },
     },
 )
