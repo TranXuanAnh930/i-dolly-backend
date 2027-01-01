@@ -9,6 +9,7 @@ from app.db.models.identity import Users
 from app.exception.common import BadRequestError, ForbiddenError, NotFoundError
 from app.exception.db_triggers import commit_or_raise, flush_or_raise
 from app.schema.events import LotteryDrawResultRead, LotteryEntryApply, LotteryEntryApplyBatch
+from app.schema.events.concert import ConcertStatus
 from app.schema.events.lottery_campaign import CampaignStatus
 from app.schema.events.lottery_entry import LotteryEntryStatus
 from app.schema.events.ticket import TicketStatus
@@ -49,6 +50,11 @@ class LotteryEntryService:
         ticket_type = db.get(TicketType, campaign.ticket_type_id)
         if not ticket_type:
             raise NotFoundError("Lottery campaign not found")
+        concert = ticket_type.concert
+        if concert.status == ConcertStatus.cancelled:
+            raise BadRequestError("This concert has been cancelled", code="campaign_cancelled")
+        if not concert.is_open_for_sales(now):
+            raise BadRequestError("Entries for this concert have closed", code="entries_closed")
 
         # A fan who already holds a live ticket for this concert can't apply.
         existing_ticket = (

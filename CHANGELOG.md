@@ -16,6 +16,15 @@ Dates are the release commit dates (JST). Bug numbers refer to `docs/bugs.md`.
 
 ## Unreleased
 
+- **Fixed — tickets sold for concerts that are over or cancelled** (`docs/bugs.md` #46). Buying,
+  lottery entry, the draw, paying for a win and the PayPal capture all refuse once the concert has
+  started or been cancelled. New error code: `concert_closed`.
+- **Fixed — concerts end by themselves** (#47): the worker marks them `completed` 6 hours after they
+  start. On the first run after deploying, every past concert changes status.
+- **Added — `DEMO_AUTO_SCHEDULE`** (off by default): a demo site adds the next show when a seeded
+  concert is over. Set it on the worker.
+- **Changed — seeds:** each direct sale closes when its concert starts.
+
 ## 1.7.0 — 2026-12-23
 
 **Upgrading** (deploy the backend first, then the frontend 1.7.0, whose order page reads the new

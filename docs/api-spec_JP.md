@@ -117,19 +117,20 @@
 | `duplicate_idempotency_key` | 409 | 使用済みの `idempotency_key` で購入手続きを再試行した（二重送信） |
 | `ticket_type_not_found` | 404 | 存在しない券種での `POST /tickets/checkout` |
 | `wrong_sale_method` | 400 | 抽選のティアを直接購入した、または一般販売のティアに順位を付けた |
-| `not_on_sale` | 400 | 現在の時刻をカバーする open な一般販売キャンペーンがない |
+| `not_on_sale` | 400 | 現在の時刻をカバーする open な一般販売キャンペーンがない、または公演が始まったかキャンセルされた |
 | `sold_out` | 400 | そのティアに残りの席がない |
 | `duplicate_concert_ticket` | 400 | ファンがこの公演の有効なチケットをすでに持っている |
 | `lottery_entry_unresolved` | 400 | その公演の pending または当選した抽選の応募があるため、一般販売での購入がブロックされた |
 | `ticket_not_found` | 404 | 存在しない、または呼び出し元のものではない当選チケットの支払い |
 | `ticket_not_payable` | 400 | そのチケットは未払いの抽選当選チケットではない |
 | `payment_deadline_passed` | 400 | 抽選当選の支払い期限が過ぎた。チケットは失効済み |
+| `concert_closed` | 400 | 公演が始まったかキャンセルされた後に、当選分を支払う、または抽選を実行する（マネージャー） |
 | `ranking_locked` | 400 | 受付終了後に抽選の順位を変更しようとした |
 | `no_lottery_campaign` | 404 | 抽選キャンペーンのないティアに順位を付けた |
 | `entries_not_open` | 400 | 受付期間の開始前に順位付けまたは応募をした |
-| `entries_closed` | 400 | 受付期間の終了後に応募した |
+| `entries_closed` | 400 | 受付期間の終了後、または開演後に応募した |
 | `campaign_not_open` | 400 | すでに抽選済みのキャンペーンに応募した |
-| `campaign_cancelled` | 400 | キャンセルされたキャンペーンに応募した |
+| `campaign_cancelled` | 400 | キャンセルされたキャンペーンまたは公演に応募した |
 | `tier_already_applied` | 400 | ファンがすでに応募した、順位付けしたティアを削除しようとした |
 | `duplicate_ranked_tier` | 400 | 1 つの順位付けに同じティアが 2 回 |
 | `lottery_preference_required` | 400 | ファンが順位を付けていないティアに応募した |
@@ -795,7 +796,8 @@ OAuth2 のパスワードグラント — すべての 🔒 エンドポイン�
 - レスポンス: `200 {"msg": "Lottery draw task has been scheduled. ..."}` — 抽選が後で失敗した場合（受付がまだ終わって
   いない、抽選するものが残っていない）でも返される。結果は通知か `GET /lottery_entries/concert/{concert_id}/results` で
   確認すること
-- エラー: マネージャーの事務所の外なら `403`、未知の公演なら `404`
+- エラー: マネージャーの事務所の外なら `403`、未知の公演なら `404`、公演が始まったかキャンセルされた後なら
+  `400 concert_closed`
 - UI: マネージャー — 公演の編集ページの「抽選を実行」ボタン。受付が終わるまで無効にしておく
 
 ### `POST /ticket_types/add` 🔒 `event.manage`

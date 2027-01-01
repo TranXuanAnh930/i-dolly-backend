@@ -98,9 +98,11 @@ The worker runs two task modules — the manager-triggered lottery draw
 (`app.tasks.email.send_email`) — so it's a required part of the deploy. It also runs the
 periodic jobs: the expiry sweep for unpaid lottery wins (`app.tasks.maintenance`, every
 `LOTTERY_SWEEP_INTERVAL_SECONDS`, default 300), the analytics ETL (`app.tasks.analytics`, every
-`ANALYTICS_ETL_INTERVAL_SECONDS`, default 60) and the audit log's 90-day prune
+`ANALYTICS_ETL_INTERVAL_SECONDS`, default 60), the audit log's 90-day prune
 (`app.tasks.maintenance.prune_audit_events`, every `AUDIT_PRUNE_INTERVAL_SECONDS`, default 86400;
-`AUDIT_RETENTION_DAYS`, default 90), through Celery Beat **embedded in the worker**
+`AUDIT_RETENTION_DAYS`, default 90), completing concerts that are over (every
+`CONCERT_COMPLETION_INTERVAL_SECONDS`, default 600) and, when `DEMO_AUTO_SCHEDULE` is on, adding the
+demo's next shows (every `DEMO_SCHEDULE_INTERVAL_SECONDS`, default 3600), through Celery Beat **embedded in the worker**
 (`--beat` in `/start-worker.sh`), so there is still no second scheduler process to deploy. Keep
 this worker at one instance: each extra instance would run its own scheduler (the sweep is safe to
 run twice, but there's no reason to).
@@ -155,6 +157,7 @@ run twice, but there's no reason to).
 | `CORS_ORIGINS` | your frontend's real origin(s), comma-separated | e.g. `https://your-frontend.vercel.app` |
 | `LOG_LEVEL` | omit (`INFO`) | the app's own log level; `DEBUG`, `INFO`, `WARNING` or `ERROR`. Set it on the worker too if you change it |
 | `MAX_CONCURRENT_REQUESTS` | omit (`32`) | requests worked on at once; keep it below FastAPI's 40 worker threads or a burst can stall the API (`docs/bugs.md` #38). `REQUEST_QUEUE_TIMEOUT_SECONDS` (`10`) is how long the rest wait before a 503 `server_busy` |
+| `DEMO_AUTO_SCHEDULE` | `true` on a demo's **worker**, otherwise omit (`false`) | when a seeded concert is over, adds its next show, already on sale. Only touches the three seeded companies. Never turn it on for a real event list |
 | `TRUSTED_PROXY_HOPS` | the measured number of proxy hops (see below) | default `0` ignores `X-Forwarded-For`, which behind Render puts every visitor in one rate-limit bucket |
 | `STORAGE_BACKEND` | `s3` | per the chosen option in §3 |
 | `S3_BUCKET_NAME` / `S3_REGION` / `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | from §3 | |

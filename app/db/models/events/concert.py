@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime, timezone
 
 from sqlalchemy import Column, DateTime, Enum, ForeignKey, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import UUID
@@ -28,6 +29,12 @@ class Concert(Base):
     venue = relationship("Venue", back_populates="concerts")
     performers = relationship("ConcertPerformer", back_populates="concert")
     ticket_types = relationship("TicketType", back_populates="concert")
+
+    def is_open_for_sales(self, now: datetime | None = None) -> bool:
+        """Whether a ticket may still be sold, drawn or paid for. Campaigns have their own windows
+        and aren't touched when the concert is cancelled, so every sales path checks this too."""
+        now = now or datetime.now(timezone.utc)
+        return self.status not in (ConcertStatus.cancelled, ConcertStatus.completed) and self.event_datetime > now
 
 
 class ConcertPerformer(Base):

@@ -209,7 +209,7 @@ class PaymentService:
     @staticmethod
     def _fail_uncapturable_payment(db: Session, payment: Payment) -> Payment:
         """The fan approved on PayPal, but what they were paying for can't be had any more (sold
-        out, or the product was taken off sale). Nothing was captured, so no money moved: fail the
+        out, the product was taken off sale, or the concert is over or cancelled). Nothing was captured, so no money moved: fail the
         payment, release the ticket or order, and commit. The payment comes back with status
         `failed`, so the capture endpoint answers like it does for a declined capture, instead of
         a 404 that leaves the ticket or order pending.
@@ -293,6 +293,8 @@ class PaymentService:
                     commit_or_raise(db)
                     CacheInvalidation.delete_cached_concert_detail(ticket_type.concert_id)
                     return None
+            if not ticket_type.concert.is_open_for_sales():
+                return PaymentService._fail_uncapturable_payment(db, payment)
 
             paypal_payment = capture_order(pg_order_id)
             outcome = PaymentService._capture_outcome(paypal_payment)

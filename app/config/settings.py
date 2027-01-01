@@ -27,6 +27,12 @@ class Settings(BaseSettings):
     # Audit events older than this are deleted, by a daily job on the worker's embedded Celery Beat.
     AUDIT_RETENTION_DAYS: int = 90
     AUDIT_PRUNE_INTERVAL_SECONDS: int = 86400
+    # How often the worker's embedded Celery Beat marks concerts that are over as completed.
+    CONCERT_COMPLETION_INTERVAL_SECONDS: int = 600
+    # Demo sites only: when a seeded concert is over, the worker adds its next show. Never turn it on
+    # for a real event list.
+    DEMO_AUTO_SCHEDULE: bool = False
+    DEMO_SCHEDULE_INTERVAL_SECONDS: int = 3600
     DATABASE_NAME : str
     DATABASE_USER : str
     DATABASE_PWD : str
