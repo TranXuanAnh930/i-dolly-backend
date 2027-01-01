@@ -6,8 +6,8 @@ A snapshot of what the test suite covers, measured rather than estimated. It's k
 `project_status.md` because it's a point-in-time report: re-run the command below and update the
 tables when the numbers move meaningfully, rather than editing individual figures by hand.
 
-**Measured:** 2026-12-23, on `release/1.7.0`.
-**Result:** 1,776 passed, 0 failed, 0 skipped. **96.5% line coverage** of `app/` (7,586 / 7,858
+**Measured:** 2027-01-01, on `release/1.7.1`.
+**Result:** 1,818 passed, 0 failed, 0 skipped. **96.6% line coverage** of `app/` (7,708 / 7,980
 statements), up from 94.6% (923 tests, 6,242 statements) in the 2026-09-29 snapshot. Sections 4
 and 5 below keep that snapshot's "what each suite proves" and update what is still uncovered; its
 before/after numbers are historical.
@@ -21,7 +21,7 @@ The same way CI's `test` job runs it (`.github/workflows/test.yml`), locally:
   `<name>_test`, and `tests/integration/conftest.py` drops, recreates and migrates that database
   (`alembic upgrade head` from empty) once per session.
 - Dummy values for the JWT/Resend secrets. No test sends email or reaches PayPal.
-- Command: `pytest --cov=app --cov-report=term-missing`. For this run the suite was split into five
+- Command: `pytest --cov=app --cov-report=term-missing`. For this run the suite was split into eight
   parts, each with its own database, and the coverage files combined.
 
 This is **line coverage only**. Branch coverage isn't enabled (`--cov-branch`), so a line with an
@@ -31,11 +31,11 @@ This is **line coverage only**. Branch coverage isn't enabled (`--cov-branch`), 
 
 | Suite | Tests | Line coverage on its own | Needs Postgres? |
 |---|---:|---:|---|
-| `tests/unit` | 1,088 | 79% | No (mocked `Session`, `fakeredis`) |
-| `tests/integration` | 688 | 90% | Yes (real Postgres; Redis is `fakeredis`) |
-| **Both** | **1,776** | **96.5%** | |
+| `tests/unit` | 1,088 | 78% | No (mocked `Session`, `fakeredis`) |
+| `tests/integration` | 730 | 90% | Yes (real Postgres; Redis is `fakeredis`) |
+| **Both** | **1,818** | **96.6%** | |
 
-Each suite reaches its figure alone: the unit suite 79% (it was 66% on 2026-09-29), the
+Each suite reaches its figure alone: the unit suite 78% (it was 66% on 2026-09-29), the
 integration suite 90%. Routers, real SQL and DB triggers are exercised mostly by the integration
 suite, so the unit suite alone stays lower. The two are complementary.
 
@@ -43,20 +43,20 @@ suite, so the unit suite alone stays lower. The two are complementary.
 
 | Package | Statements | 2026-09-29 | Now |
 |---|---:|---:|---:|
-| `app/services` | 3098 | 96.9% | 97.6% |
+| `app/services` | 3196 | 96.9% | 97.7% |
 | `app/router` | 1797 | 86.2% | 89.9% |
 | `app/schema` | 1071 | 99.5% | 99.6% |
-| `app/db` | 638 | 100.0% | 100.0% |
+| `app/db` | 642 | 100.0% | 100.0% |
 | `app/cache` | 428 | 98.8% | 98.1% |
 | `app/utils` | 239 | 85.1% | 100.0% |
 | `app/authz` | 195 | — (new) | 98.5% |
 | `app/exception` | 170 | 100.0% | 99.4% |
-| `app/tasks` | 86 | 100.0% | 100.0% |
-| `app/config` | 58 | 100.0% | 100.0% |
+| `app/tasks` | 103 | 100.0% | 100.0% |
+| `app/config` | 61 | 100.0% | 100.0% |
 | `app/deps` | 42 | 100.0% | 100.0% |
 | `app/middleware` | 28 | — (new) | 100.0% |
 | `app/celery_app`, `app/__init__` | 8 | 100.0% | 100.0% |
-| **Total** | **7858** | **94.6%** | **96.5%** |
+| **Total** | **7980** | **94.6%** | **96.6%** |
 
 `app/db` and `app/schema` are near 100% mostly because model and schema modules are declarative
 and execute at import. Their coverage says little about correctness; the trigger and constraint
@@ -182,6 +182,10 @@ cleanup is complete.
 - **The API schema**: `tests/unit/test_openapi.py`, `tests/integration/test_response_shapes.py`. The
   committed `openapi.json` matches the app and every route has a response model.
 - **Seed scripts**: `tests/integration/test_seed_scripts.py`. Both run on an empty database.
+- **Concerts that are over**: `tests/integration/events/test_closed_concerts.py`,
+  `test_complete_past_concerts.py` and `test_demo_schedule.py`. Every sales path refuses a started,
+  completed or cancelled concert; the job that completes concerts; the demo's next shows, over a
+  simulated year.
 
 ## 5. What's still not covered
 
@@ -200,7 +204,7 @@ Files under 90%:
 | `app/router/events/direct_sale_campaign.py` | 76.7% | 14 |
 | `app/router/marketplace/album_detail.py` | 81.1% | 10 |
 | `app/router/shared/inquiry.py` | 82.4% | 3 |
-| `app/services/events/lottery_entry_service.py` | 84.4% | 15 |
+| `app/services/events/lottery_entry_service.py` | 85.3% | 15 |
 
 - **The small CRUD routers** (idol colors, positions, merch and album details, campaigns, ticket
   types, genres, categories, lottery entries): their services are unit-tested and their role gates
