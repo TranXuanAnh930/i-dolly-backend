@@ -1963,6 +1963,9 @@ newly introduced.
     - Tests: `test_closed_concerts.py` (21 failed on the old code), `test_complete_past_concerts.py`,
       `test_demo_schedule.py`, which also runs both jobs for every day of a year after each seed script.
       Mutation caught: removing the advisory lock.
+    - Verified: 1088 unit and 730 integration tests pass, ruff clean; the frontend's live e2e passes;
+      both jobs ran on a real worker. Rehearsed on a copy with the live site's dates: 8 concerts
+      completed, 5 new shows, no other table changed.
     - Limitations: cancelling a concert doesn't refund tickets already sold. A lottery nobody draws
       before the concert starts can't be drawn any more, and its entries stay `pending`.
 
