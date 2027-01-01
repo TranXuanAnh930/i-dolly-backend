@@ -73,6 +73,7 @@ still hold. That pass corrected line references, added the **Review** notes belo
   fails → charged, DB `pending`. The webhook re-calls `capture_order` → 422 already captured →
   500 → retried for 3 days, never resolves. Webhook should apply the event, not re-capture.
   Design it together with #30 and #32 (same function, same PayPal calls).
+  **Plan:** `plans/paypal-reconciliation.md` (proposed 2027-01-02).
   Also covers the rest of #36: `capture_order` and `verify_webhook_signature` let `httpx` errors
   escape as a bare 500. Not a simple 502 like checkout: a capture that times out may have
   charged the fan, and `ORDER_NOT_APPROVED` / `ORDER_ALREADY_CAPTURED` need their own handling,

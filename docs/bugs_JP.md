@@ -68,6 +68,7 @@
   こちらのコミットが失敗した場合 → 課金済みなのに DB は `pending`。Webhook が再び `capture_order` を呼ぶ → 422 already
   captured → 500 → 3 日間リトライされ、決して解決しない。Webhook は再キャプチャするのではなく、イベントを適用すべき。
   #30、#32 とあわせて設計する（同じ関数、同じ PayPal 呼び出し）。
+  **計画:** `plans/paypal-reconciliation_JP.md`（2027-01-02 提案）。
   #36 の残りもここで扱う: `capture_order` と `verify_webhook_signature` は `httpx` のエラーを処理されない 500 として
   出す。購入手続きのような単純な 502 にはできない: タイムアウトしたキャプチャはファンに課金済みかもしれず、
   `ORDER_NOT_APPROVED` / `ORDER_ALREADY_CAPTURED` は個別の処理が必要なので、何を返すかは PayPal との突き合わせ次第。
