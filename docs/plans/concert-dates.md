@@ -2,7 +2,7 @@
 
 English | [日本語](concert-dates_JP.md)
 
-**Status:** implemented (`project_status.md` §4 item 84), not deployed yet. Two changes from the
+**Status:** implemented (`project_status.md` §4 item 84), released in 1.7.1. Two changes from the
 plan as first written: the demo job runs hourly, because Beat's timer restarts with the worker and a
 daily job could be put off by every deploy; and it recognizes the demo companies by their seeded
 contact email, not by name.
