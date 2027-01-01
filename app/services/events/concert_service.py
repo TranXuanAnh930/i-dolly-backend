@@ -75,7 +75,13 @@ class ConcertService:
         if not concert:
             raise NotFoundError("Concert not found")
         authorize(current_user, Permission.lottery_draw, concert.company_id, "Managers can only manage concerts for their own company")
+        ConcertService.require_open_for_draw(concert)
         return concert
+
+    @staticmethod
+    def require_open_for_draw(concert: Concert) -> None:
+        if not concert.is_open_for_sales():
+            raise BadRequestError("This concert is over or has been cancelled, so its lottery can't be drawn", code="concert_closed")
 
     @staticmethod
     def _manager_ids_for_company(db: Session, company_id: uuid.UUID) -> list[uuid.UUID]:
