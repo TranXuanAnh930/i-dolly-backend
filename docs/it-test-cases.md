@@ -132,14 +132,16 @@ show doesn't come back before its date.
 
 #### DATE-05 · The concert starts while the fan is paying
 
-`P2` · UI · **Account:** OWNER-A, FAN · **Needs:** An upcoming Nova concert with an open direct sale
+`P2` · UI · **Account:** ADMIN, FAN · **Needs:** A show added by DEP-03 (only an admin can change the date of a
+concert that's on sale)
 
 **Steps**
 
-1. OWNER-A: move the concert to 3 minutes from now.
+1. ADMIN: move the concert to 3 minutes from now.
 2. FAN: open the purchase page at once, go to the last step, wait until the start time, then confirm.
 
 **Expected:** The purchase is refused with a message that the ticket isn't on sale. No charge, no ticket.
+Within about an hour the demo job adds the show's next date.
 
 #### DATE-06 · The draw is refused after the start
 
