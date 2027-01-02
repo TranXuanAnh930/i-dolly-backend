@@ -114,6 +114,8 @@ Who holds what (`plans/rbac-redesign.md` §3.4). A manager's column is their `co
 | `product_unavailable` | 400 | Order checkout: a product in the cart was deactivated after it was added |
 | `category_in_use` | 400 | Deleting a category that still has products (admin) |
 | `payment_gateway_unavailable` | 502 | A `paypal` checkout (order or ticket): PayPal unreachable or refused; nothing was created |
+| `payment_in_progress` | 409 | An earlier PayPal payment for the same order, ticket or concert has no answer yet: paying again, or cancelling it. Don't ask the fan to pay again; it settles within minutes |
+| `payment_not_approved` | 409 | `POST /payment/paypal/capture/{pg_order_id}` before the fan approved on PayPal; nothing was charged |
 | `cart_empty` | 404 | `POST /order/checkout` with an empty cart |
 | `address_not_found` | 404 | Checkout with an unknown shipping address |
 | `amount_mismatch` | 400 | Checkout `amount` doesn't match the current total (prices changed — refetch) |
@@ -1410,9 +1412,10 @@ Everything below only applies when `gateway="paypal"` was passed to `POST /order
 5. **Capture** — the frontend route from step 4 calls `POST /payment/paypal/capture/{pg_order_id}`
    (using the `token` query param as `pg_order_id`) 🔒 fan. Response is the updated
    `PaymentResponse` — `status` is now `"success"`, `"failed"` or, rarely, still `"pending"`.
-   `"pending"` means PayPal accepted the capture but hasn't settled it (the capture itself is
-   `PENDING`, e.g. held for review): the money may still move, the ticket or order stays pending,
-   and the frontend should say the payment is being processed rather than that it failed.
+   `"pending"` means there is no definite answer yet: PayPal is holding the capture for review, or
+   its answer was lost. The money may still move, and the seat or stock stays reserved. The backend
+   settles it later (the webhook, or a job every 5 minutes), so the frontend should read the payment
+   status a few more times, then say the payment is being processed rather than that it failed.
    `"failed"` covers a declined
      capture, and also a payment that can't be captured because what it paid for is gone: the ticket
      tier sold out, the product ran short, or the product was taken off sale since the fan ordered.
@@ -1421,6 +1424,8 @@ Everything below only applies when `gateway="paypal"` was passed to `POST /order
    - `404` here means: not found, already resolved (e.g. the webhook below beat this call to it —
      treat that as a normal race, not an error to surface), or the payment doesn't belong to the
      caller.
+   - `409`: `payment_not_approved` (the fan can still approve and pay), or `payment_in_progress`
+     (another payment for the same lottery win is being taken).
 6. **Cancellation**: if the fan backs out on PayPal's side instead, PayPal redirects to
    `{FRONTEND_BASE_URL}/payment/paypal/cancel` with `token`. The frontend calls
    `POST /payment/paypal/cancel/{pg_order_id}` (below) with that `token`.
@@ -1439,15 +1444,17 @@ Cancel the caller's pending PayPal payment and what it was paying for.
   `"cancelled"`. A lottery win's ticket stays `"pending_payment"` until its deadline, so the fan
   can start a new payment for it
 - Errors: `404` when the payment doesn't exist, isn't the caller's, isn't PayPal, or is no longer
-  pending (already captured or cancelled), same as capture. `429` past 5 calls per minute
+  pending (already captured or cancelled), same as capture. `409` `payment_in_progress` when the
+  payment was approved and is being taken: it isn't cancelled. `429` past 5 calls per minute
 - UI: the `/payment/paypal/cancel` page, on load
 
 ### `POST /payment/paypal/webhook` 🔓 (PayPal signature-verified)
 **The frontend never calls this directly** — the endpoint exists purely for
-PayPal's own server-to-server delivery, as a reconciliation backstop for the same
-`finalize_paypal_payment` capture logic in case step 5 never happens (fan closes the tab after
-approving, etc.). It's mentioned here only so it isn't mistaken for something the frontend needs to
-implement.
+PayPal's own server-to-server delivery. `CHECKOUT.ORDER.APPROVED` captures the payment if step 5
+never happened (the fan closed the tab after approving). A `PAYMENT.CAPTURE.*` event only makes the
+backend look the order up at PayPal, because events can arrive late, twice or out of order. Other
+events are ignored. It answers `200` when there is nothing left to do, and `502`
+`payment_gateway_unavailable` when PayPal can't be reached, so that PayPal sends the event again.
 
 ## 7. Notifications
 

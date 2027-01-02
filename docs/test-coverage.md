@@ -175,7 +175,9 @@ cleanup is complete.
   seat release, payment cancellation, races with late payments, batching and cache failures.
 - **PayPal**: `tests/unit/test_paypal_client.py` and `test_paypal_client_http.py` (the HTTP paths
   and the webhook signature check), and `tests/integration/marketplace/test_paypal_decline.py`,
-  `test_abandoned_paypal.py`, `test_paypal_capture_unavailable.py`.
+  `test_abandoned_paypal.py`, `test_paypal_capture_unavailable.py`. `test_paypal_reconciliation.py` and
+  `test_paypal_crashes.py` use a fake PayPal with its own books (`_paypal.py`): lost answers, races, a
+  process stopped at four points, and random sequences of events, after which both sides must agree.
 - **Whole yen**: `tests/unit/test_money.py`, `tests/integration/marketplace/test_integer_yen.py`,
   `tests/integration/test_migrations.py`. Tax arithmetic, fractional prices refused, integer JSON,
   lines that add up to the order, and the migrations' rounding and backfill.
@@ -219,8 +221,8 @@ Files under 90%:
 - **`order.py`**: down to two lines, the defensive 403 when the scope is "none" (the route gate
   refuses first) and the 404 of `single_placed_order`.
 - **PayPal against the real sandbox**: `paypal_client.py` is now at 100% line coverage with
-  mocked HTTP responses, but a real sandbox checkout, a real decline and PayPal refusing with an
-  HTTP error (`bugs.md` #8, #36) are still manual (`project_status.md` §7).
+  mocked HTTP responses, but a real sandbox checkout, a real decline and a real webhook delivery are
+  still manual (`project_status.md` §7).
 
 ## 6. Limits of these numbers
 

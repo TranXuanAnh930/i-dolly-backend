@@ -2,7 +2,8 @@
 
 English | [日本語](paypal-reconciliation_JP.md)
 
-**Status:** approved 2027-01-02, in progress on `fix/paypal-reconciliation`.
+**Status:** built (`project_status.md` §4 item 85), not released. The sandbox run (step 9) is still to
+do.
 
 ## Problem
 

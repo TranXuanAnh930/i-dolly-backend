@@ -67,23 +67,15 @@ still hold. That pass corrected line references, added the **Review** notes belo
   `X-Forwarded-For`, and login and forgot-password also have a per-email limit. On Render
   `TRUSTED_PROXY_HOPS=3` (measured 2026-11-14: visitor, Cloudflare, Render's proxy), and 12
   logins with a rotating fake header returned 429 from the 11th on.
-- [ ] **8. PayPal capture under row locks, no reconciliation.** `finalize_paypal_payment` calls
-  `capture_order` (network, 10s timeout) while holding `FOR UPDATE` on payment/ticket_type/products
-  (`payment_service.py:153`, `:182`). If PayPal captures but the response times out or our commit
-  fails → charged, DB `pending`. The webhook re-calls `capture_order` → 422 already captured →
-  500 → retried for 3 days, never resolves. Webhook should apply the event, not re-capture.
-  Design it together with #30 and #32 (same function, same PayPal calls).
-  **Plan:** `plans/paypal-reconciliation.md` (proposed 2027-01-02).
-  Also covers the rest of #36: `capture_order` and `verify_webhook_signature` let `httpx` errors
-  escape as a bare 500. Not a simple 502 like checkout: a capture that times out may have
-  charged the fan, and `ORDER_NOT_APPROVED` / `ORDER_ALREADY_CAPTURED` need their own handling,
-  so the answer depends on reconciling with PayPal.
-  Also settles captures left pending by #32: the payment stays `pending` with its capture id, and
-  a later capture call or webhook re-captures and gets `ORDER_ALREADY_CAPTURED` today. The webhook
-  should apply `PAYMENT.CAPTURE.COMPLETED` / `DENIED` instead.
-
-## 🟠 High
-
+- [x] **8. PayPal capture under row locks, no reconciliation.** `finalize_paypal_payment` called
+  `capture_order` (network, 10 s timeout) while holding row locks, then committed. If PayPal took the
+  money but the answer was lost, the fan was charged and the payment stayed `pending`; the webhook
+  captured again, got `ORDER_ALREADY_CAPTURED`, answered 500, and was retried for three days.
+  **FIXED** (`project_status.md` §4 item 85, `plans/paypal-reconciliation.md`): a capture is claimed
+  and its seat or stock reserved first, PayPal is asked with no transaction open, and the answer is
+  settled once. The webhook or a scheduled job looks up any payment left without an answer. This also
+  covers the capture and webhook half of #36 and the captures #32 left pending. Not yet run against
+  the PayPal sandbox.
 - [x] **9. `async def` routes doing sync work.** All 161 async handlers call sync SQLAlchemy,
   bcrypt, PayPal httpx and boto3 → block the event loop. Plain `def` routes would use the threadpool.
   **HANDLERS FIXED**: every route handler (163 today) is `def` (`architecture.md` §2). The 6 that
@@ -159,12 +151,11 @@ still hold. That pass corrected line references, added the **Review** notes belo
   **FIXED** (`project_status.md` §4 item 50): `ship_order` rejects any order that isn't
   `confirmed` with `400 order_not_paid`, and so does the admin `update_shipping_status` for every
   target status except `cancelled`.
-- [ ] **30. PayPal `create_order` runs under row locks.** Same class as #8, at checkout rather than
-  capture. `OrderService.checkout` locks the cart's products `FOR UPDATE` (`order_service.py:69`)
-  and `checkout_ticket` locks the user and the ticket type (`ticket_service.py:91`, `:99`); both
-  then call `create_order` (network, 10s timeout) through `create_payment` /
-  `create_ticket_payment` (`payment_service.py:46`, `:94`) before committing. A slow PayPal call
-  blocks every other checkout of that product or tier. Found in the 2026-11-13 review.
+- [x] **30. PayPal `create_order` runs under row locks.** Same class as #8, at checkout rather than
+  capture: a slow PayPal call blocked every other checkout of that product or tier. Found in the
+  2026-11-13 review.
+  **FIXED** (item 85): checkout runs its checks, lets the locks go, creates the PayPal order, then
+  locks and checks again before saving.
 - [x] **28. `GET /shipping_addresses/fetch_byid/{id}` always 500s, and has no ownership check.**
   The route (`app/router/marketplace/shipping.py:30`) has no `get_current_user` dependency but its
   limiter uses `user_key`, which reads `request.state.user` → `AttributeError` (the limiter only
@@ -254,8 +245,7 @@ still hold. That pass corrected line references, added the **Review** notes belo
   **FIXED** (`project_status.md` §4 item 65): only a `COMPLETED` capture is paid; `DECLINED` (or
   any other) fails the payment; `PENDING`, or a completed order that lists no capture, leaves the
   payment and its ticket or order pending with the capture id kept. `capture_order` now asks for
-  the full response (`Prefer: return=representation`). Settling a pending capture later is part
-  of #8.
+  the full response (`Prefer: return=representation`). #8 settles a pending capture later.
 - [x] **33. A pending PayPal order can still be captured after its product is deactivated.**
   Applies once products are soft-deleted (#2). `finalize_paypal_payment` re-checks stock before
   capturing but not whether the product is still on sale, so an order placed while the product was
@@ -440,6 +430,6 @@ Fixed so far: #1, #2, #3, #4, #5, #6 (mitigated), #7, #9, #10, #11, #12, #13, #1
    checkout or on PayPal cancel), ~~#13~~ (the cap ignores cancelled orders), ~~#31, #33~~ (a
    capture whose goods are gone fails the payment). A scheduled sweep is still needed for unpaid
    lottery wins, which do hold seats (`project_status.md` §8).
-8. **Needs design first:** #8 PayPal capture under locks / webhook reconciliation, with #30,
-   the capture half of #36, and settling the captures #32 leaves pending (~~#32~~ itself is done).
+8. ~~**Needs design first:** #8 PayPal capture under locks / webhook reconciliation, with #30,
+   the capture half of #36, and settling the captures #32 leaves pending~~ (done).
 9. **Whenever convenient:** ~~#22, #23~~ (done), #24.

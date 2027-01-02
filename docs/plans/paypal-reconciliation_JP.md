@@ -2,7 +2,7 @@
 
 [English](paypal-reconciliation.md) | 日本語
 
-**ステータス:** 2027-01-02 に承認。`fix/paypal-reconciliation` で作業中。
+**ステータス:** 実装済み（`project_status_JP.md` §4 項目 85）、未リリース。サンドボックスでの実行（手順 9）はまだ。
 
 ## 問題
 

@@ -155,7 +155,9 @@ DB トリガーは主に結合テストで実行されるため、ユニット�
   支払いのキャンセル、遅れた支払いとの競合、バッチ処理とキャッシュの失敗。
 - **PayPal**: `tests/unit/test_paypal_client.py` と `test_paypal_client_http.py`（HTTP の経路と webhook の署名の確認）、
   `tests/integration/marketplace/test_paypal_decline.py`、`test_abandoned_paypal.py`、
-  `test_paypal_capture_unavailable.py`。
+  `test_paypal_capture_unavailable.py`。`test_paypal_reconciliation.py` と `test_paypal_crashes.py` は、自分の帳簿を持つ
+  偽の PayPal（`_paypal.py`）を使う: 失われた答え、競合、4 つの地点でのプロセスの停止、ランダムな順序のイベント。その後、
+  両側が一致しなければならない。
 - **円の整数**: `tests/unit/test_money.py`、`tests/integration/marketplace/test_integer_yen.py`、
   `tests/integration/test_migrations.py`。税の計算、小数の価格の拒否、整数の JSON、注文と一致する明細、
   マイグレーションの丸めとバックフィル。
@@ -195,7 +197,7 @@ DB トリガーは主に結合テストで実行されるため、ユニット�
 - **`order.py`**: 残りは 2 行。スコープが「なし」のときの防御的な 403（ルートの入口が先に拒否する）と、
   `single_placed_order` の 404。
 - **本物のサンドボックスでの PayPal**: `paypal_client.py` はモックした HTTP レスポンスで行カバレッジ 100% になったが、
-  本物のサンドボックスでの購入、本物の拒否、PayPal が HTTP エラーで拒否する場合（`bugs_JP.md` #8、#36）は
+  本物のサンドボックスでの購入、本物の拒否、本物の Webhook の配信は
   まだ手動（`project_status_JP.md` §7）。
 
 ## 6. これらの数値の限界
