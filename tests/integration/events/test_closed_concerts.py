@@ -18,7 +18,7 @@ from app.db.models.identity import Users
 from app.db.models.marketplace import Payment
 from app.exception.common import BadRequestError
 from app.services.events.lottery_draw_service import LotteryDrawService
-from app.services.marketplace.payment_service import PaymentService
+from app.services.marketplace.paypal_capture_service import PaypalCaptureService
 from app.utils.tax import with_tax
 from main import app
 from tests.integration._concurrency import db_session
@@ -32,6 +32,7 @@ from tests.integration._concurrency import db_session
 client = TestClient(app)
 PRICE = 100
 PAYMENT_SERVICE = "app.services.marketplace.payment_service"
+CAPTURE_SERVICE = "app.services.marketplace.paypal_capture_service"
 
 
 def start_it(concert: Concert) -> None:
@@ -113,9 +114,9 @@ class Show:
 @pytest.fixture
 def paypal():
     """PayPal answers every create_order with a new order id; captures are recorded, not made."""
-    def order(*_):
+    def order(*_, **__):
         return {"id": f"PAYPAL-{uuid.uuid4()}", "links": [{"rel": "approve", "href": "https://paypal.example/a"}]}
-    with patch(f"{PAYMENT_SERVICE}.create_order", side_effect=order), patch(f"{PAYMENT_SERVICE}.capture_order") as capture:
+    with patch(f"{PAYMENT_SERVICE}.create_order", side_effect=order), patch(f"{CAPTURE_SERVICE}.capture_order") as capture:
         yield capture
 
 
@@ -190,7 +191,7 @@ def test_an_approved_paypal_payment_is_not_captured(show, paypal, close_it, sale
     show.close(close_it)
 
     with db_session() as db:
-        payment = PaymentService.finalize_paypal_payment(db, pg_order_id)
+        payment = PaypalCaptureService.finalize(db, pg_order_id)
         assert payment.status.value == "failed"
 
     paypal.assert_not_called()  # no money moves

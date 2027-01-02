@@ -31,7 +31,8 @@ How the codebase is organized and the conventions new code should follow. For th
   refresh token; `change-password` then issues the caller a fresh pair.
 - **bcrypt** via passlib for password hashing.
 - A `mock` payment gateway (`PaymentGateway.mock`, driven by `simulate_succ`) plus PayPal;
-  `PaymentGateway` stays an enum so a future gateway has somewhere to slot in.
+  `PaymentGateway` stays an enum so a future gateway has somewhere to slot in. How PayPal is called:
+  "Calling PayPal" below.
 - **Resend** for transactional email, sent from the `app.tasks.email.send_email` Celery task —
   not `BackgroundTasks`, so a non-request-scoped caller (`lottery_draw_service.draw_lottery`, also
   a Celery task) can send mail too. Subject/body text for each email lives in
@@ -209,6 +210,22 @@ If a new route seems to need `async def`, first move the `await` into a dependen
 This also means requests in one process now really run concurrently. Previously every
 handler ran start-to-finish on the loop thread, which accidentally serialized them per process.
 The `FOR UPDATE` locking in checkout and the lottery draw is what keeps that safe.
+
+### Calling PayPal: never inside a transaction
+
+A PayPal call can take 10 seconds or more, and its answer can be lost after the money has moved. So:
+
+- **No transaction is open during a call**, so it holds no row lock and no pooled connection. Commit
+  or roll back first. After a commit, reading an attribute of a row opens a new transaction: copy
+  what you need before it.
+- **Reserve, then ask.** `PaypalCaptureService` (`app/services/marketplace/paypal_capture_service.py`)
+  takes the seat or stock and sets `payment.capture_started_at` (claim), asks PayPal, then applies
+  the answer once (settle). The capture endpoint, the webhook and a job in the worker all use it.
+- **Only a definite answer ends a payment.** A timeout, a 5xx or an unknown order leaves it `pending`
+  and reserved, for the webhook or the job to look up.
+- **Every call that changes something has a request id**, so repeating it can't charge twice.
+- Code that ends a payment another way (cancelling, the unpaid-win sweep) checks
+  `payment.capture_in_progress` with the payment locked, and leaves a claimed one alone.
 
 ## 3. Cross-cutting pieces
 

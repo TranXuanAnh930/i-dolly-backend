@@ -16,6 +16,27 @@ Dates are the release commit dates (JST). Bug numbers refer to `docs/bugs.md`.
 
 ## Unreleased
 
+**Upgrading** (deploy the backend first, then the frontend of the same release):
+
+- **Migrations:** `b7c2e9d4f1a6` adds the nullable `payment.capture_started_at`.
+- **Settings:** the **worker** now needs `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET` and `PAYPAL_MODE`, the
+  same values as the API. Without them it can't look up a payment, and logs an error when one waits.
+- **Order:** restart the worker after the API has migrated.
+
+### PayPal payments
+
+- **Fixed — a fan could be charged while the order stayed `pending`** (`docs/bugs.md` #8). The seat or
+  stock is reserved before PayPal is asked for the money, and a payment ends only on a definite answer.
+  If the answer is lost, the webhook or a job that runs every 5 minutes asks PayPal what happened.
+- **Fixed — a slow PayPal made other fans wait** (#8, #30). No row lock and no database connection is
+  held while PayPal is asked, at checkout or at capture.
+- **Fixed — PayPal's refusals were 500s.** A declined card fails the payment and gives the seat or
+  stock back. A payment the fan hasn't approved answers 409 `payment_not_approved`.
+- **Added — error code `payment_in_progress`** (409): paying again for the same thing, or cancelling,
+  while an earlier payment has no answer yet.
+- **Changed — the webhook** looks the order up at PayPal instead of capturing it again. It answers 502
+  when PayPal can't be reached, so PayPal sends the event again.
+
 ## 1.7.1 — 2027-01-01
 
 **Upgrading** (deploy the backend first, then the frontend 1.7.1):

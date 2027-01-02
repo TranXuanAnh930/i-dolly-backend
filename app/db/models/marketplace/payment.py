@@ -26,6 +26,9 @@ class Payment(Base):
     pg_signature = Column(String, nullable=True)
     # PayPal's buyer approval link; null for mock payments.
     pg_approval_url = Column(String, nullable=True)
+    # When a PayPal capture was claimed: its seat or stock is reserved from then on, and only PayPal's
+    # answer may end the payment. See capture_in_progress.
+    capture_started_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), server_onupdate=func.now(), nullable=False)
     # Unique per checkout attempt, so a retried request can't create a second payment.
@@ -34,3 +37,8 @@ class Payment(Base):
     order_payment = relationship("Order", back_populates="payment")
     ticket_payment = relationship("Ticket", foreign_keys=[ticket_id])
     user_payment = relationship("Users", back_populates="paymentuser")
+
+    @property
+    def capture_in_progress(self) -> bool:
+        """PayPal may be taking, or may already have taken, this payment's money."""
+        return self.status == PaymentStatus.pending and self.capture_started_at is not None

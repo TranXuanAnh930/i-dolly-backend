@@ -30,7 +30,7 @@ class LotteryExpiryService:
     The draw counts a winner's seat in `ticket_types.sold_quantity` and gives the ticket a
     `payment_deadline_at`. Three paths can expire it: the fan paying too late
     (`TicketService.checkout_won_ticket`), a PayPal capture arriving too late
-    (`PaymentService.finalize_paypal_payment`), and the scheduled sweep below. All three use
+    (`PaypalCaptureService.finalize`), and the scheduled sweep below. All three use
     `expire_win`, and all three only act on a ticket still `pending_payment` under a row lock, so a
     seat is released exactly once whichever runs first.
     """
@@ -95,6 +95,10 @@ class LotteryExpiryService:
             # A capture or checkout holds one of this ticket's payments: leave it to that path.
             db.rollback()
             return False
+        if any(payment.capture_in_progress for payment in locked_payments):
+            # PayPal may have the money: only its answer decides this ticket.
+            db.rollback()
+            return False
 
         ticket = db.query(Ticket).filter(Ticket.id == ticket_id).with_for_update(skip_locked=True).first()
         if not ticket or ticket.status != TicketStatus.pending_payment or not LotteryExpiryService.is_past_deadline(ticket, now):
@@ -118,7 +122,8 @@ class LotteryExpiryService:
         payments = (
             db.query(Payment)
             .join(Ticket, Payment.ticket_id == Ticket.id)
-            .filter(Payment.status == PaymentStatus.pending, Ticket.status == TicketStatus.expired)
+            .filter(Payment.status == PaymentStatus.pending, Payment.capture_started_at.is_(None),
+                    Ticket.status == TicketStatus.expired)
             .with_for_update(of=Payment, skip_locked=True)
             .limit(batch_size)
             .all()

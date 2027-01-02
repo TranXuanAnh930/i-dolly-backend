@@ -20,7 +20,7 @@ from app.exception.checkout import (
     ProductUnavailableError,
     UnsupportedGatewayError,
 )
-from app.exception.common import ServiceError
+from app.exception.common import ConflictError, ServiceError
 from app.exception.db_triggers import TriggerViolationError
 from app.schema.marketplace.order import ManagerOrdersPageRead, Order, OrderStatus
 from app.schema.marketplace.payment import PaymentCreate
@@ -51,10 +51,10 @@ def checkout_order(data:PaymentCreate, user:Users=Depends(get_current_user), _:N
     except (CartItemError, AddressIdError) as e:
         db.rollback()
         raise HTTPException(status_code=404, detail=str(e)) from e
-    except TriggerViolationError as e:
+    except (TriggerViolationError, ConflictError) as e:
         db.rollback()
         raise HTTPException(status_code=e.status_code, detail=str(e)) from e
-    
+
 @router.get("/manager-orders-page", response_model=ManagerOrdersPageRead)
 def get_manager_orders_page_data(
     company_id: uuid.UUID | None = None,

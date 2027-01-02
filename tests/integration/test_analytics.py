@@ -111,6 +111,7 @@ def test_a_declined_payment_writes_no_event(direct_sale):
 
 
 PAYMENT_SERVICE = "app.services.marketplace.payment_service"
+CAPTURE_SERVICE = "app.services.marketplace.paypal_capture_service"
 CAPTURED = {"status": "COMPLETED", "purchase_units": [{"payments": {"captures": [{"id": "CAPTURE-1", "status": "COMPLETED"}]}}]}
 DECLINED = {"status": "COMPLETED", "purchase_units": [{"payments": {"captures": [{"id": "CAPTURE-1", "status": "DECLINED"}]}}]}
 
@@ -121,7 +122,7 @@ def paypal_order(pg_order_id):
 
 
 def capture(world, fan, pg_order_id, response=CAPTURED):
-    with patch(f"{PAYMENT_SERVICE}.capture_order", return_value=response), \
+    with patch(f"{CAPTURE_SERVICE}.capture_order", return_value=response), \
          patch("app.celery_app.celery_app.send_task"):
         return client.post(f"/payment/paypal/capture/{pg_order_id}", headers=world["seed"].headers(fan))
 
@@ -168,15 +169,15 @@ def lottery_win():
 
 
 def finalize_lottery_paypal(lottery_win, past_deadline=False):
-    from app.services.marketplace.payment_service import PaymentService
+    from app.services.marketplace.paypal_capture_service import PaypalCaptureService
     from tests.integration.events.test_won_ticket_checkout import move_deadline_into_the_past, start_paypal_payment
     fan, ticket = lottery_win["fan"], lottery_win["ticket"]
     pg_order_id = f"PAYPAL-{uuid.uuid4()}"
     start_paypal_payment(fan.id, ticket.id, pg_order_id)
     if past_deadline:
         move_deadline_into_the_past(ticket.id)
-    with patch(f"{PAYMENT_SERVICE}.capture_order", return_value=CAPTURED), db_session() as db:
-        return PaymentService.finalize_paypal_payment(db, pg_order_id)
+    with patch(f"{CAPTURE_SERVICE}.capture_order", return_value=CAPTURED), db_session() as db:
+        return PaypalCaptureService.finalize(db, pg_order_id)
 
 
 def test_a_paypal_capture_of_a_lottery_win_writes_a_lottery_ticket_paid_event(lottery_win):

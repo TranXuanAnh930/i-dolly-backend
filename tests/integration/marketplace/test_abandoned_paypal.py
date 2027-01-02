@@ -26,6 +26,7 @@ from main import app
 
 client = TestClient(app)
 PAYMENT_SERVICE = "app.services.marketplace.payment_service"
+CAPTURE_SERVICE = "app.services.marketplace.paypal_capture_service"
 
 
 def paypal_creates(pg_order_id):
@@ -124,7 +125,7 @@ def test_a_released_paypal_order_can_no_longer_be_captured(world):
     buy_ticket(world, fan, "paypal", pg_order_id)
     assert buy_ticket(world, fan, "mock").status_code == 200
 
-    with patch(f"{PAYMENT_SERVICE}.capture_order") as capture:
+    with patch(f"{CAPTURE_SERVICE}.capture_order") as capture:
         res = client.post(f"/payment/paypal/capture/{pg_order_id}", headers=seed.headers(fan))
 
     assert res.status_code == 404
@@ -229,7 +230,7 @@ def test_a_cancelled_order_can_no_longer_be_captured(world):
     retry = place_order(world, fan, "mock")
     seed.track(Order, uuid.UUID(retry.json()["id"]))
 
-    with patch(f"{PAYMENT_SERVICE}.capture_order") as capture:
+    with patch(f"{CAPTURE_SERVICE}.capture_order") as capture:
         res = client.post(f"/payment/paypal/capture/{pg_order_id}", headers=seed.headers(fan))
 
     assert res.status_code == 404
@@ -302,7 +303,7 @@ def test_cannot_cancel_a_captured_payment(world):
     # Guard
     seed, fan, pg_order_id = world["seed"], world["fan"], new_pg_order_id()
     pending = buy_ticket(world, fan, "paypal", pg_order_id)
-    with patch(f"{PAYMENT_SERVICE}.capture_order", return_value={"status": "COMPLETED", "purchase_units": [{"payments": {"captures": [{"id": "CAPTURE-1", "status": "COMPLETED"}]}}]}):
+    with patch(f"{CAPTURE_SERVICE}.capture_order", return_value={"status": "COMPLETED", "purchase_units": [{"payments": {"captures": [{"id": "CAPTURE-1", "status": "COMPLETED"}]}}]}):
         assert client.post(f"/payment/paypal/capture/{pg_order_id}", headers=seed.headers(fan)).status_code == 200
 
     res = client.post(f"/payment/paypal/cancel/{pg_order_id}", headers=seed.headers(fan))

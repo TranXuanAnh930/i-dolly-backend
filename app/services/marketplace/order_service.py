@@ -24,6 +24,7 @@ from app.exception.checkout import (
     CartItemError,
     InsufficientStockError,
     PaymentAmountMismatch,
+    PaymentInProgressError,
     ProductUnavailableError,
     UnsupportedGatewayError,
 )
@@ -58,7 +59,9 @@ from app.utils.tax import with_tax
 class OrderService:
 
     @staticmethod
-    def checkout(db:Session, user_id:uuid.UUID, payment_data:PaymentCreate) -> Order:
+    def _lock_and_check(db: Session, user_id: uuid.UUID, payment_data: PaymentCreate) -> tuple[list[Cart], list[Product], int]:
+        """Everything that can refuse a checkout. Returns the cart, its products (locked until the
+        transaction ends) and the total. Doesn't commit."""
         user = db.get(Users, user_id)
         if not user or user.role != UserRole.fan:
             # Primary check; trg_orders_fan_only is the backstop.
@@ -68,9 +71,9 @@ class OrderService:
             raise AddressIdError("Invalid address id!")
 
         if db.query(Payment).filter(Payment.idempotency_key == payment_data.idempotency_key).first():
-            raise DuplicateIdempotencyKeyError()  
+            raise DuplicateIdempotencyKeyError()
 
-        # Before locking any product: finalize_paypal_payment locks payment -> order -> products.
+        # Before locking any product: a PayPal capture locks payment -> order -> products.
         OrderService._release_stale_paypal_orders(db, user_id)
 
         cart_items = db.query(Cart).filter(Cart.user_id==user_id).all()
@@ -105,6 +108,17 @@ class OrderService:
             if product.quantity < item.quantity:
                 raise InsufficientStockError("Insufficient Stock")
 
+        return cart_items, products, total_amount
+
+    @staticmethod
+    def checkout(db:Session, user_id:uuid.UUID, payment_data:PaymentCreate) -> Order:
+        paypal_order = None
+        if payment_data.gateway == PaymentGateway.paypal:
+            OrderService._lock_and_check(db, user_id, payment_data)  # dry run: refuse before asking PayPal
+            paypal_order = PaymentService.open_paypal_order(db, payment_data)
+        cart_items, products, total_amount = OrderService._lock_and_check(db, user_id, payment_data)
+        product_ids = [cart_item.product_id for cart_item in cart_items]
+
         order = Order(user_id=user_id, shipping_address_id=payment_data.shipping_address_id, total_price=total_amount)
         db.add(order)
         flush_or_raise(db)
@@ -123,7 +137,7 @@ class OrderService:
             db.add(order_item)
         flush_or_raise(db)
 
-        payment = PaymentService.create_payment(db, user_id, order, payment_data)
+        payment = PaymentService.create_payment(db, user_id, order, payment_data, paypal_order)
         if not payment:
             raise UnsupportedGatewayError("Unsupported payment gateway!")
 
@@ -146,6 +160,8 @@ class OrderService:
     def _release_stale_paypal_orders(db: Session, user_id: uuid.UUID) -> None:
         """Cancel this fan's own unfinished PayPal orders when they check out again,
         so abandoned attempts stop piling up in their order history and on the manager orders page.
+        An order whose capture has no answer yet can't be cancelled, and its items are still in the
+        cart: refuse, or they could be paid for twice. One held for review has left the cart.
         Doesn't commit: checkout commits once at the end.
         """
         payments = (
@@ -161,7 +177,10 @@ class OrderService:
             .all()
         )
         for payment in payments:
-            PaymentService.cancel_pending_paypal_payment(db, payment)
+            if not payment.capture_in_progress:
+                PaymentService.cancel_pending_paypal_payment(db, payment)
+            elif payment.pg_payment_id is None:
+                raise PaymentInProgressError("Your last payment is still being processed")
         return None
 
     @staticmethod

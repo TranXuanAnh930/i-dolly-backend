@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     # for a real event list.
     DEMO_AUTO_SCHEDULE: bool = False
     DEMO_SCHEDULE_INTERVAL_SECONDS: int = 3600
+    # How often the worker's embedded Celery Beat asks PayPal about captures that have no answer yet.
+    PAYPAL_RECONCILE_INTERVAL_SECONDS: int = 300
     DATABASE_NAME : str
     DATABASE_USER : str
     DATABASE_PWD : str
