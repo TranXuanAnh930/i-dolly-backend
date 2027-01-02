@@ -64,10 +64,8 @@ class PaymentService:
                 DomainEvents.order_confirmed(db, order, data.amount)
         elif gateway == PaymentGateway.paypal:
             payment_status = PaymentStatus.pending
-            # YOUR CODE 6d: once 6a-6c are done, use paypal_order alone; this fallback asks under locks.
-            order_response = paypal_order or PaymentService._create_paypal_order(data.amount)
-            pg_order_id = order_response["id"]
-            pg_approval_url = extract_approval_url(order_response)
+            pg_order_id = paypal_order["id"]
+            pg_approval_url = extract_approval_url(paypal_order)
             pg_payment_id = pg_signature = None
             order.status = OrderStatus.pending
             shipstatus = ModelShipStatus(order_id=order.id, status=SchemaShipStatus.pending)
@@ -115,10 +113,8 @@ class PaymentService:
                 ticket.status = TicketStatus.paid
                 DomainEvents.ticket_paid(db, ticket, ticket.ticket_type, data.amount)
         elif gateway == PaymentGateway.paypal:
-            # YOUR CODE 6d: once 6a-6c are done, use paypal_order alone; this fallback asks under locks.
-            order_response = paypal_order or PaymentService._create_paypal_order(data.amount)
-            pg_order_id = order_response["id"]
-            pg_approval_url = extract_approval_url(order_response)
+            pg_order_id = paypal_order["id"]
+            pg_approval_url = extract_approval_url(paypal_order)
             pg_payment_id = pg_signature = None
 
         payment = Payment(

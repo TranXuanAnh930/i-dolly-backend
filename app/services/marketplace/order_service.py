@@ -112,7 +112,10 @@ class OrderService:
 
     @staticmethod
     def checkout(db:Session, user_id:uuid.UUID, payment_data:PaymentCreate) -> Order:
-        paypal_order = None  # YOUR CODE 6a: get it from PaymentService.open_paypal_order, before the locks below
+        paypal_order = None
+        if payment_data.gateway == PaymentGateway.paypal:
+            OrderService._lock_and_check(db, user_id, payment_data)  # dry run: refuse before asking PayPal
+            paypal_order = PaymentService.open_paypal_order(db, payment_data)
         cart_items, products, total_amount = OrderService._lock_and_check(db, user_id, payment_data)
         product_ids = [cart_item.product_id for cart_item in cart_items]
 

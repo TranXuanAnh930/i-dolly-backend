@@ -190,7 +190,10 @@ class TicketService:
     # so two fans can't both buy the last seat.
     @staticmethod
     def checkout_ticket(db: Session, user_id: uuid.UUID, data: TicketCheckoutCreate) -> Ticket:
-        paypal_order = None  # YOUR CODE 6b: the same as 6a, for a direct-sale ticket
+        paypal_order = None
+        if data.gateway == PaymentGateway.paypal:
+            TicketService._lock_and_check_direct(db, user_id, data)  # dry run: refuse before asking PayPal
+            paypal_order = PaymentService.open_paypal_order(db, data)
         user, ticket_type, total_amount = TicketService._lock_and_check_direct(db, user_id, data)
 
         ticket = Ticket(ticket_type_id=ticket_type.id, user_id=user_id, status=TicketStatus.pending_payment)
@@ -262,7 +265,10 @@ class TicketService:
     # sold_quantity, so this doesn't change it.
     @staticmethod
     def checkout_won_ticket(db: Session, user_id: uuid.UUID, ticket_id: uuid.UUID, data: WonTicketCheckoutCreate) -> Ticket:
-        paypal_order = None  # YOUR CODE 6c: the same as 6a, for a lottery win
+        paypal_order = None
+        if data.gateway == PaymentGateway.paypal:
+            TicketService._lock_and_check_win(db, user_id, ticket_id, data)  # dry run: refuse before asking PayPal
+            paypal_order = PaymentService.open_paypal_order(db, data)
         ticket, ticket_type, total_amount = TicketService._lock_and_check_win(db, user_id, ticket_id, data)
 
         payment = PaymentService.create_ticket_payment(db, user_id, ticket, data, paypal_order)

@@ -74,8 +74,30 @@ class PaypalCaptureService:
     @staticmethod
     def _claim(db: Session, pg_order_id: str, user_id: uuid.UUID | None) -> Claim:
         """Reserve the goods and mark the payment as being captured, in one short transaction."""
-        # YOUR CODE 1 (claim)
-        raise NotImplementedError("1: claim")
+        payment = db.query(Payment).filter(Payment.pg_order_id == pg_order_id).with_for_update().populate_existing().first()
+        if payment is None or payment.status != PaymentStatus.pending or (user_id and payment.user_id != user_id):
+            return Claim()
+        if payment.capture_in_progress:
+            return Claim(payment=payment)
+        goods = PaymentGoods.lock(db, payment)
+        if goods is None or not goods.is_unpaid:
+            return Claim()
+        if PaypalCaptureService._other_capture_in_progress(db, payment):
+            raise PaymentInProgressError("Another capture is in progress for this ticket")
+        if goods.is_overdue_win:
+            LotteryExpiryService.expire_win(goods.ticket, goods.ticket_type)
+            payment.status = PaymentStatus.cancelled
+            commit_or_raise(db)
+            goods.clear_caches()
+            return Claim()
+        if not goods.is_available:
+            return Claim(payment=PaymentService.fail_uncapturable_payment(db, payment))
+        goods.reserve()
+        payment_id = payment.id  # reading it after the commit would open a new transaction
+        payment.capture_started_at = datetime.now(timezone.utc)
+        commit_or_raise(db)
+        goods.clear_caches()
+        return Claim(payment_id=payment_id)
 
     @staticmethod
     def _other_capture_in_progress(db: Session, payment: Payment) -> bool:
@@ -123,8 +145,22 @@ class PaypalCaptureService:
     @staticmethod
     def _ask_for_money(pg_order_id: str, payment_id: uuid.UUID) -> PaypalAnswer:
         """Capture the order and turn whatever happens, including every error, into an answer."""
-        # YOUR CODE 2 (ask)
-        raise NotImplementedError("2: ask")
+        try:
+            order = capture_order(pg_order_id, request_id=str(payment_id))
+            return PaypalCaptureService._read_order(order)
+        except httpx.HTTPError as e:
+            issue = issue_from_error(e)
+            if issue in _DECLINED_ISSUES:
+                return PaypalAnswer(PaypalOutcome.failed)
+            if issue in _NOT_APPROVED_ISSUES:
+                return PaypalAnswer(PaypalOutcome.not_approved)
+            if issue == _ALREADY_CAPTURED_ISSUE:
+                try:
+                    return PaypalCaptureService._look_up(pg_order_id)
+                except PaymentGatewayError:
+                    return PaypalAnswer(PaypalOutcome.unknown)
+            logger.warning("No definite answer from PayPal for order %s: %s", pg_order_id, issue or repr(e))
+            return PaypalAnswer(PaypalOutcome.unknown)
 
     # --- 3. settle
 
@@ -132,8 +168,32 @@ class PaypalCaptureService:
     def _settle(db: Session, payment_id: uuid.UUID, answer: PaypalAnswer) -> Payment | None:
         """Apply PayPal's answer to a claimed payment, in one short transaction. Whoever gets here
         first wins; for anyone later the payment is no longer pending and nothing changes."""
-        # YOUR CODE 3 (settle)
-        raise NotImplementedError("3: settle")
+        payment = db.query(Payment).filter(Payment.id == payment_id).with_for_update().populate_existing().first()
+        if not payment or not payment.capture_in_progress:
+            if answer.outcome == PaypalOutcome.paid and (not payment or payment.status != PaymentStatus.success):
+                logger.error("PayPal took the money for payment %s, which has already ended: refund capture %s",
+                             payment_id, answer.capture_id)
+            return payment
+        goods = PaymentGoods.lock(db, payment)
+
+        if answer.capture_id:
+            payment.pg_payment_id = answer.capture_id
+        if answer.outcome == PaypalOutcome.paid:
+            payment.status = PaymentStatus.success
+            payment.is_paid = True
+            goods.deliver(db, payment)
+        elif answer.outcome == PaypalOutcome.failed:
+            goods.release()
+            PaymentService.cancel_pending_paypal_payment(db, payment, PaymentStatus.failed)
+        elif answer.outcome == PaypalOutcome.not_approved:
+            goods.release()
+            payment.capture_started_at = None
+        elif answer.outcome == PaypalOutcome.held:
+            goods.remove_from_cart(db)
+        # Anything else is not an answer: the payment stays claimed for reconcile().
+        commit_or_raise(db)
+        goods.clear_caches()
+        return payment
 
     # --- the three steps together
 
@@ -142,17 +202,35 @@ class PaypalCaptureService:
         """Take the money for an approved payment. Returns it as it now stands: `success`, `failed`,
         or `pending` when PayPal hasn't given a definite answer. None when there is nothing to
         capture, or it isn't `user_id`'s. Raises PaymentNotApprovedError if the fan hasn't approved."""
-        # YOUR CODE 4 (the three steps together)
-        raise NotImplementedError("4: finalize")
-
-    # --- finding out later
+        claim = PaypalCaptureService._claim(db, pg_order_id, user_id)
+        if claim.payment_id is None:
+            return claim.payment
+        answer = PaypalCaptureService._ask_for_money(pg_order_id, claim.payment_id)
+        payment = PaypalCaptureService._settle(db, claim.payment_id, answer)
+        if payment and payment.status == PaymentStatus.pending and answer.outcome == PaypalOutcome.not_approved:
+            raise PaymentNotApprovedError("This PayPal payment has not been approved yet")
+        return payment
 
     @staticmethod
     def reconcile(db: Session, pg_order_id: str, now: datetime | None = None) -> Payment | None:
         """Find out what happened to a capture that has no answer yet, and settle it. Called by the
         webhook and by the scheduled job. Raises PaymentGatewayError when PayPal can't be asked."""
-        # YOUR CODE 5 (reconcile)
-        raise NotImplementedError("5: reconcile")
+        now = now or datetime.now(timezone.utc)
+        payment = db.query(Payment).filter(Payment.pg_order_id == pg_order_id).first()
+        if not payment or payment.status != PaymentStatus.pending:
+            return payment
+        if payment.capture_started_at is None:
+            return PaypalCaptureService.finalize(db, pg_order_id)
+        payment_id, started_at = payment.id, payment.capture_started_at
+        db.rollback()  # only read so far; no transaction may be open while PayPal is being asked
+        answer = PaypalCaptureService._look_up(pg_order_id)
+        if answer.outcome == PaypalOutcome.not_captured:
+            if started_at <= now - _GIVE_UP_AFTER:
+                logger.warning("PayPal never captured order %s in time; its payment is given up", pg_order_id)
+                answer = PaypalAnswer(PaypalOutcome.failed)
+            else:
+                answer = PaypalCaptureService._ask_for_money(pg_order_id, payment_id)
+        return PaypalCaptureService._settle(db, payment_id, answer)
 
     @staticmethod
     def _waiting(db: Session) -> Query:

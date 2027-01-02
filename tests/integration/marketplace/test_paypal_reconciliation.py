@@ -1,6 +1,7 @@
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import text
@@ -10,6 +11,7 @@ from app.db.models.marketplace import Order, Payment, Product, ShippingStatus
 from app.db.models.shared import DomainEvent, Notification
 from app.exception.checkout import PaymentInProgressError
 from app.services.events.lottery_expiry_service import LotteryExpiryService
+from app.services.marketplace.payment_goods import PaymentGoods
 from app.services.marketplace.paypal_capture_service import PaypalAnswer, PaypalCaptureService, PaypalOutcome
 from tests.integration._concurrency import db_session, run_concurrently
 from tests.integration.marketplace._paypal import FakePaypal, Shop, open_connections, run_job
@@ -87,6 +89,12 @@ class TestClaim:
         assert claim(shop, pg_order_id) == (None, shop.payment(pg_order_id).id)
         assert shop.payment(pg_order_id).capture_in_progress
         assert shop.reserved(kind)
+
+    def test_cached_pages_show_the_reserved_stock(self, shop):
+        pg_order_id = shop.order()
+        with patch.object(PaymentGoods, "clear_caches") as clear:
+            claim(shop, pg_order_id)
+        clear.assert_called_once()
 
     def test_a_second_claim_gets_the_payment_but_not_the_right_to_capture(self, shop):
         pg_order_id = shop.order()
@@ -239,6 +247,20 @@ class TestSettle:
         assert (payment.capture_in_progress, payment.pg_payment_id) == (True, "CAPTURE-1")
         assert (shop.stock(), shop.cart_size()) == (8, 0)
 
+    @pytest.mark.parametrize("kind", KINDS)
+    def test_an_unapproved_payment_gives_the_goods_back_and_can_be_claimed_again(self, shop, claimed, kind):
+        pg_order_id, payment_id = claimed(kind)
+        assert settle(pg_order_id, payment_id, PaypalOutcome.not_approved, None) == "pending"
+        assert (shop.seats_taken(), shop.stock()) == (0, 10)
+        assert claim(shop, pg_order_id) == (None, payment_id)
+
+    @pytest.mark.parametrize("outcome", [PaypalOutcome.failed, PaypalOutcome.not_approved])
+    def test_cached_pages_show_the_stock_again(self, shop, claimed, outcome):
+        pg_order_id, payment_id = claimed("order")
+        with patch.object(PaymentGoods, "clear_caches") as clear:
+            settle(pg_order_id, payment_id, outcome, None)
+        clear.assert_called_once()
+
     def test_no_answer_changes_nothing(self, shop, claimed):
         pg_order_id, payment_id = claimed("order")
         before = shop.payment(pg_order_id).capture_started_at
@@ -255,6 +277,10 @@ class TestSettle:
         assert len({outcome.result for outcome in outcomes}) == 1, outcomes
         expected = {"success": ("confirmed", 8), "failed": ("cancelled", 10)}[outcomes[0].result]
         assert (shop.paid_for(pg_order_id), shop.stock()) == expected
+
+    def test_money_for_a_payment_we_dont_have_is_reported(self, shop, caplog):
+        assert settle(None, uuid.uuid4(), PaypalOutcome.paid, "CAPTURE-88") is None
+        assert "CAPTURE-88" in caplog.text
 
     def test_money_for_a_payment_that_already_ended_is_reported_not_hidden(self, shop, claimed, caplog):
         pg_order_id, payment_id = claimed("order")
@@ -618,6 +644,15 @@ class TestCheckout:
             db.commit()
         response = shop.try_ticket() if kind == "ticket" else shop.try_order()
         assert (response.status_code, response.json()["code"]) == (400, "sold_out" if kind == "ticket" else "insufficient_stock")
+        assert paypal.creates == []
+
+    def test_an_overdue_win_is_refused_without_asking_paypal(self, shop, paypal):
+        ticket_id = shop.win()
+        with db_session() as db:
+            db.get(Ticket, ticket_id).payment_deadline_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+            db.commit()
+        response = shop.try_win(ticket_id)
+        assert (response.status_code, response.json()["code"]) == (400, "payment_deadline_passed")
         assert paypal.creates == []
 
     @pytest.mark.parametrize("kind", ["ticket", "order"])
