@@ -260,7 +260,7 @@ ownership, and ticket/concert router error mapping; a service-level suite for
 
 **Manual integration tests on dev** (before a release): **`docs/it-test-cases.md`** lists the
 cases for the release being prepared (25 cases for 1.8.0: the migration and the PayPal job, the PayPal sandbox, and
-the regression area; not run yet). They check
+the regression area; 9 passed on a local stack, none run on the deployment yet). They check
 what only a real deployment shows (migrations and scheduled jobs on dev, real emails, the deployed
 frontend against the deployed API, pre-migration data); the automated suites prove the logic.
 
@@ -1987,10 +1987,14 @@ newly introduced.
       `test_paypal_crashes.py`, which stops the process at four points and runs random sequences of
       events, then compares both sides. 18 mutations of the service, all caught.
     - Verified: 1,089 unit and 861 integration tests pass, ruff clean; the frontend's mocked
-      end-to-end tests pass. **Not run against the PayPal sandbox yet**: where the capture appears in an
-      order lookup, a forced decline and a real webhook delivery are still to check.
+      end-to-end tests pass. **Run against the real PayPal sandbox from a local stack** (2027-01-02,
+      `it-test-cases.md` §2): paid, cancelled and declined payments, and both lost-answer cases, which the
+      scheduled job settled without charging twice. **Not verified yet**: a real webhook delivery, and the
+      job on the deployed worker.
     - Limitations: no refunds. Money taken for a payment that had already ended is logged as an error
-      with its capture id, for someone to refund by hand.
+      with its capture id, for someone to refund by hand. The worker runs one task at a time from one queue, so
+      a long backlog of emails delays the job: more than 1,500 queued emails held it up for 8 minutes locally. The
+      payment only stays `pending` longer.
 86. **A big lottery draw is no longer slow** (fixes `bugs.md` #24).
     - `draw_lottery` looks a fan's rank up in a dict, and groups the entries by campaign and rank before
       the rounds. Before, it searched every preference for each entry, and every entry for each round.
@@ -2024,8 +2028,8 @@ newly introduced.
 - **Payment failure handling** — **PARTLY DONE** (§4 item 79). The mock gateway's decline path
   (`simulate_succ=false`) has always worked and is tested. PayPal declining the capture, in its
   response or with an HTTP error (422 `INSTRUMENT_DECLINED`, item 85), is integration-tested over
-  HTTP + Postgres for a direct-sale ticket, an order and a lottery win. Still open: a real declined
-  payment in the PayPal sandbox, which only a manual run can show.
+  HTTP + Postgres for a direct-sale ticket, an order and a lottery win. An order declined by the real
+  sandbox (simulated with PayPal's `PayPal-Mock-Response` header) was checked by hand on 2027-01-02.
 - ~~**The direct/"reservation" (non-lottery) checkout flow**~~ — **DONE**:
   `TicketService.checkout_ticket` (`POST /tickets/checkout`) is the real direct-sale purchase
   path — checks `ticket_types.sale_method == 'direct'`, an open `DirectSaleCampaign` window,
@@ -2131,15 +2135,14 @@ with no second table to maintain.
 Render app (so `PAYPAL_MODE`/`FRONTEND_BASE_URL`/CORS are wired correctly there too).
 ~~The order-flow (marketplace) checkout hasn't been run end-to-end against real PayPal~~ —
 **DONE**: run against real PayPal Sandbox the same way as the ticket flow, same
-create-order → approve → capture → `Payment`/`Order` success sequence. Both runs predate item 85; the
-rewritten capture hasn't been run against the sandbox yet.
+create-order → approve → capture → `Payment`/`Order` success sequence. Both runs predate item 85. The
+rewritten capture was run against the sandbox on 2027-01-02, from a local stack only.
 
 **Not yet verified — known limitations**:
 - The webhook path has never received a real or simulated delivery — both a real ngrok tunnel and
   PayPal's own simulator show zero incoming requests, which matches a known PayPal pattern of
   silently dropping delivery to tunnel-flagged domains rather than a confirmed bug in the handler.
   Try `cloudflared` instead of ngrok before assuming the handler code is at fault.
-- The decline path is tested with a fake PayPal but not against a real declined sandbox payment.
 - No sweep for abandoned PayPal checkouts — a `pending` order/ticket that's never approved or
   cancelled stays `pending` indefinitely. No stock is incorrectly held (it was never decremented),
   but the row lingers. Whether this needs an expiry job is still open.

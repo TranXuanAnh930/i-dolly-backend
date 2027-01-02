@@ -221,8 +221,8 @@ Files under 90%:
 - **`order.py`**: down to two lines, the defensive 403 when the scope is "none" (the route gate
   refuses first) and the 404 of `single_placed_order`.
 - **PayPal against the real sandbox**: `paypal_client.py` is now at 100% line coverage with
-  mocked HTTP responses, but a real sandbox checkout, a real decline and a real webhook delivery are
-  still manual (`project_status.md` §7).
+  mocked HTTP responses, and a fake PayPal stands in for the rest. The real sandbox is only checked by hand
+  (`it-test-cases.md` §2); a real webhook delivery hasn't been seen yet (`project_status.md` §7).
 
 ## 6. Limits of these numbers
 

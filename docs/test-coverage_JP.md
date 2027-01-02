@@ -196,8 +196,9 @@ DB トリガーは主に結合テストで実行されるため、ユニット�
   （`GET /lottery_entries/concert/{id}/results`）: 抽選結果の読み取りには、どちらのレベルでも成功の経路のテストがない。
 - **`order.py`**: 残りは 2 行。スコープが「なし」のときの防御的な 403（ルートの入口が先に拒否する）と、
   `single_placed_order` の 404。
-- **本物のサンドボックスでの PayPal**: `paypal_client.py` はモックした HTTP レスポンスで行カバレッジ 100% になったが、
-  本物のサンドボックスでの購入、本物の拒否、本物の Webhook の配信はまだ手動（`project_status_JP.md` §7）。
+- **本物のサンドボックスでの PayPal**: `paypal_client.py` はモックした HTTP レスポンスで行カバレッジ 100% で、
+  残りは偽の PayPal を使う。本物のサンドボックスは手動でのみ確認している（`it-test-cases_JP.md` §2）。本物の Webhook の配信は
+  まだ確認できていない（`project_status_JP.md` §7）。
 
 ## 6. これらの数値の限界
 

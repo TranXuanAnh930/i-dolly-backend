@@ -16,7 +16,9 @@ Dates are the release commit dates (JST). Bug numbers refer to `docs/bugs.md`.
 
 ## Unreleased
 
-**Upgrading** (deploy the backend first, then the frontend of the same release):
+## 1.8.0 — 2027-01-02
+
+**Upgrading** (deploy the backend first, then the frontend 1.8.0):
 
 - **Migrations:** `b7c2e9d4f1a6` adds the nullable `payment.capture_started_at`.
 - **Settings:** the **worker** now needs `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET` and `PAYPAL_MODE`, the

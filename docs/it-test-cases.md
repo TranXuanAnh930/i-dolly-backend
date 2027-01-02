@@ -4,8 +4,8 @@ English | [日本語](it-test-cases_JP.md)
 
 Manual integration tests to run on the deployment (Render API and worker, Supabase, the frontend)
 for release 1.8.0 (`CHANGELOG.md`, backend and frontend): PayPal payments that settle on PayPal's
-own answer (`plans/paypal-reconciliation.md`, `bugs.md` #8, #30). Written 2027-01-02. **None of
-these cases has been run yet.**
+own answer (`plans/paypal-reconciliation.md`, `bugs.md` #8, #30). Written 2027-01-02. **Nine cases
+passed on a local stack against the real sandbox (§2). None has been run on the deployment yet.**
 
 The automated suites already prove the logic (`test-coverage.md`, CI, the frontend's mocked
 Playwright suite), but against a fake PayPal. These cases check what only the real sandbox shows:
@@ -56,6 +56,27 @@ names the cases it depends on.
 | PayPal sandbox (`PAY-`) | 8 | 6 | Paying, cancelling, and payments whose answer was lost. |
 | Regression (`REG-`) | 15 | 6 | The fan flows and the rest of the app still work. |
 | **Total** | **25** | **14** | |
+
+**Local run, 2027-01-02:** Docker on a Mac (API, worker with Beat, Postgres, Redis, frontend) with the real
+PayPal sandbox. Afterwards each of the six payments was compared with PayPal's own record: the four paid ones
+were charged once, with the same amount and capture id, and the other two not at all.
+
+| Case | Result | What it showed |
+|---|---|---|
+| DEP-01, DEP-02 | Pass | The migration ran on a new database; the job runs every 5 minutes. |
+| PAY-01, PAY-02, PAY-03, PAY-04 | Pass | As expected. In PAY-02 the stock went from 800 to 798. |
+| PAY-05 | Not run | PayPal can't reach a local API. |
+| PAY-06 | Pass | The job took the money and confirmed the order: `settled 1 of 1`. |
+| PAY-07 | Pass | Run with a ticket. The lookup shows the capture where the code reads it, and the job confirmed the ticket without charging again. |
+| PAY-08 | Pass | PayPal declined with 422 `INSTRUMENT_DECLINED`, without an approval first. |
+| REG-01 to REG-15 | Not run | |
+
+In PAY-06 and PAY-07 a script made the claim and kept it fresh until the payment was approved, so the
+2-minute limit in the steps didn't matter; no process was really stopped. In PAY-06 the second checkout
+(step 4) was sent to the API directly, before the approval.
+
+**Still to run on the deployment:** DEP-01 and DEP-02, PAY-01, PAY-05 (the webhook), PAY-06 (the only case that
+proves the worker's PayPal settings), and the regression cases.
 
 ## 3. Cases
 
@@ -195,9 +216,8 @@ lookup doesn't show the capture where the code reads it: that is a bug.
 
 3. Open History and the product page. Close the Python session.
 
-**Expected:** Step 2: `failed`. Step 3: the order is cancelled, the cart is kept, and the stock is back. PayPal's page on
-negative testing doesn't say whether the order must be approved first: if step 2 raises
-`PaymentNotApprovedError`, record the case as Blocked.
+**Expected:** Step 2: `failed`. Step 3: the order is cancelled, the cart is kept, and the stock is back. The
+order doesn't have to be approved first.
 
 ### 3.3 Regression
 

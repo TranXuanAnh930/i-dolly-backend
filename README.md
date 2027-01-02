@@ -51,8 +51,8 @@ The `docs/` folder is the source of truth for anything not obvious from the code
   draw and every transactional email send as background jobs; a Render Background Worker in
   production
 - **JWT** auth — short-lived access tokens + rotating refresh tokens, httponly cookies
-- **Mock payment gateway** for local dev, plus a **PayPal** integration (sandbox-verified for
-  ticket checkout) — see [Known limitations](#known-limitations) for what's still unverified there
+- **Mock payment gateway** for local dev, plus a **PayPal** integration (ticket and order
+  checkout verified against the sandbox) — see [Known limitations](#known-limitations) for what's still unverified there
 - **Resend** for transactional email
 - **Claude API** (`anthropic` SDK, Haiku 4.5) for FAQ instant answers on the contact page —
   optional, off when `ANTHROPIC_API_KEY` is unset

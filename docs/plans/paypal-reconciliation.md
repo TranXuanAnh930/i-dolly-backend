@@ -2,8 +2,8 @@
 
 English | [日本語](paypal-reconciliation_JP.md)
 
-**Status:** built (`project_status.md` §4 item 85), not released. The sandbox run (step 9) is still to
-do.
+**Status:** built (`project_status.md` §4 item 85), released in 1.8.0. Run against the real sandbox from a
+local stack; a real webhook delivery is still to check.
 
 ## Problem
 
@@ -139,11 +139,12 @@ One branch per repo (`fix/paypal-reconciliation`), one commit per step.
 4. **Undo:** roll the code back; the extra column is harmless. First let the job finish any claimed
    payment, or its reservation stays.
 
-**To check in the sandbox,** because PayPal's documentation isn't clear about it:
+**To check in the sandbox,** because PayPal's documentation isn't clear about it (results of 2027-01-02):
 
-- where the capture appears in the order lookup. If it's missing, the payment stays `pending`;
-- a forced decline, with the `PayPal-Mock-Response` header;
-- one real webhook delivery.
+- where the capture appears in the order lookup: **where the code reads it**, in
+  `purchase_units[0].payments.captures`;
+- a forced decline, with the `PayPal-Mock-Response` header: **works**, and needs no approval first;
+- one real webhook delivery: **not checked yet**, it needs a deployed API.
 
 ## Not included
 
