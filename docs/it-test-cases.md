@@ -1,23 +1,38 @@
-# Integration test cases: release 1.7.1
+# Integration test cases: release 1.8.0
 
 English | [日本語](it-test-cases_JP.md)
 
 Manual integration tests to run on the deployment (Render API and worker, Supabase, the frontend)
-for release 1.7.1 (`CHANGELOG.md`, backend and frontend): concerts that are over or cancelled, and
-the demo's next shows (`plans/concert-dates.md`, `bugs.md` #46, #47). Written 2027-01-01.
+for release 1.8.0 (`CHANGELOG.md`, backend and frontend): PayPal payments that settle on PayPal's
+own answer (`plans/paypal-reconciliation.md`, `bugs.md` #8, #30). Written 2027-01-02. **None of
+these cases has been run yet.**
 
 The automated suites already prove the logic (`test-coverage.md`, CI, the frontend's mocked
-Playwright suite). These cases check what only a real deployment shows: the scheduled jobs on the
-real worker and data, and the deployed frontend against the deployed API.
+Playwright suite), but against a fake PayPal. These cases check what only the real sandbox shows:
+what PayPal really answers, a real webhook delivery, and the job on the real worker.
 
 ## 1. Before you start
 
 - **URLs.** `{FRONTEND}` and `{API}` in the steps are the dev frontend and API. The API cases use
   Swagger at `{API}/docs`: copy the account's bearer token from DevTools (the `Authorization`
   header of any API request) and use **Authorize**.
-- **Builds.** Backend and frontend from `develop` (or `release/1.7.1`), migration head
-  `9e4a6c1f3d52` (unchanged from 1.7.0). Deploy the backend first.
-- **Database access.** The DEP cases need the worker's log and Supabase SQL.
+- **Builds.** Backend and frontend from `develop` (or `release/1.8.0`), migration head
+  `b7c2e9d4f1a6`. Deploy the backend first, and restart the worker after the API has migrated.
+- **PayPal.** `PAYPAL_MODE=sandbox`, and the same sandbox app's `PAYPAL_CLIENT_ID` and
+  `PAYPAL_CLIENT_SECRET` on the API **and the worker**. In that app, a webhook to
+  `{API}/payment/paypal/webhook` for `CHECKOUT.ORDER.APPROVED` and the `PAYMENT.CAPTURE.*` events, its
+  id in the API's `PAYPAL_WEBHOOK_ID`. A sandbox personal account to pay with.
+- **PayPal order id.** `{ORDER}` in the steps is the `token=` value in the address of PayPal's page.
+- **Access.** Supabase SQL, the logs of the API and the worker, and the API's **Shell** in Render.
+  PAY-06 to PAY-08 use a Python session there:
+
+  ```python
+  import main  # loads every model
+  from app.db.session import session
+  from app.services.marketplace.paypal_capture_service import PaypalCaptureService as P
+  db = session()
+  ```
+
 - **Recording results.** Copy the cases into a sheet with a Result column (Pass, Fail, Blocked)
   and a bug link per case; a failure goes to `bugs.md` with its case id.
 
@@ -30,128 +45,159 @@ real worker and data, and the deployed frontend against the deployed API.
 
 Seeded accounts use `SEED_PASSWORD` (`Password123!` by default).
 
-**Run order:** Deployment → Concert dates → Regression. A case's **Needs**
+**Run order:** Deployment → PayPal → Regression. A case's **Needs**
 names the cases it depends on.
 
 ## 2. Summary
 
 | Area | Cases | P1 | What it checks |
 |---|---|---|---|
-| Deployment and jobs (`DEP-`) | 3 | 3 | Past concerts are completed; the demo job is off until it's turned on, and adds each show once. |
-| Concert dates (`DATE-`) | 6 | 4 | Upcoming events first, new shows sell, past and cancelled concerts don't. |
+| Deployment and jobs (`DEP-`) | 2 | 2 | The migration ran; the worker runs the PayPal job. |
+| PayPal sandbox (`PAY-`) | 8 | 6 | Paying, cancelling, and payments whose answer was lost. |
 | Regression (`REG-`) | 15 | 6 | The fan flows and the rest of the app still work. |
-| **Total** | **24** | **13** | |
+| **Total** | **25** | **14** | |
 
 ## 3. Cases
 
 ### 3.1 Deployment and jobs
 
-#### DEP-01 · Past concerts are completed
+#### DEP-01 · The migration ran
 
 `P1` · Ops · **Account:** — · **Needs:** Database access, the new build on the API and the worker
 
 **Steps**
 
-1. Wait 10 minutes after the worker starts, then read its log.
-2. SQL: select count(*) from concerts where status in ('scheduled', 'on_sale', 'sold_out') and
-   event_datetime < now() - interval '6 hours 15 minutes';
+1. SQL: select version_num from alembic_version;
+2. SQL: select count(*) from payment where capture_started_at is not null;
 
-**Expected:** Step 1: `completed N past concert(s)`, N being the concerts that were over. Step 2: 0. Cancelled
-concerts are still cancelled.
+**Expected:** Step 1: `b7c2e9d4f1a6`. Step 2: 0 before the PAY cases.
 
-#### DEP-02 · The demo job is off by default
+#### DEP-02 · The worker runs the PayPal job
 
-`P1` · Ops · **Account:** — · **Needs:** DEP-01, `DEMO_AUTO_SCHEDULE` not set
+`P1` · Ops · **Account:** — · **Needs:** DEP-01
 
 **Steps**
 
-1. SQL: count the rows of `concerts`, wait over an hour, count again.
+1. Wait 5 minutes after the worker starts, then read its log.
 
-**Expected:** The same number.
+**Expected:** `app.tasks.maintenance.reconcile_paypal_payments` is in the list of tasks, and it `succeeded`.
+This doesn't prove that the worker's PayPal settings are right: only PAY-06 does.
 
-#### DEP-03 · The demo job adds the next shows once
+### 3.2 PayPal sandbox
 
-`P1` · Ops · **Account:** — · **Needs:** DEP-02
+#### PAY-01 · A ticket bought with PayPal
 
-**Steps**
-
-1. Set `DEMO_AUTO_SCHEDULE=true` on the **worker** and let it restart.
-2. After an hour, read its log and list the concerts by date.
-3. Look again an hour later.
-
-**Expected:** Step 2: `scheduled N new demo show(s)`; each seeded concert with a direct sale that is over has one
-new show, 5 to 10 weeks ahead, and the old rows are unchanged. Step 3: nothing more was added.
-
-### 3.2 Concert dates
-
-#### DATE-01 · Upcoming events come first
-
-`P1` · UI · **Account:** logged out · **Needs:** DEP-03
+`P1` · UI · **Account:** FAN · **Needs:** DEP-01, an open direct sale
 
 **Steps**
 
-1. Open Events, then a group that has past and upcoming events.
-2. Switch the language to Japanese.
+1. Buy a ticket with PayPal and approve it.
+2. Open History, and the sandbox business account's activity.
 
-**Expected:** Upcoming events soonest first, then **Past events** latest first, each marked Completed (or
-Cancelled). The same in Japanese.
+**Expected:** Step 1: **Payment successful!**. Step 2: the ticket is paid, and PayPal shows one payment
+of the same amount.
 
-#### DATE-02 · A new show sells
+#### PAY-02 · An order bought with PayPal
 
-`P1` · UI · **Account:** FAN · **Needs:** DEP-03
-
-**Steps**
-
-1. Open a show added by DEP-03 and buy a ticket with Mock › approve.
-2. Open another one and enter its lottery.
-
-**Expected:** Both work. A fan who had a ticket for the old show can buy one for the new show.
-
-#### DATE-03 · A past concert can't be bought through the API
-
-`P1` · API · **Account:** FAN · **Needs:** DEP-01, the id of a past concert's direct-sale tier
+`P1` · UI · **Account:** FAN · **Needs:** DEP-01
 
 **Steps**
 
-1. Swagger: POST /tickets/checkout with that tier and its tax-included price.
+1. Note the product's stock, buy 2 units with PayPal and approve it.
+2. Open History, the cart and the product page.
 
-**Expected:** 400 `not_on_sale`. No ticket in History.
+**Expected:** The order is confirmed, the cart no longer has the product, and its stock is down by exactly 2.
 
-#### DATE-04 · A cancelled concert stops selling
+#### PAY-03 · Cancelling on PayPal
 
-`P1` · UI, API · **Account:** OWNER-A, FAN · **Needs:** An upcoming Nova concert with an open direct sale and lottery
-
-**Steps**
-
-1. OWNER-A: set the concert to cancelled.
-2. FAN: open its page.
-3. FAN, Swagger: POST /tickets/checkout for its direct-sale tier.
-
-**Expected:** Step 2: cancelled, nothing to buy. Step 3: 400 `not_on_sale`. With `DEMO_AUTO_SCHEDULE` on, the
-show doesn't come back before its date.
-
-#### DATE-05 · The concert starts while the fan is paying
-
-`P2` · UI · **Account:** ADMIN, FAN · **Needs:** A show added by DEP-03 (only an admin can change the date of a
-concert that's on sale)
+`P1` · UI · **Account:** FAN · **Needs:** DEP-01
 
 **Steps**
 
-1. ADMIN: move the concert to 3 minutes from now.
-2. FAN: open the purchase page at once, go to the last step, wait until the start time, then confirm.
+1. Check out an order with PayPal, and cancel on PayPal's page.
 
-**Expected:** The purchase is refused with a message that the ticket isn't on sale. No charge, no ticket.
-Within about an hour the demo job adds the show's next date.
+**Expected:** **Payment cancelled**. The order is cancelled, the cart is kept, the stock is unchanged, and
+nothing was charged.
 
-#### DATE-06 · The draw is refused after the start
+#### PAY-04 · Capturing before the fan approves
 
-`P2` · API · **Account:** OWNER-A · **Needs:** A past Nova concert with an undrawn lottery
+`P2` · API · **Account:** FAN · **Needs:** DEP-01
 
 **Steps**
 
-1. Swagger: PUT /concerts/lottery-draw/{id}.
+1. Check out an order with PayPal and stay on PayPal's page.
+2. Swagger: POST /payment/paypal/capture/{ORDER}.
+3. Approve on PayPal's page.
 
-**Expected:** 400 `concert_closed`.
+**Expected:** Step 2: 409 `payment_not_approved`, and the stock is unchanged. Step 3: the payment
+succeeds as in PAY-02.
+
+#### PAY-05 · The fan never comes back from PayPal
+
+`P1` · UI · **Account:** FAN · **Needs:** PAY-01, the webhook
+
+**Steps**
+
+1. In DevTools, block requests to `*/payment/paypal/capture/*`.
+2. Buy a ticket with PayPal and approve it.
+3. After a minute, open History and the sandbox's list of webhook events.
+
+**Expected:** Step 2: the page says the payment couldn't be confirmed, because the request was blocked. Step 3:
+the ticket is paid. PayPal delivered `CHECKOUT.ORDER.APPROVED` and got 200. This is the first real
+webhook delivery, so if the ticket is still pending, check the API's log for it.
+
+#### PAY-06 · The app stops before asking for the money
+
+`P1` · Ops, UI · **Account:** FAN · **Needs:** DEP-02
+
+**Steps**
+
+1. Check out an order with PayPal. Sign in on PayPal's page, and don't approve yet.
+2. API's Shell: `claim = P._claim(db, "{ORDER}", None); claim`, which reserves the goods and asks nobody.
+3. Approve on PayPal's page within 2 minutes of step 2.
+4. Check out the same cart again with PayPal.
+5. Wait up to 7 minutes, then read the worker's log and open History.
+
+**Expected:** Step 2: a `Claim` with a `payment_id`; the stock is down. Step 3: the page waits a few seconds, then
+**Your payment is being processed**. Step 4: refused, 409 `payment_in_progress`. Step 5:
+`PayPal reconcile: settled 1 of 1 payments`; the order is confirmed and was charged once.
+
+#### PAY-07 · The app stops after the money was taken
+
+`P1` · Ops, UI · **Account:** FAN · **Needs:** PAY-06
+
+**Steps**
+
+1. Do steps 1 to 3 of PAY-06 with a new order.
+2. At once, in the same Python session: `P._ask_for_money("{ORDER}", claim.payment_id)`, with `claim` the
+   result of step 2. Its answer isn't saved.
+3. Wait up to 7 minutes, then open History.
+
+**Expected:** Step 2: `paid`, with a capture id. Step 3: the order is confirmed, settled by the webhook
+(usually within seconds) or by the job. PayPal shows one payment. If the order stays pending, the order
+lookup doesn't show the capture where the code reads it: that is a bug.
+
+#### PAY-08 · A declined payment
+
+`P2` · Ops, UI · **Account:** FAN · **Needs:** DEP-01
+
+**Steps**
+
+1. Check out an order with PayPal and stay on PayPal's page.
+2. API's Shell, so that PayPal's sandbox simulates a decline:
+
+   ```python
+   import app.utils.paypal_client as pc
+   headers = pc._auth_headers
+   pc._auth_headers = lambda: {**headers(), "PayPal-Mock-Response": '{"mock_application_codes": "INSTRUMENT_DECLINED"}'}
+   P.finalize(db, "{ORDER}").status
+   ```
+
+3. Open History and the product page. Close the Python session.
+
+**Expected:** Step 2: `failed`. Step 3: the order is cancelled, the cart is kept, and the stock is back. PayPal's page on
+negative testing doesn't say whether the order must be approved first: if step 2 raises
+`PaymentNotApprovedError`, record the case as Blocked.
 
 ### 3.3 Regression
 
@@ -229,16 +275,18 @@ ticket.
 **Expected:** Step 2: the order is listed with the buyer's name and address; Ship works. Step 3:
 shown as shipped.
 
-#### REG-07 · PayPal sandbox: approve, then cancel
+#### REG-07 · Past and cancelled concerts
 
-`P2` · UI · **Account:** FAN · **Needs:** PayPal sandbox configured on dev
+`P2` · UI, API · **Account:** FAN · **Needs:** A past and a cancelled concert
 
 **Steps**
 
-1. Check out with PayPal and approve in the sandbox.
-2. Check out again and cancel on PayPal.
+1. Open Events.
+2. Open a past concert, then a cancelled one.
+3. Swagger: POST /tickets/checkout for the past concert's direct-sale tier.
 
-**Expected:** Step 1: the order is paid. Step 2: the order is cancelled and the cart is kept.
+**Expected:** Step 1: upcoming events first, then **Past events**. Step 2: nothing to buy. Step 3: 400
+`not_on_sale`.
 
 #### REG-08 · A fan buys a platform product
 
@@ -334,7 +382,10 @@ menu and open.
 
 - Refunds for tickets sold before a cancellation: not built.
 - Drawing the demo's lotteries: a manager has to do it.
-- The PayPal sandbox's real declines and HTTP errors (`bugs.md` #8, #36): still open.
+- A capture PayPal holds for review (`PENDING`), and giving a payment up after an hour: only the
+  automated tests, with a fake PayPal.
+- Refunding money taken for a payment that had already ended: not built. It's logged as an error with
+  the capture id.
 
 When this release ships, replace the cases of this page with the next release's, and keep the
 setup, the accounts and the regression area.

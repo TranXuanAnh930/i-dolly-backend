@@ -259,8 +259,8 @@ ownership, and ticket/concert router error mapping; a service-level suite for
 **`docs/test-coverage.md`**.
 
 **Manual integration tests on dev** (before a release): **`docs/it-test-cases.md`** lists the
-cases for the release being prepared (24 cases for 1.7.1: the scheduled jobs, past and cancelled concerts,
-and the regression area). They check
+cases for the release being prepared (25 cases for 1.8.0: the migration and the PayPal job, the PayPal sandbox, and
+the regression area; not run yet). They check
 what only a real deployment shows (migrations and scheduled jobs on dev, real emails, the deployed
 frontend against the deployed API, pre-migration data); the automated suites prove the logic.
 

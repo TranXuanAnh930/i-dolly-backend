@@ -27,7 +27,7 @@
   すべてのリフレッシュトークンを失効させ、`change-password` はその後、呼び出し元に新しいペアを発行する。
 - パスワードのハッシュ化に passlib 経由の **bcrypt**。
 - `mock` 決済ゲートウェイ（`PaymentGateway.mock`、`simulate_succ` で制御）に加えて PayPal。将来のゲートウェイを
-  追加できるよう、`PaymentGateway` は enum のままにしている。
+  追加できるよう、`PaymentGateway` は enum のままにしている。PayPal の呼び方は、下の「PayPal の呼び出し」を参照。
 - トランザクションメールに **Resend**。`app.tasks.email.send_email` Celery タスクから送信する — `BackgroundTasks` では
   ないので、リクエストスコープ外の呼び出し元（同じく Celery タスクである `lottery_draw_service.draw_lottery`）からも
   メールを送れる。各メールの件名／本文は呼び出し箇所に直接書かず、`app/utils/email_templates.py` の `EmailTemplate`
@@ -190,6 +190,21 @@ FastAPI は `async def` のハンドラーをイベントループ上で直接�
 これにより、1 つのプロセス内のリクエストが実際に並行して実行されるようになった。以前はすべてのハンドラーが
 ループのスレッド上で最初から最後まで実行されていたため、プロセスごとに偶然直列化されていた。それを安全に保って
 いるのが、購入と抽選における `FOR UPDATE` のロックである。
+
+### PayPal の呼び出し: トランザクションの中では決して行わない
+
+PayPal の呼び出しは 10 秒以上かかることがあり、お金が動いた後に答えが失われることもある。そのため:
+
+- **呼び出しの間はトランザクションを開かない。** 行ロックもプールの接続も保持しない。先にコミットかロールバックをする。
+  コミットの後に行の属性を読むと新しいトランザクションが始まるので、必要な値は先にコピーしておく。
+- **確保してから問い合わせる。** `PaypalCaptureService`（`app/services/marketplace/paypal_capture_service.py`）は、席や在庫を
+  取って `payment.capture_started_at` を設定し（claim）、PayPal に問い合わせ、答えを一度だけ反映する（settle）。
+  キャプチャのエンドポイント、Webhook、ワーカーのジョブはすべてこれを使う。
+- **決済を終わらせるのは確実な答えだけ。** タイムアウト、5xx、不明な注文では `pending` のまま確保を続け、Webhook か
+  ジョブが照会する。
+- **何かを変える呼び出しには必ずリクエスト id を付ける。** 繰り返しても二重に課金されない。
+- 別の方法で決済を終わらせるコード（キャンセル、未払いの当選のスイープ）は、決済をロックして
+  `payment.capture_in_progress` を確認し、処理中のものには触れない。
 
 ## 3. 横断的な要素
 

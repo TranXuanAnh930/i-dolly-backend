@@ -6,8 +6,8 @@ A snapshot of what the test suite covers, measured rather than estimated. It's k
 `project_status.md` because it's a point-in-time report: re-run the command below and update the
 tables when the numbers move meaningfully, rather than editing individual figures by hand.
 
-**Measured:** 2027-01-01, on `release/1.7.1`.
-**Result:** 1,818 passed, 0 failed, 0 skipped. **96.6% line coverage** of `app/` (7,708 / 7,980
+**Measured:** 2027-01-02, on `fix/paypal-reconciliation` (not released).
+**Result:** 1,950 passed, 0 failed, 0 skipped. **96.7% line coverage** of `app/` (7,972 / 8,244
 statements), up from 94.6% (923 tests, 6,242 statements) in the 2026-09-29 snapshot. Sections 4
 and 5 below keep that snapshot's "what each suite proves" and update what is still uncovered; its
 before/after numbers are historical.
@@ -31,32 +31,32 @@ This is **line coverage only**. Branch coverage isn't enabled (`--cov-branch`), 
 
 | Suite | Tests | Line coverage on its own | Needs Postgres? |
 |---|---:|---:|---|
-| `tests/unit` | 1,088 | 78% | No (mocked `Session`, `fakeredis`) |
-| `tests/integration` | 730 | 90% | Yes (real Postgres; Redis is `fakeredis`) |
-| **Both** | **1,818** | **96.6%** | |
+| `tests/unit` | 1,089 | 76% | No (mocked `Session`, `fakeredis`) |
+| `tests/integration` | 861 | 91% | Yes (real Postgres; Redis is `fakeredis`) |
+| **Both** | **1,950** | **96.7%** | |
 
-Each suite reaches its figure alone: the unit suite 78% (it was 66% on 2026-09-29), the
-integration suite 90%. Routers, real SQL and DB triggers are exercised mostly by the integration
+Each suite reaches its figure alone: the unit suite 76% (it was 66% on 2026-09-29), the
+integration suite 91%. Routers, real SQL and DB triggers are exercised mostly by the integration
 suite, so the unit suite alone stays lower. The two are complementary.
 
 ## 3. By package
 
 | Package | Statements | 2026-09-29 | Now |
 |---|---:|---:|---:|
-| `app/services` | 3196 | 96.9% | 97.7% |
-| `app/router` | 1797 | 86.2% | 89.9% |
+| `app/services` | 3402 | 96.9% | 97.7% |
+| `app/router` | 1820 | 86.2% | 90.2% |
 | `app/schema` | 1071 | 99.5% | 99.6% |
-| `app/db` | 642 | 100.0% | 100.0% |
+| `app/db` | 646 | 100.0% | 100.0% |
 | `app/cache` | 428 | 98.8% | 98.1% |
-| `app/utils` | 239 | 85.1% | 100.0% |
+| `app/utils` | 253 | 85.1% | 100.0% |
 | `app/authz` | 195 | — (new) | 98.5% |
-| `app/exception` | 170 | 100.0% | 99.4% |
-| `app/tasks` | 103 | 100.0% | 100.0% |
-| `app/config` | 61 | 100.0% | 100.0% |
+| `app/exception` | 174 | 100.0% | 99.4% |
+| `app/tasks` | 115 | 100.0% | 100.0% |
+| `app/config` | 62 | 100.0% | 100.0% |
 | `app/deps` | 42 | 100.0% | 100.0% |
 | `app/middleware` | 28 | — (new) | 100.0% |
 | `app/celery_app`, `app/__init__` | 8 | 100.0% | 100.0% |
-| **Total** | **7980** | **94.6%** | **96.6%** |
+| **Total** | **8244** | **94.6%** | **96.7%** |
 
 `app/db` and `app/schema` are near 100% mostly because model and schema modules are declarative
 and execute at import. Their coverage says little about correctness; the trigger and constraint
