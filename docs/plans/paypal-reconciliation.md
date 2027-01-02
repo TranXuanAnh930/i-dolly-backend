@@ -3,7 +3,7 @@
 English | [日本語](paypal-reconciliation_JP.md)
 
 **Status:** built (`project_status.md` §4 item 85), released in 1.8.0. Run against the real sandbox from a
-local stack; a real webhook delivery is still to check.
+local stack and on the deployment (`it-test-cases.md` §2).
 
 ## Problem
 
@@ -144,7 +144,7 @@ One branch per repo (`fix/paypal-reconciliation`), one commit per step.
 - where the capture appears in the order lookup: **where the code reads it**, in
   `purchase_units[0].payments.captures`;
 - a forced decline, with the `PayPal-Mock-Response` header: **works**, and needs no approval first;
-- one real webhook delivery: **not checked yet**, it needs a deployed API.
+- one real webhook delivery: **works** on the deployed API.
 
 ## Not included
 

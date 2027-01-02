@@ -75,7 +75,7 @@ still hold. That pass corrected line references, added the **Review** notes belo
   and its seat or stock reserved first, PayPal is asked with no transaction open, and the answer is
   settled once. The webhook or a scheduled job looks up any payment left without an answer. This also
   covers the capture and webhook half of #36 and the captures #32 left pending. Both lost-answer cases
-  were run against the real PayPal sandbox; a real webhook delivery hasn't been.
+  and a real webhook delivery were run against the PayPal sandbox.
 - [x] **9. `async def` routes doing sync work.** All 161 async handlers call sync SQLAlchemy,
   bcrypt, PayPal httpx and boto3 → block the event loop. Plain `def` routes would use the threadpool.
   **HANDLERS FIXED**: every route handler (163 today) is `def` (`architecture.md` §2). The 6 that
