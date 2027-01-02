@@ -260,7 +260,7 @@ ownership, and ticket/concert router error mapping; a service-level suite for
 
 **Manual integration tests on dev** (before a release): **`docs/it-test-cases.md`** lists the
 cases for the release being prepared (25 cases for 1.8.0: the migration and the PayPal job, the PayPal sandbox, and
-the regression area; 9 passed on a local stack, none run on the deployment yet). They check
+the regression area; the PayPal cases have passed, the regression cases haven't been run). They check
 what only a real deployment shows (migrations and scheduled jobs on dev, real emails, the deployed
 frontend against the deployed API, pre-migration data); the automated suites prove the logic.
 
@@ -1989,8 +1989,9 @@ newly introduced.
     - Verified: 1,089 unit and 861 integration tests pass, ruff clean; the frontend's mocked
       end-to-end tests pass. **Run against the real PayPal sandbox from a local stack** (2027-01-02,
       `it-test-cases.md` §2): paid, cancelled and declined payments, and both lost-answer cases, which the
-      scheduled job settled without charging twice. **Not verified yet**: a real webhook delivery, and the
-      job on the deployed worker.
+      scheduled job settled without charging twice. On the deployment: two purchases, the first real webhook
+      delivery, and the worker's PayPal keys. **Not verified yet**: a lost answer settled by the deployed
+      worker.
     - Limitations: no refunds. Money taken for a payment that had already ended is logged as an error
       with its capture id, for someone to refund by hand. The worker runs one task at a time from one queue, so
       a long backlog of emails delays the job: more than 1,500 queued emails held it up for 8 minutes locally. The
@@ -2136,13 +2137,13 @@ Render app (so `PAYPAL_MODE`/`FRONTEND_BASE_URL`/CORS are wired correctly there 
 ~~The order-flow (marketplace) checkout hasn't been run end-to-end against real PayPal~~ —
 **DONE**: run against real PayPal Sandbox the same way as the ticket flow, same
 create-order → approve → capture → `Payment`/`Order` success sequence. Both runs predate item 85. The
-rewritten capture was run against the sandbox on 2027-01-02, from a local stack only.
+rewritten capture was run against the sandbox on 2027-01-02, from a local stack and on the deployment.
+
+**The webhook**: PayPal's first real delivery reached the deployed API on 2027-01-02 and confirmed a ticket whose
+fan never came back to the site. Earlier attempts through an ngrok tunnel and PayPal's simulator had shown no
+incoming requests.
 
 **Not yet verified — known limitations**:
-- The webhook path has never received a real or simulated delivery — both a real ngrok tunnel and
-  PayPal's own simulator show zero incoming requests, which matches a known PayPal pattern of
-  silently dropping delivery to tunnel-flagged domains rather than a confirmed bug in the handler.
-  Try `cloudflared` instead of ngrok before assuming the handler code is at fault.
 - No sweep for abandoned PayPal checkouts — a `pending` order/ticket that's never approved or
   cancelled stays `pending` indefinitely. No stock is incorrectly held (it was never decremented),
   but the row lingers. Whether this needs an expiry job is still open.

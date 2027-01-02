@@ -52,7 +52,7 @@ The `docs/` folder is the source of truth for anything not obvious from the code
   production
 - **JWT** auth — short-lived access tokens + rotating refresh tokens, httponly cookies
 - **Mock payment gateway** for local dev, plus a **PayPal** integration (ticket and order
-  checkout verified against the sandbox) — see [Known limitations](#known-limitations) for what's still unverified there
+  checkout and the webhook verified against the sandbox)
 - **Resend** for transactional email
 - **Claude API** (`anthropic` SDK, Haiku 4.5) for FAQ instant answers on the contact page —
   optional, off when `ANTHROPIC_API_KEY` is unset

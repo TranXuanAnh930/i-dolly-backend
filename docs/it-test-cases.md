@@ -4,8 +4,9 @@ English | [日本語](it-test-cases_JP.md)
 
 Manual integration tests to run on the deployment (Render API and worker, Supabase, the frontend)
 for release 1.8.0 (`CHANGELOG.md`, backend and frontend): PayPal payments that settle on PayPal's
-own answer (`plans/paypal-reconciliation.md`, `bugs.md` #8, #30). Written 2027-01-02. **Nine cases
-passed on a local stack against the real sandbox (§2). None has been run on the deployment yet.**
+own answer (`plans/paypal-reconciliation.md`, `bugs.md` #8, #30). Written 2027-01-02. **All PayPal
+cases have passed against the real sandbox, on a local stack or on the deployment (§2). The regression cases
+haven't been run.**
 
 The automated suites already prove the logic (`test-coverage.md`, CI, the frontend's mocked
 Playwright suite), but against a fake PayPal. These cases check what only the real sandbox shows:
@@ -65,7 +66,7 @@ were charged once, with the same amount and capture id, and the other two not at
 |---|---|---|
 | DEP-01, DEP-02 | Pass | The migration ran on a new database; the job runs every 5 minutes. |
 | PAY-01, PAY-02, PAY-03, PAY-04 | Pass | As expected. In PAY-02 the stock went from 800 to 798. |
-| PAY-05 | Not run | PayPal can't reach a local API. |
+| PAY-05 | Not run | PayPal can't reach a local API; run on the deployment below. |
 | PAY-06 | Pass | The job took the money and confirmed the order: `settled 1 of 1`. |
 | PAY-07 | Pass | Run with a ticket. The lookup shows the capture where the code reads it, and the job confirmed the ticket without charging again. |
 | PAY-08 | Pass | PayPal declined with 422 `INSTRUMENT_DECLINED`, without an approval first. |
@@ -75,8 +76,16 @@ In PAY-06 and PAY-07 a script made the claim and kept it fresh until the payment
 2-minute limit in the steps didn't matter; no process was really stopped. In PAY-06 the second checkout
 (step 4) was sent to the API directly, before the approval.
 
-**Still to run on the deployment:** DEP-01 and DEP-02, PAY-01, PAY-05 (the webhook), PAY-06 (the only case that
-proves the worker's PayPal settings), and the regression cases.
+**Deployment run, 2027-01-02,** after 1.8.0 was deployed (Render API and worker, Supabase, Vercel):
+
+| Case | Result | What it showed |
+|---|---|---|
+| PAY-01 | Pass | Two tickets paid. PayPal's record of the first showed one charge of the same amount. |
+| PAY-05 | Pass | The first real webhook delivery: it confirmed the ticket within a minute. Instead of blocking the request, the fan was logged out of the site before approving, so the page couldn't ask for the money. |
+| Worker's PayPal settings | Pass | In the worker's Shell, `get_order` on PAY-01's order answered `COMPLETED`. |
+
+**Still to run on the deployment:** DEP-01 and DEP-02 (read the version and the job's log), a full PAY-06, and the
+regression cases.
 
 ## 3. Cases
 
@@ -164,8 +173,8 @@ succeeds as in PAY-02.
 3. After a minute, open History and the sandbox's list of webhook events.
 
 **Expected:** Step 2: the page says the payment couldn't be confirmed, because the request was blocked. Step 3:
-the ticket is paid. PayPal delivered `CHECKOUT.ORDER.APPROVED` and got 200. This is the first real
-webhook delivery, so if the ticket is still pending, check the API's log for it.
+the ticket is paid. PayPal delivered `CHECKOUT.ORDER.APPROVED` and got 200. If the ticket is still
+pending, check the API's log for the delivery.
 
 #### PAY-06 · The app stops before asking for the money
 

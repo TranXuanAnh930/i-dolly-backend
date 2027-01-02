@@ -69,7 +69,7 @@
   **修正済み**（`project_status_JP.md` §4 項目 85、`plans/paypal-reconciliation_JP.md`）: 先にキャプチャの権利を取って
   席や在庫を確保し、トランザクションを開かずに PayPal に問い合わせ、答えを一度だけ反映する。答えのない決済は、
   Webhook か定期ジョブが PayPal に照会する。#36 のキャプチャと Webhook の側、#32 が pending のまま残したキャプチャも
-  これで解決する。答えが失われる 2 つのケースは本物の PayPal サンドボックスで実行した。本物の Webhook の配信はまだである。
+  これで解決する。答えが失われる 2 つのケースと本物の Webhook の配信を、PayPal のサンドボックスで実行した。
 - [x] **9. 同期的な処理をする `async def` のルート。** 161 個の非同期ハンドラーすべてが、同期的な SQLAlchemy、bcrypt、
   PayPal の httpx、boto3 を呼んでいる → イベントループをブロックする。素の `def` のルートならスレッドプールを使う。
   **ハンドラーは修正済み**: すべてのルートハンドラー（現在 163 個）は `def`（`architecture_JP.md` §2）。何かを await
