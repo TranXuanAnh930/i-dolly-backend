@@ -10,6 +10,8 @@ from app.utils.paypal_client import (
     create_order,
     extract_approval_url,
     get_access_token,
+    get_order,
+    issue_from_error,
     verify_webhook_signature,
 )
 
@@ -103,6 +105,40 @@ def test_extract_approval_url():
     assert extract_approval_url({"links": [{"rel": "approve", "href": "legacy"}]}) == "legacy"
     assert extract_approval_url({"links": [{"rel": "self", "href": "s"}]}) is None
     assert extract_approval_url({}) is None
+
+
+def test_a_request_id_is_sent_so_a_repeat_does_nothing_twice():
+    with patch("app.utils.paypal_client.get_access_token", return_value="tok"), \
+         patch(POST, return_value=response(201, {"id": "ORDER-1"})) as post:
+        create_order("1100", request_id="create-1")
+        capture_order("ORDER-1", request_id="capture-1")
+        capture_order("ORDER-1")
+    sent = [call.kwargs["headers"].get("PayPal-Request-Id") for call in post.call_args_list]
+    assert sent == ["create-1", "capture-1", None]
+
+
+def test_get_order_reads_the_order():
+    with patch("app.utils.paypal_client.get_access_token", return_value="tok"), \
+         patch("app.utils.paypal_client.httpx.get", return_value=response(body={"id": "ORDER-1", "status": "APPROVED"})) as get:
+        assert get_order("ORDER-1")["status"] == "APPROVED"
+    assert get.call_args.args[0].endswith("/v2/checkout/orders/ORDER-1")
+
+
+@pytest.mark.parametrize("status, body, issue", [
+    (422, {"details": [{"issue": "INSTRUMENT_DECLINED"}]}, "INSTRUMENT_DECLINED"),
+    (422, {"name": "UNPROCESSABLE_ENTITY"}, None),
+    (422, {"details": []}, None),
+    (500, ["not", "an", "object"], None),
+])
+def test_issue_from_error_is_paypals_own_code(status, body, issue):
+    answer = response(status, body)
+    assert issue_from_error(httpx.HTTPStatusError("refused", request=answer.request, response=answer)) == issue
+
+
+def test_issue_from_error_without_an_answer():
+    page = httpx.Response(502, text="<html>", request=httpx.Request("POST", "https://x"))
+    assert issue_from_error(httpx.HTTPStatusError("bad gateway", request=page.request, response=page)) is None
+    assert issue_from_error(httpx.ReadTimeout("no answer")) is None
 
 
 # ─── verify_webhook_signature ──────────────────────────────────

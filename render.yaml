@@ -120,6 +120,13 @@ projects:
         sync: false
       - key: DEBUG
         sync: false
+      # The same values as the API: the worker asks PayPal about payments that have no answer yet.
+      - key: PAYPAL_CLIENT_ID
+        sync: false
+      - key: PAYPAL_CLIENT_SECRET
+        sync: false
+      - key: PAYPAL_MODE
+        sync: false
       region: singapore
       dockerContext: .
       dockerfilePath: ./Dockerfile

@@ -1284,8 +1284,9 @@ task list. Current status lives in `project_status.md`.
 - The lottery draw job needed its own concurrency guard against two runs processing the same
   campaign at once. Fixed with row locking — see `project_status.md` §8.
 - Webhook idempotency for a real payment gateway was deferred until PayPal was actually
-  integrated; see `project_status.md` §7 for how it landed (a payment-status guard, not an
-  event-id ledger).
+  integrated; see `project_status.md` §7 for how it landed (the payment's own state, not an
+  event-id ledger). `payment.capture_started_at` (nullable) marks a PayPal payment whose money is being
+  taken: its seat or stock is reserved, and only PayPal's answer may end it.
 
 ### 7.3 Cheap fixes (done)
 

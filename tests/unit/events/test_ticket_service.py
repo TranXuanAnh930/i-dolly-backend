@@ -48,7 +48,7 @@ def make_db(ticket_type, ticket=None):
     return db
 
 
-def successful_payment(db, user_id, ticket, data):
+def successful_payment(db, user_id, ticket, data, paypal_order=None):
     ticket.status = "paid"
     payment = MagicMock()
     payment.status = "success"
@@ -65,6 +65,7 @@ class TestConfirmationEmailAfterCommit:
         data = TicketCheckoutCreate(ticket_type_id=DEFAULT_ID, amount=1100, gateway="mock", simulate_succ=True,
                                     idempotency_key=uuid.uuid4())
         with patch(f"{SERVICE}.PaymentService.create_ticket_payment", side_effect=successful_payment), \
+             patch(f"{SERVICE}.TicketService._release_stale_paypal_ticket"), \
              patch(f"{SERVICE}.TicketService._existing_live_ticket", return_value=None), \
              patch(f"{SERVICE}.TicketService._unresolved_lottery_entry", return_value=None), \
              patch(f"{SERVICE}.NotificationService.create_notification"), \

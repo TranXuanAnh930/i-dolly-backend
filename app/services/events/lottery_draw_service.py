@@ -48,24 +48,25 @@ class LotteryDrawService:
 
         preferences = db.query(LotteryPreference).filter(LotteryPreference.concert_id == concert_id, LotteryPreference.ticket_type_id.in_(ticket_type_ids)).all()
         entries = db.query(LotteryEntry).filter(LotteryEntry.campaign_id.in_([campaign.id for campaign in campaigns]), LotteryEntry.status == LotteryEntryStatus.pending).options(selectinload(LotteryEntry.campaign)).with_for_update().all()
-
-        preferences_by_entry = {}
+        preferences_by_user_and_ticket_type = {(p.user_id, p.ticket_type_id): p for p in preferences}
+        preferences_by_entry: dict[LotteryEntry, int] = {}
         for entry in entries:
-            preference = next(p for p in preferences if (p.user_id == entry.user_id and p.ticket_type_id == entry.campaign.ticket_type_id))
+            preference = preferences_by_user_and_ticket_type[entry.user_id, entry.campaign.ticket_type_id]
             max_rank = max(max_rank, preference.rank)
-            preferences_by_entry[entry.id] = preference.rank
+            preferences_by_entry[entry] = preference.rank
 
         won_user_ids: set[uuid.UUID] = set()
         lost_user_ids: set[uuid.UUID] = set()
+        candidate_by_campaign_and_rank: dict[tuple[uuid.UUID, int], list[LotteryEntry]] = {}
+
+        for entry, rank in preferences_by_entry.items():
+            candidate_by_campaign_and_rank.setdefault((entry.campaign_id, rank), []).append(entry)
 
         for rank in range(1, max_rank + 1):
             for campaign in campaigns:
                 ticket_type =next(ticket_type for ticket_type in ticket_types if ticket_type.id == campaign.ticket_type_id)
                 if ticket_type.total_quantity - ticket_type.sold_quantity > 0:
-                    candidates = [
-                        entry for entry in entries if entry.campaign_id == campaign.id and entry.status == LotteryEntryStatus.pending and entry.user_id not in won_user_ids and
-                        preferences_by_entry[entry.id] == rank
-                    ]
+                    candidates = [candidate for candidate in candidate_by_campaign_and_rank.get((campaign.id, rank), []) if candidate.user_id not in won_user_ids]
                     capacity = min(len(candidates), ticket_type.total_quantity - ticket_type.sold_quantity)
                     winners = secrets.SystemRandom().sample(candidates, capacity)
                     for candidate in winners:

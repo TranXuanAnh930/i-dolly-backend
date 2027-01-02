@@ -101,7 +101,8 @@ periodic jobs: the expiry sweep for unpaid lottery wins (`app.tasks.maintenance`
 `ANALYTICS_ETL_INTERVAL_SECONDS`, default 60), the audit log's 90-day prune
 (`app.tasks.maintenance.prune_audit_events`, every `AUDIT_PRUNE_INTERVAL_SECONDS`, default 86400;
 `AUDIT_RETENTION_DAYS`, default 90), completing concerts that are over (every
-`CONCERT_COMPLETION_INTERVAL_SECONDS`, default 600) and, when `DEMO_AUTO_SCHEDULE` is on, adding the
+`CONCERT_COMPLETION_INTERVAL_SECONDS`, default 600), finding out what happened to PayPal payments that
+have no answer yet (every `PAYPAL_RECONCILE_INTERVAL_SECONDS`, default 300) and, when `DEMO_AUTO_SCHEDULE` is on, adding the
 demo's next shows (every `DEMO_SCHEDULE_INTERVAL_SECONDS`, default 3600), through Celery Beat **embedded in the worker**
 (`--beat` in `/start-worker.sh`), so there is still no second scheduler process to deploy. Keep
 this worker at one instance: each extra instance would run its own scheduler (the sweep is safe to
@@ -151,8 +152,8 @@ run twice, but there's no reason to).
 | `DEBUG` | **omit, or `false`** | dev-only: logs verification/reset tokens when a placeholder `RESEND_API_KEY` can't actually deliver (`architecture.md`'s Resend note). Leaving it unset defaults to `false`, which is what you want here — these token bodies have no business in Render's shared logs. |
 | `BASE_URL` | `https://<your-render-service>.onrender.com` | used to build the email verification link |
 | `FRONTEND_BASE_URL` | your frontend's real origin | builds PayPal's `return_url`/`cancel_url`; defaults to `http://localhost:8080` |
-| `PAYPAL_CLIENT_ID` / `PAYPAL_CLIENT_SECRET` | from a PayPal Sandbox (or live) app | omit to run with the mock gateway only |
-| `PAYPAL_MODE` | `sandbox` (or `live`) | |
+| `PAYPAL_CLIENT_ID` / `PAYPAL_CLIENT_SECRET` | from a PayPal Sandbox (or live) app | omit to run with the mock gateway only. Set them on the **worker** too, with the same values: it asks PayPal about payments that have no answer yet |
+| `PAYPAL_MODE` | `sandbox` (or `live`) | on the worker too |
 | `PAYPAL_WEBHOOK_ID` | the webhook's id from the PayPal dashboard | used to verify `POST /payment/paypal/webhook` signatures |
 | `CORS_ORIGINS` | your frontend's real origin(s), comma-separated | e.g. `https://your-frontend.vercel.app` |
 | `LOG_LEVEL` | omit (`INFO`) | the app's own log level; `DEBUG`, `INFO`, `WARNING` or `ERROR`. Set it on the worker too if you change it |

@@ -274,11 +274,12 @@ def test_concurrent_attempts_past_deadline_release_seat_once(scenario):
 
 # ───────────────────────────────────────────────────────────────
 # Paying a lottery win through PayPal, when the deadline passes between the PayPal checkout and
-# the capture (PaymentService.finalize_paypal_payment). PayPal is never called: create_order and
+# the capture (PaypalCaptureService.finalize). PayPal is never called: create_order and
 # capture_order are patched.
 # ───────────────────────────────────────────────────────────────
 
 PAYMENT_SERVICE = "app.services.marketplace.payment_service"
+CAPTURE_SERVICE = "app.services.marketplace.paypal_capture_service"
 
 
 def start_paypal_payment(user_id, ticket_id, pg_order_id):
@@ -295,9 +296,9 @@ def move_deadline_into_the_past(ticket_id):
 
 
 def finalize(pg_order_id):
-    from app.services.marketplace.payment_service import PaymentService
-    with patch(f"{PAYMENT_SERVICE}.capture_order") as capture, db_session() as db:
-        result = PaymentService.finalize_paypal_payment(db, pg_order_id)
+    from app.services.marketplace.paypal_capture_service import PaypalCaptureService
+    with patch(f"{CAPTURE_SERVICE}.capture_order") as capture, db_session() as db:
+        result = PaypalCaptureService.finalize(db, pg_order_id)
     return result, capture
 
 
@@ -336,7 +337,7 @@ def test_a_second_late_capture_does_not_release_the_seat_again(scenario):
 
 
 def test_a_declined_paypal_capture_keeps_the_won_ticket_payable(scenario, no_email_dispatch):
-    from app.services.marketplace.payment_service import PaymentService
+    from app.services.marketplace.paypal_capture_service import PaypalCaptureService
 
     fan = scenario.fan()
     ticket_type = scenario.ticket_type(sold_quantity=1)
@@ -345,10 +346,10 @@ def test_a_declined_paypal_capture_keeps_the_won_ticket_payable(scenario, no_ema
     start_paypal_payment(fan.id, ticket.id, pg_order_id)
     declined = {"status": "COMPLETED", "purchase_units": [{"payments": {"captures": [{"id": "CAPTURE-D", "status": "DECLINED"}]}}]}
 
-    with patch(f"{PAYMENT_SERVICE}.capture_order", return_value=declined), db_session() as db:
-        result = PaymentService.finalize_paypal_payment(db, pg_order_id)
+    with patch(f"{CAPTURE_SERVICE}.capture_order", return_value=declined), db_session() as db:
+        result = PaypalCaptureService.finalize(db, pg_order_id)
+        assert result.status.value == "failed"
 
-    assert result.status.value == "failed"
     # Unlike a direct-sale ticket, a win isn't cancelled: the seat stays the winner's until the deadline.
     assert reload(Ticket, ticket.id).status == TicketStatus.pending_payment
     assert reload(TicketType, ticket_type.id).sold_quantity == 1

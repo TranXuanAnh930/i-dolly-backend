@@ -175,7 +175,7 @@ the original migration) since `ALTER TABLE ... RENAME TO` doesn't touch constrai
   `app.tasks.lottery.draw_lottery` (manager-triggered, §8), `app.tasks.email.send_email` (every
   email dispatch above), and the periodic jobs run by Celery Beat embedded in the worker:
   `app.tasks.maintenance` (unpaid wins, §4 item 69; the audit prune; past concerts and demo shows,
-  item 84) and `app.tasks.analytics.run_etl` (item 71). Notification producers still fire inline; payment-deadline reminders stay open,
+  item 84; PayPal payments without an answer, item 85) and `app.tasks.analytics.run_etl` (item 71). Notification producers still fire inline; payment-deadline reminders stay open,
   see §5.
 - **12 DB triggers / 8 trigger functions** enforcing the money/fairness invariants
   `database-design.md` §4 lists (fan-only purchasing, the anti-resale cap, concert
@@ -259,8 +259,8 @@ ownership, and ticket/concert router error mapping; a service-level suite for
 **`docs/test-coverage.md`**.
 
 **Manual integration tests on dev** (before a release): **`docs/it-test-cases.md`** lists the
-cases for the release being prepared (24 cases for 1.7.1: the scheduled jobs, past and cancelled concerts,
-and the regression area). They check
+cases for the release being prepared (25 cases for 1.8.0: the migration and the PayPal job, the PayPal sandbox, and
+the regression area; 9 passed on a local stack, none run on the deployment yet). They check
 what only a real deployment shows (migrations and scheduled jobs on dev, real emails, the deployed
 frontend against the deployed API, pre-migration data); the automated suites prove the logic.
 
@@ -1968,6 +1968,41 @@ newly introduced.
       completed, 5 new shows, no other table changed.
     - Limitations: cancelling a concert doesn't refund tickets already sold. A lottery nobody draws
       before the concert starts can't be drawn any more, and its entries stay `pending`.
+85. **PayPal payments settle on PayPal's own answer** (`plans/paypal-reconciliation.md`; fixes
+    `bugs.md` #8 and #30).
+    - `PaypalCaptureService`: **claim** (lock, check, reserve the seat or stock, set
+      `payment.capture_started_at`, commit), **ask** PayPal with no transaction open, **settle** once.
+      It replaces `PaymentService.finalize_paypal_payment`. `PaymentGoods` is what a payment is for:
+      a ticket or an order's products.
+    - A payment ends only on a definite answer. Without one it stays `pending` and reserved, and
+      `reconcile` looks the order up. The webhook calls it, and so does `reconcile_paypal_payments`
+      (Beat, every 5 minutes, at most 10 payments, in the worker). A payment PayPal never captured is
+      given up after an hour.
+    - Cancelling, checking out again and the unpaid-win sweep leave a claimed payment alone
+      (409 `payment_in_progress`, or skipped).
+    - Checkout checks first, creates the PayPal order without locks, then locks and checks again. The
+      request id is the idempotency key plus the amount, so a retry after the cart changed can't get
+      the old order back at the old price.
+    - Tests: `test_paypal_reconciliation.py` against a fake PayPal that keeps its own books, and
+      `test_paypal_crashes.py`, which stops the process at four points and runs random sequences of
+      events, then compares both sides. 18 mutations of the service, all caught.
+    - Verified: 1,089 unit and 861 integration tests pass, ruff clean; the frontend's mocked
+      end-to-end tests pass. **Run against the real PayPal sandbox from a local stack** (2027-01-02,
+      `it-test-cases.md` §2): paid, cancelled and declined payments, and both lost-answer cases, which the
+      scheduled job settled without charging twice. **Not verified yet**: a real webhook delivery, and the
+      job on the deployed worker.
+    - Limitations: no refunds. Money taken for a payment that had already ended is logged as an error
+      with its capture id, for someone to refund by hand. The worker runs one task at a time from one queue, so
+      a long backlog of emails delays the job: more than 1,500 queued emails held it up for 8 minutes locally. The
+      payment only stays `pending` longer.
+86. **A big lottery draw is no longer slow** (fixes `bugs.md` #24).
+    - `draw_lottery` looks a fan's rank up in a dict, and groups the entries by campaign and rank before
+      the rounds. Before, it searched every preference for each entry, and every entry for each round.
+    - Fans who have already won are left out when a round is drawn, not when the groups are made. An
+      entry without a ranking still stops the draw, before anything is saved.
+    - Tests: `TestDrawCost` counts how many rows are read instead of measuring time, and
+      `TestDrawOutcome` checks who wins. On mock rows, 1,600 fans and 3 tiers took 3.0 s and now take
+      0.4 s.
 
 ## 5. Deliberately deferred — next phase, not forgotten
 
@@ -1991,11 +2026,10 @@ newly introduced.
   (a winner double-submitting payment pays once, the same idempotency key twice, and concurrent
   attempts past the deadline release the seat exactly once).
 - **Payment failure handling** — **PARTLY DONE** (§4 item 79). The mock gateway's decline path
-  (`simulate_succ=false`) has always worked and is tested. PayPal declining the capture *in its
-  response* (`finalize_paypal_payment`'s failed branches) is now integration-tested over HTTP +
-  Postgres for a direct-sale ticket, an order and a lottery win. Still open: PayPal refusing with
-  an HTTP error (422 `INSTRUMENT_DECLINED`), which escapes as a 500 today (`bugs.md` #8/#36), and
-  a real declined payment in the PayPal sandbox, which only a manual run can show.
+  (`simulate_succ=false`) has always worked and is tested. PayPal declining the capture, in its
+  response or with an HTTP error (422 `INSTRUMENT_DECLINED`, item 85), is integration-tested over
+  HTTP + Postgres for a direct-sale ticket, an order and a lottery win. An order declined by the real
+  sandbox (simulated with PayPal's `PayPal-Mock-Response` header) was checked by hand on 2027-01-02.
 - ~~**The direct/"reservation" (non-lottery) checkout flow**~~ — **DONE**:
   `TicketService.checkout_ticket` (`POST /tickets/checkout`) is the real direct-sale purchase
   path — checks `ticket_types.sale_method == 'direct'`, an open `DirectSaleCampaign` window,
@@ -2066,28 +2100,25 @@ newly introduced.
 **The core problem the mock gateway's design didn't solve**: it resolves success/failure
 synchronously via a `simulate_succ` flag. PayPal can't work that way — it's an async three-step
 handoff (create order → buyer approves → server captures) plus a webhook that can arrive before,
-after, or instead of the capture call, possibly more than once. Solved by decrementing
-stock/capacity only inside `finalize_paypal_payment`, once payment is actually confirmed, with the
-capture endpoint and the webhook as two entry points into that one shared function rather than
-duplicated logic. Re-running it against an already-resolved payment is a no-op
-(`payment.status != PaymentStatus.pending` guard) — that status check is the idempotency
-mechanism, not a separate event-id table.
+after, or instead of the capture call, possibly more than once. Solved in `PaypalCaptureService`
+(§4 item 85): the capture endpoint, the webhook and a scheduled job all go through the same claim →
+ask → settle steps. Re-running them against an already-resolved payment is a no-op: the payment's own
+state is the idempotency mechanism, not a separate event-id table.
 
 **What shipped**:
 1. `app/config/settings.py`: `PAYPAL_CLIENT_ID`/`SECRET`, `PAYPAL_MODE`, `PAYPAL_WEBHOOK_ID`.
    No new dependency beyond `httpx`.
 2. `app/utils/paypal_client.py`: `get_access_token()` (OAuth2 client-credentials, cached
-   in-process), `create_order()`, `capture_order()`, `verify_webhook_signature()` (posts back to
+   in-process), `create_order()`, `capture_order()`, `get_order()`, `verify_webhook_signature()` (posts back to
    PayPal's own verify-webhook-signature endpoint rather than reimplementing cert-chain
    verification), `extract_approval_url()`.
 3. Migrations add `'paypal'` to `payment_gateway_enum` and `payment.pg_approval_url`.
 4. `PaymentGateway.paypal` and `PaymentResponse.pg_approval_url` in the schema.
-5. `order_service.checkout()`/`ticket_service.checkout_ticket()`'s `paypal` branch creates the
-   Order/Ticket row pending, calls `create_order()`, stores `pg_order_id`/`pg_approval_url` — no
-   stock decrement yet. `finalize_paypal_payment` re-locks the relevant rows
-   (`with_for_update()`), checks and decrements stock/capacity *before* calling `capture_order()`
-   (an irreversible external side effect — checking after would let PayPal take a buyer's money
-   for an order that turns out unfulfillable), then marks everything success and commits once.
+5. `order_service.checkout()`/`ticket_service.checkout_ticket()`'s `paypal` branch calls
+   `create_order()` with no locks held, then creates the Order/Ticket row pending and stores
+   `pg_order_id`/`pg_approval_url` — no stock decrement yet. The capture reserves stock/capacity
+   and commits *before* calling `capture_order()` (an irreversible external side effect — checking
+   after would let PayPal take a buyer's money for an order that turns out unfulfillable).
    Two endpoints: `POST /payment/paypal/capture/{pg_order_id}` (fast path, authenticated) and
    `POST /payment/paypal/webhook` (reconciliation, signature-verified, no auth). The frontend is
    fully built: `PaypalReturnPage.vue` reads the token off the query string, calls the capture
@@ -2095,30 +2126,26 @@ mechanism, not a separate event-id table.
    redirect. See `docs/api-spec.md` §6 for the full frontend-facing sequence.
 
 **Deviation from the original plan**: a planned `processed_webhook_events` table (idempotency
-keyed on PayPal's event id) was dropped — the `payment.status != pending` guard already makes
-`finalize_paypal_payment` idempotent regardless of which caller reaches it first or how many
-times the webhook re-delivers, with no second table to maintain.
+keyed on PayPal's event id) was dropped — claiming and settling under the payment's row lock is
+idempotent regardless of which caller reaches it first or how many times the webhook re-delivers,
+with no second table to maintain.
 
 **Verified**: a real PayPal Sandbox ticket checkout end-to-end (create order → approve → capture
 → `Payment`/`Ticket` flip to success/paid), confirmed both locally and against the deployed
 Render app (so `PAYPAL_MODE`/`FRONTEND_BASE_URL`/CORS are wired correctly there too).
 ~~The order-flow (marketplace) checkout hasn't been run end-to-end against real PayPal~~ —
 **DONE**: run against real PayPal Sandbox the same way as the ticket flow, same
-create-order → approve → capture → `Payment`/`Order` success sequence.
+create-order → approve → capture → `Payment`/`Order` success sequence. Both runs predate item 85. The
+rewritten capture was run against the sandbox on 2027-01-02, from a local stack only.
 
 **Not yet verified — known limitations**:
 - The webhook path has never received a real or simulated delivery — both a real ngrok tunnel and
   PayPal's own simulator show zero incoming requests, which matches a known PayPal pattern of
   silently dropping delivery to tunnel-flagged domains rather than a confirmed bug in the handler.
   Try `cloudflared` instead of ngrok before assuming the handler code is at fault.
-- The decline path (`finalize_paypal_payment`'s `else` branches) is code-reviewed but not
-  exercised against a real declined sandbox payment.
 - No sweep for abandoned PayPal checkouts — a `pending` order/ticket that's never approved or
   cancelled stays `pending` indefinitely. No stock is incorrectly held (it was never decremented),
   but the row lingers. Whether this needs an expiry job is still open.
-- Whether `finalize_paypal_payment` needs a lock against concurrent invocation by both the
-  capture endpoint and the webhook for the same order: the `with_for_update()` locks plus the
-  pending-status guard appear to close this in practice, but it hasn't been race-tested.
 
 ## 8. Manager-triggered lottery draw job — implemented
 

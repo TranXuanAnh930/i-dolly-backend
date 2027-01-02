@@ -62,21 +62,14 @@
   パスワード再設定の依頼にはメールアドレスごとの制限も加わった。Render では `TRUSTED_PROXY_HOPS=3`
   （2026-11-14 に計測: 訪問者、Cloudflare、Render のプロキシ）。偽のヘッダーを変え続けた 12 回のログインは、
   11 回目から 429 を返した。
-- [ ] **8. 行ロックを保持したままの PayPal キャプチャ、突き合わせ処理なし。** `finalize_paypal_payment` は、
-  payment/ticket_type/products に対する `FOR UPDATE` を保持したまま `capture_order`（ネットワーク呼び出し、タイムアウト
-  10 秒）を呼ぶ（`payment_service.py:153`、`:182`）。PayPal がキャプチャしたのにレスポンスがタイムアウトした、または
-  こちらのコミットが失敗した場合 → 課金済みなのに DB は `pending`。Webhook が再び `capture_order` を呼ぶ → 422 already
-  captured → 500 → 3 日間リトライされ、決して解決しない。Webhook は再キャプチャするのではなく、イベントを適用すべき。
-  #30、#32 とあわせて設計する（同じ関数、同じ PayPal 呼び出し）。
-  #36 の残りもここで扱う: `capture_order` と `verify_webhook_signature` は `httpx` のエラーを処理されない 500 として
-  出す。購入手続きのような単純な 502 にはできない: タイムアウトしたキャプチャはファンに課金済みかもしれず、
-  `ORDER_NOT_APPROVED` / `ORDER_ALREADY_CAPTURED` は個別の処理が必要なので、何を返すかは PayPal との突き合わせ次第。
-  #32 が pending のまま残したキャプチャの決着もここで扱う: 決済はキャプチャ ID 付きで `pending` のままで、現在は後の
-  キャプチャ呼び出しや Webhook が再キャプチャして `ORDER_ALREADY_CAPTURED` になる。Webhook は代わりに
-  `PAYMENT.CAPTURE.COMPLETED` / `DENIED` を適用すべき。
-
-## 🟠 高
-
+- [x] **8. 行ロックを保持したままの PayPal キャプチャ、突き合わせ処理なし。** `finalize_paypal_payment` は行ロックを
+  保持したまま `capture_order`（ネットワーク呼び出し、タイムアウト 10 秒）を呼び、その後コミットしていた。PayPal が
+  課金したのに答えが失われると、ファンは課金済みなのに決済は `pending` のままだった。Webhook はもう一度キャプチャして
+  `ORDER_ALREADY_CAPTURED` を受け取り、500 を返し、3 日間再送され続けた。
+  **修正済み**（`project_status_JP.md` §4 項目 85、`plans/paypal-reconciliation_JP.md`）: 先にキャプチャの権利を取って
+  席や在庫を確保し、トランザクションを開かずに PayPal に問い合わせ、答えを一度だけ反映する。答えのない決済は、
+  Webhook か定期ジョブが PayPal に照会する。#36 のキャプチャと Webhook の側、#32 が pending のまま残したキャプチャも
+  これで解決する。答えが失われる 2 つのケースは本物の PayPal サンドボックスで実行した。本物の Webhook の配信はまだである。
 - [x] **9. 同期的な処理をする `async def` のルート。** 161 個の非同期ハンドラーすべてが、同期的な SQLAlchemy、bcrypt、
   PayPal の httpx、boto3 を呼んでいる → イベントループをブロックする。素の `def` のルートならスレッドプールを使う。
   **ハンドラーは修正済み**: すべてのルートハンドラー（現在 163 個）は `def`（`architecture_JP.md` §2）。何かを await
@@ -148,12 +141,11 @@
   **修正済み**（`project_status_JP.md` §4 の項目 50）: `ship_order` は `confirmed` でない注文をすべて
   `400 order_not_paid` で拒否する。管理者用の `update_shipping_status` も、変更先が `cancelled` の場合を除いて
   同じように拒否する。
-- [ ] **30. PayPal の `create_order` が行ロックを保持したまま実行される。** #8 と同じ種類で、キャプチャではなく
-  購入時に起きる。`OrderService.checkout` はカートの商品を `FOR UPDATE` でロックし（`order_service.py:69`）、
-  `checkout_ticket` はユーザーとチケット種別をロックする（`ticket_service.py:91`、`:99`）。どちらもその後、コミットの
-  前に `create_payment` / `create_ticket_payment` を通じて `create_order`（ネットワーク呼び出し、タイムアウト 10 秒）を
-  呼ぶ（`payment_service.py:46`、`:94`）。PayPal の呼び出しが遅いと、その商品やティアの他のすべての購入がブロック
-  される。2026-11-13 のレビューで発見。
+- [x] **30. PayPal の `create_order` が行ロックを保持したまま実行される。** #8 と同じ種類で、キャプチャではなく
+  購入時に起きる: PayPal の呼び出しが遅いと、その商品やティアの他のすべての購入がブロックされていた。2026-11-13 の
+  レビューで発見。
+  **修正済み**（項目 85）: 購入手続きはまずチェックを行い、ロックを放してから PayPal の注文を作り、保存の前にもう一度
+  ロックしてチェックする。
 - [x] **28. `GET /shipping_addresses/fetch_byid/{id}` が常に 500 になり、所有者のチェックもない。**
   このルート（`app/router/marketplace/shipping.py:30`）には `get_current_user` の依存性がないのに、リミッターは
   `request.state.user` を読む `user_key` を使っている → `AttributeError`（リミッターは `RedisError` しか捕捉しない）→
@@ -197,7 +189,9 @@
   すべての商品と注文の ID をメモリに読み込んでいた。**修正済み**（`project_status_JP.md` §4 項目 60 と 62）:
   5 つのエンドポイントすべてがページをまたぐ合計を返し、マネージャーの注文ページは絞り込み、件数、ページングを SQL で行う
   （事務所の商品のサブクエリ 1 つ）。読み込むのはそのページの注文と商品だけ。
-- [ ] **24.** 抽選の計算量が O(応募数 × 希望数) + O(順位数 × キャンペーン数 × 応募数)。
+- [x] **24.** 抽選の計算量が O(応募数 × 希望数) + O(順位数 × キャンペーン数 × 応募数)。
+  **修正済み**（`project_status_JP.md` §4 項目 86）: それぞれのリストを 1 回だけ読んで辞書に入れるので、計算量は
+  O(応募数 + 希望数 + 順位数 × キャンペーン数)。
 - [x] **25.** `notify_managers_of_draw_completion` がコミット後に失敗すると、Celery タスクの `except` がマネージャーに
   抽選が *失敗した* と通知する。`draw_lottery` 内で `commit_or_raise` の後にあるものなら何でもこれを引き起こす:
   完了通知自身のコミットや、Redis が落ちているときの `delete_cached_concert_detail`（#11）。マネージャーにはコミット
@@ -232,7 +226,7 @@
   **修正済み**（`project_status_JP.md` §4 項目 65）: 支払い済みになるのは `COMPLETED` のキャプチャだけ。`DECLINED`
   （その他も）は決済を失敗にする。`PENDING`、またはキャプチャが載っていない完了した注文は、決済とそのチケットや注文を
   pending のまま残し、キャプチャ ID を保存する。`capture_order` は完全なレスポンスを要求するようになった
-  （`Prefer: return=representation`）。pending のキャプチャを後で決着させるのは #8 の一部。
+  （`Prefer: return=representation`）。pending のキャプチャは #8 が後で決着させる。
 - [x] **33. 商品が無効化された後でも、pending の PayPal 注文をキャプチャできる。** 商品が論理削除されるように
   なってから当てはまる（#2）。`finalize_paypal_payment` はキャプチャの前に在庫を再チェックするが、商品がまだ販売中
   かどうかは確認しない。そのため、商品が有効な間に入った注文は、マネージャーが商品を無効化した後でもキャプチャ
@@ -392,5 +386,6 @@
 7. **PayPal の pending 状態:** ~~#12、#27~~（掃除処理なしで完了: ファンの次の購入手続きか、PayPal でのキャンセルで
    解放する）、~~#13~~（上限はキャンセルされた注文を無視する）、~~#31、#33~~（商品がなくなったキャプチャは決済を
    失敗にする）。席を確保する未払いの抽選の当選には、引き続き定期的な掃除処理が必要（`project_status_JP.md` §8）。
-8. **先に設計が必要:** #8 ロック中の PayPal キャプチャ／Webhook の突き合わせ、#30、#36 のキャプチャ側、#32 が pending のまま残したキャプチャの決着もあわせて（~~#32~~ 自体は完了）。
-9. **都合のよいときに:** ~~#22、#23~~（完了）、#24。
+8. ~~**先に設計が必要:** #8 ロック中の PayPal キャプチャ／Webhook の突き合わせ、#30、#36 のキャプチャ側、#32 が pending
+   のまま残したキャプチャの決着もあわせて~~（完了）。
+9. **都合のよいときに:** ~~#22、#23、#24~~（完了）。
