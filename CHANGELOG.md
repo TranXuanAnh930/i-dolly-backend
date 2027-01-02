@@ -37,6 +37,11 @@ Dates are the release commit dates (JST). Bug numbers refer to `docs/bugs.md`.
 - **Changed — the webhook** looks the order up at PayPal instead of capturing it again. It answers 502
   when PayPal can't be reached, so PayPal sends the event again.
 
+### Lottery draw
+
+- **Fixed — a big draw was slow** (#24). Its time grew with the square of the number of fans, while the
+  concert's ticket types were locked and the worker could do nothing else. Who wins is decided as before.
+
 ## 1.7.1 — 2027-01-01
 
 **Upgrading** (deploy the backend first, then the frontend 1.7.1):

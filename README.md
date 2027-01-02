@@ -104,7 +104,7 @@ staff-facing view of inquiries, and a verified PayPal decline/webhook path:
   tier a route belongs to, and its exact limit/window) is a portfolio-scoped judgment call, not a
   formally load-tested one.
 
-- Known open bugs (the cost of a very large lottery draw) are tracked in `docs/bugs.md`, with fix plans in `docs/plans/`.
+- Every bug found so far, all fixed, is listed in `docs/bugs.md`, with the fix plans in `docs/plans/`.
 
 Full list, ordered by how much each matters — including what's already been fixed (the checkout
 race, the rate-limiter key collision, webhook idempotency, and more): `docs/project_status.md` §4
