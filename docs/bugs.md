@@ -204,7 +204,9 @@ still hold. That pass corrected line references, added the **Review** notes belo
   and 62): all five endpoints return the total across pages, and the manager orders page filters,
   counts and pages in SQL (one subquery for the company's products), loading only the page's orders
   and their products.
-- [ ] **24.** Draw is O(entries × preferences) plus O(ranks × campaigns × entries).
+- [x] **24.** Draw is O(entries × preferences) plus O(ranks × campaigns × entries).
+  **FIXED** (`project_status.md` §4 item 86): each list is read once into a dict, so the draw is
+  O(entries + preferences + ranks × campaigns).
 - [x] **25.** If `notify_managers_of_draw_completion` fails after commit, the Celery task's
   `except` notifies managers the draw *failed*. Anything after `commit_or_raise` in `draw_lottery`
   triggers it: the completion notification's own commit, or `delete_cached_concert_detail` when
@@ -432,4 +434,4 @@ Fixed so far: #1, #2, #3, #4, #5, #6 (mitigated), #7, #9, #10, #11, #12, #13, #1
    lottery wins, which do hold seats (`project_status.md` §8).
 8. ~~**Needs design first:** #8 PayPal capture under locks / webhook reconciliation, with #30,
    the capture half of #36, and settling the captures #32 leaves pending~~ (done).
-9. **Whenever convenient:** ~~#22, #23~~ (done), #24.
+9. **Whenever convenient:** ~~#22, #23, #24~~ (done).

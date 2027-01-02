@@ -116,8 +116,11 @@ def make_mock_db(concert=None, ticket_types=None, campaigns=None, preferences=No
 class _DeterministicRandom:
     """Stand-in for secrets.SystemRandom() that picks the first k
     candidates (in list order) instead of a random subset, so tests can
-    assert exact winners/losers instead of just counts."""
+    assert exact winners/losers instead of just counts. Like the real one, it
+    refuses to pick more than there are."""
     def sample(self, population, k):
+        if k > len(population):
+            raise ValueError("Sample larger than population or is negative")
         return list(population)[:k]
 
 
@@ -381,3 +384,103 @@ class TestDrawLottery:
 
         with pytest.raises(NotFoundError):
             LotteryDrawService.draw_lottery(db, manager, CONCERT_ID)
+
+
+# ─────────────────────────────────────────────────────────────
+# How much work a big draw takes (bugs.md #24)
+# ─────────────────────────────────────────────────────────────
+
+class CountingList(list):
+    """A list that counts how many items are read from it by looping over it."""
+    def __init__(self, items):
+        super().__init__(items)
+        self.read = 0
+
+    def __iter__(self):
+        for item in super().__iter__():
+            self.read += 1
+            yield item
+
+
+class BigDraw:
+    """`fans` fans who each ranked and applied to every one of `tiers` tiers, in a different order:
+    fan 0 ranks tier 0 first, fan 1 ranks tier 1 first, and so on."""
+
+    def __init__(self, fans=30, tiers=4, seats=3):
+        self.ticket_types = [make_mock_ticket_type(uuid.uuid4(), total_quantity=seats) for _ in range(tiers)]
+        self.campaigns = [make_mock_campaign(uuid.uuid4(), tt.id) for tt in self.ticket_types]
+        self.fans = [uuid.uuid4() for _ in range(fans)]
+        self.rank = {
+            (fan, self.ticket_types[tier].id): (tier - number) % tiers + 1
+            for number, fan in enumerate(self.fans) for tier in range(tiers)
+        }
+        self.preferences = CountingList(make_mock_preference(fan, tt_id, rank) for (fan, tt_id), rank in self.rank.items())
+        self.entries = CountingList(make_mock_entry(uuid.uuid4(), campaign, fan) for fan in self.fans for campaign in self.campaigns)
+
+    def draw(self):
+        from app.services.events.lottery_draw_service import LotteryDrawService
+        db = make_mock_db(concert=make_mock_concert(), ticket_types=self.ticket_types, campaigns=self.campaigns,
+                          preferences=self.preferences, entries=self.entries)
+        with _patched_random():
+            result = LotteryDrawService.draw_lottery(db, make_mock_user(role="manager", company_id=COMPANY_ID), CONCERT_ID)
+        self.reads = (self.preferences.read, self.entries.read)
+        return result
+
+    def rank_of(self, entry):
+        return self.rank[entry.user_id, entry.campaign.ticket_type_id]
+
+
+class TestDrawCost:
+
+    def test_the_preferences_are_read_once_not_once_per_entry(self):
+        big = BigDraw()
+        big.draw()
+        preferences_read, _ = big.reads
+        assert preferences_read <= len(big.preferences)
+
+    def test_the_entries_are_not_read_again_for_every_rank_and_tier(self):
+        big = BigDraw(tiers=4)  # 4 ranks x 4 tiers = 16 rounds
+        big.draw()
+        _, entries_read = big.reads
+        assert entries_read <= 5 * len(big.entries)
+
+
+class TestDrawOutcome:
+
+    def test_everyone_gets_their_first_choice_when_there_is_room(self):
+        big = BigDraw(fans=20, tiers=4, seats=5)
+        big.draw()
+        won = [e for e in big.entries if e.status == "won"]
+        assert sorted(e.user_id for e in won) == sorted(big.fans)  # each fan won exactly once
+        assert {big.rank_of(e) for e in won} == {1}
+
+    def test_a_fan_who_won_takes_no_seat_in_a_later_round(self):
+        """Tier 0 has room for everyone who wants it first. Those fans also applied to tier 1 as
+        their 2nd to 4th choice, and must not take its seats."""
+        big = BigDraw(fans=20, tiers=4, seats=0)
+        big.ticket_types[0].total_quantity = 5
+        big.ticket_types[1].total_quantity = 20
+        big.draw()
+        won = [e for e in big.entries if e.status == "won"]
+        assert sorted(e.user_id for e in won) == sorted(big.fans)
+        assert [tt.sold_quantity for tt in big.ticket_types] == [5, 15, 0, 0]
+
+    def test_an_entry_without_a_ranking_stops_the_draw(self):
+        """Skipping it would record the fan as lost without ever having been drawn."""
+        from app.services.events.lottery_draw_service import LotteryDrawService
+        tier = make_mock_ticket_type(VIP_TT_ID)
+        campaign = make_mock_campaign(VIP_CAMPAIGN_ID, VIP_TT_ID)
+        db = make_mock_db(concert=make_mock_concert(), ticket_types=[tier], campaigns=[campaign],
+                          preferences=[], entries=[make_mock_entry(uuid.uuid4(), campaign, uuid.uuid4())])
+        with pytest.raises(KeyError):
+            LotteryDrawService.draw_lottery(db, make_mock_user(role="manager", company_id=COMPANY_ID), CONCERT_ID)
+        db.commit.assert_not_called()
+
+    def test_a_scarce_tier_goes_to_those_who_ranked_it_higher(self):
+        big = BigDraw(fans=20, tiers=4, seats=0)
+        big.ticket_types[2].total_quantity = 7  # 5 fans rank it first, 5 second
+        result = big.draw()
+        won = [e for e in big.entries if e.status == "won"]
+        assert sorted(big.rank_of(e) for e in won) == [1] * 5 + [2] * 2
+        assert all(e.status == "lost" for e in big.entries if e not in won)
+        assert len(result.lost_user_ids) == 13

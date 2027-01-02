@@ -1991,6 +1991,14 @@ newly introduced.
       order lookup, a forced decline and a real webhook delivery are still to check.
     - Limitations: no refunds. Money taken for a payment that had already ended is logged as an error
       with its capture id, for someone to refund by hand.
+86. **A big lottery draw is no longer slow** (fixes `bugs.md` #24).
+    - `draw_lottery` looks a fan's rank up in a dict, and groups the entries by campaign and rank before
+      the rounds. Before, it searched every preference for each entry, and every entry for each round.
+    - Fans who have already won are left out when a round is drawn, not when the groups are made. An
+      entry without a ranking still stops the draw, before anything is saved.
+    - Tests: `TestDrawCost` counts how many rows are read instead of measuring time, and
+      `TestDrawOutcome` checks who wins. On mock rows, 1,600 fans and 3 tiers took 3.0 s and now take
+      0.4 s.
 
 ## 5. Deliberately deferred — next phase, not forgotten
 
